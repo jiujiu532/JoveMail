@@ -544,14 +544,27 @@ describe('admin billing', () => {
   });
 
   it('preserves the saved key unless removal is explicitly selected', async () => {
-    requests((path, body) => path === '/api/admin/billing-settings' && body.epay_key === ''
-      ? response({ ...settings, epay_key_set: false }) : undefined);
+    requests((path, body) => {
+      if (path === '/api/admin/billing-settings' && body.clear_epay_key === true) {
+        return response({ ...settings, payment_version: 4, epay_key_set: false });
+      }
+      if (path === '/api/admin/billing-settings' && Object.keys(body).length === 0) {
+        return response({ ...settings, pricing_version: 2, payment_version: 3 });
+      }
+      return undefined;
+    });
     await render(<AdminOrdersPage />);
     await click(button('支付配置'));
     await click(get('[aria-label="保存时移除现有易支付密钥"]'));
     expect(get<HTMLInputElement>('input[type=password]').disabled).toBe(true);
     await click(button('保存配置'));
-    expect(writes).toEqual([{ path: '/api/admin/billing-settings', method: 'PATCH', body: { epay_key: '' } }]);
+    expect(writes).toEqual([
+      {
+        path: '/api/admin/billing-settings',
+        method: 'PATCH',
+        body: { clear_epay_key: true, expected_payment_version: 3 }
+      }
+    ]);
   });
 
   it('requires paired prices, preserves a failed draft and sends only changed non-secret fields', async () => {

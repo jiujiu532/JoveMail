@@ -6,7 +6,7 @@ import type { MailPlaneFamily, MailPlanes, MessageSummary, PaginatedResponse } f
 import { patchJSON } from '../../../api';
 import { ConfirmModal, DataTable, EmptyState, InfoTip, PaginationControls } from '../../../components/shared';
 import { Button, Input, Switch } from '../../../components/ui';
-import { useAdvancedCatalog, useMailPlanes } from '../../../hooks/useMailPlanes';
+import { useAdminMailPlanes, useAdvancedCatalog } from '../../../hooks/useMailPlanes';
 import { useSessionUser } from '../../../hooks/useSessionUser';
 import { hasAdminPermission, isSiteRoot } from '../permissions';
 import { AdminRemotePoolsManager, InventoryActions, InventoryConfirmation, InventoryStatus, type InventoryChange } from '../components/AdminRemotePoolsManager';
@@ -112,7 +112,7 @@ function RemotePoolsWorkspace({ user, embedded }: { user: ReturnType<typeof useS
   const queryClient = useQueryClient();
   const canSupply = hasAdminPermission(user, 'supply');
   const canInventory = hasAdminPermission(user, 'inventory');
-  const planes = useMailPlanes();
+  const planes = useAdminMailPlanes(canSupply);
   const catalog = useAdvancedCatalog(canSupply);
   const [drafts, setDrafts] = useState<Record<string, FamilyDraft>>({});
   const [presetsExpanded, setPresetsExpanded] = useState(false);
@@ -170,8 +170,12 @@ function RemotePoolsWorkspace({ user, embedded }: { user: ReturnType<typeof useS
 
   const save = useMutation({
     retry: false,
-    mutationFn: () => patchJSON<MailPlanes>('/api/admin/mail-planes', patch),
+    mutationFn: () => patchJSON<MailPlanes>('/api/admin/mail-planes', {
+      expected_version: planes.data?.version ?? 1,
+      ...patch
+    }),
     onSuccess: (data) => {
+      queryClient.setQueryData(queryKeys.admin.mailPlanes, data);
       queryClient.setQueryData(queryKeys.mailPlanes, data);
       setDrafts({});
       setRange({});

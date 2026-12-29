@@ -75,13 +75,19 @@ func LoadSettings(tx *gorm.DB) (models.DonateRewardSettings, error) {
 	var s models.DonateRewardSettings
 	err := tx.First(&s, 1).Error
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		if err == nil && s.Revision < 1 {
+			s.Revision = 1
+		}
 		return s, err
 	}
-	s = models.DonateRewardSettings{ID: 1, MinStayDays: 7, CommitmentDays: 30, RepairDays: 7, ViolationDays: 90, ExitLimit: 3, MachineJSON: DefaultMachineJSON()}
+	s = models.DonateRewardSettings{ID: 1, Revision: 1, MinStayDays: 7, CommitmentDays: 30, RepairDays: 7, ViolationDays: 90, ExitLimit: 3, MachineJSON: DefaultMachineJSON()}
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&s).Error; err != nil {
 		return s, err
 	}
 	err = tx.First(&s, 1).Error
+	if err == nil && s.Revision < 1 {
+		s.Revision = 1
+	}
 	return s, err
 }
 

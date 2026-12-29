@@ -179,8 +179,10 @@ func classifyAuditAction(action string) auditProfile {
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityInfo, targetType: "domain_check_settings"}
 	case "api_interface_settings.patch":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "api_interface_settings"}
-	case "oauth_provider.patch", "login_settings.patch":
+	case "oauth_provider.patch", "login_settings.patch", "registration_settings.patch", "registration_settings.test_email", "login_security.patch":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "login_settings"}
+	case "billing_rules.patch", "payment_settings.patch", "billing_settings.patch":
+		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "billing_settings"}
 	case "api_key.reveal", "api_key.delete":
 		return auditProfile{category: auditCategorySecurity, severity: auditSeverityWarning, targetType: "api_key"}
 	case "remote.export":

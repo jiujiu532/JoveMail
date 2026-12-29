@@ -358,12 +358,183 @@
         "x-jovemail-domain": "admin_governance"
       }
     },
+    "/api/admin/billing-rules": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "读取计费规则（单价、充值与次数包）",
+        "description": "独立保存范围，返回 pricing_rev 映射的 version，与支付配置完全解耦。",
+        "operationId": "adminBillingRules",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminBillingRules"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_commercial"
+      },
+      "patch": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "更新计费规则（单价、充值与次数包）",
+        "description": "必须携带 expected_version；仅更新 5 项计费列与 pricing_rev，绝不触碰支付列或 payment_rev。",
+        "operationId": "adminPatchBillingRules",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminBillingRulesPatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminBillingRules"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "admin_commercial"
+      }
+    },
     "/api/admin/billing-settings": {
       "get": {
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "读取计费与支付设置",
+        "summary": "读取计费与支付设置（过渡兼容接口）",
         "operationId": "adminBillingSettings",
         "security": [
           {
@@ -441,7 +612,7 @@
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "更新计费与支付设置",
+        "summary": "更新计费与支付设置（过渡兼容接口）",
         "operationId": "adminPatchBillingSettings",
         "security": [
           {
@@ -1026,6 +1197,7 @@
           "控制台管理接口"
         ],
         "summary": "读取域名巡检配置",
+        "description": "返回域名巡检策略配置与并发版本号 version。",
         "operationId": "adminDomainCheckSettings",
         "security": [
           {
@@ -1038,7 +1210,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminDomainCheckSettings"
                 }
               }
             }
@@ -1104,6 +1276,7 @@
           "控制台管理接口"
         ],
         "summary": "更新域名巡检配置",
+        "description": "必须携带 expected_version；限定配置列条件更新，不覆盖后台巡检刷新的 last_run_at/next_run_at；冲突返回 409 VERSION_CONFLICT。",
         "operationId": "adminPatchDomainCheckSettings",
         "security": [
           {
@@ -1111,13 +1284,23 @@
             "sessionCookie": []
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminDomainCheckSettingsPatchRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminDomainCheckSettings"
                 }
               }
             }
@@ -1622,6 +1805,7 @@
           "控制台管理接口"
         ],
         "summary": "读取捐域奖励设置",
+        "description": "返回整套捐域奖励规则及数字版本号 version（底层 revision 仅在适配层转换，不直接暴露）。",
         "operationId": "adminGetDonateRewardSettings",
         "security": [
           {
@@ -1634,7 +1818,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeDonateRewardSettings"
                 }
               }
             }
@@ -1699,7 +1883,8 @@
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "更新捐域奖励设置",
+        "summary": "更新捐域奖励设置并写入版本历史",
+        "description": "必须携带 expected_version（正整数），支持 restored_from_version；同事务条件更新并记录 settings_config_histories(scope=donate_rewards)，冲突返回 409 VERSION_CONFLICT 与安全最新基线。",
         "operationId": "adminPutDonateRewardSettings",
         "security": [
           {
@@ -1707,13 +1892,23 @@
             "sessionCookie": []
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DonateRewardSettingsUpdateRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeDonateRewardSettings"
                 }
               }
             }
@@ -1772,6 +1967,180 @@
         "x-jovemail-auth": "admin_session",
         "x-jovemail-admin-scope": "donations",
         "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "admin_domain"
+      }
+    },
+    "/api/admin/donate-rewards/settings/history": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "查询捐域奖励配置历史列表",
+        "description": "返回按版本倒序排列的奖励配置历史摘要、操作者、恢复来源与脱敏字段差异。",
+        "operationId": "adminListDonateRewardSettingsHistory",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeConfigHistoryList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "donations",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_domain"
+      }
+    },
+    "/api/admin/donate-rewards/settings/history/{version}": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "查看捐域奖励配置指定历史版本快照",
+        "description": "返回可载入到草稿的安全配置快照与相对上一版本的字段差异，不直接发布上线。",
+        "operationId": "adminGetDonateRewardSettingsHistoryVersion",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeDonateRewardHistoryDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "donations",
+        "x-jovemail-contract-write": false,
         "x-jovemail-domain": "admin_domain"
       }
     },
@@ -2226,12 +2595,183 @@
         "x-jovemail-domain": "admin_governance"
       }
     },
+    "/api/admin/login-security": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "读取登录安全配置（Turnstile 与 Passkey）",
+        "description": "独立保存范围，返回安全配置版本号 version 与 turnstile_secret_key_set 布尔标记，不回传密钥。",
+        "operationId": "adminLoginSecurity",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminLoginSecurity"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_governance"
+      },
+      "patch": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "更新登录安全配置（Turnstile 与 Passkey）",
+        "description": "必须携带 expected_version；仅更新 Turnstile 与 Passkey 列，不触碰注册发信列或 registration_rev；turnstile_secret_key 留空不隐式清空。",
+        "operationId": "adminPatchLoginSecurity",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminLoginSecurityPatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminLoginSecurity"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "admin_governance"
+      }
+    },
     "/api/admin/login-settings": {
       "get": {
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "读取登录注册与发信配置",
+        "summary": "读取登录注册与发信配置（过渡兼容接口）",
         "operationId": "adminLoginSettings",
         "security": [
           {
@@ -2309,7 +2849,7 @@
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "更新登录注册与发信配置",
+        "summary": "更新登录注册与发信配置（过渡兼容接口）",
         "operationId": "adminPatchLoginSettings",
         "security": [
           {
@@ -2390,7 +2930,7 @@
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "测试验证邮件发送",
+        "summary": "测试验证邮件发送（过渡兼容接口）",
         "operationId": "adminTestLoginSettingsEmail",
         "security": [
           {
@@ -2467,15 +3007,15 @@
       }
     },
     "/api/admin/mail-planes": {
-      "patch": {
+      "get": {
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "更新邮件平面供应策略",
-        "operationId": "adminPatchMailPlanes",
+        "summary": "读取邮件平面渠道配置与版本",
+        "description": "返回域名邮箱、站内高级邮箱与自绑三组统一配置及并发版本号 version。",
+        "operationId": "adminGetMailPlanes",
         "security": [
           {
-            "consoleContract": [],
             "sessionCookie": []
           }
         ],
@@ -2485,7 +3025,97 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminMailPlaneSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "supply",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_domain"
+      },
+      "patch": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "更新邮件平面渠道配置并写入版本历史",
+        "description": "三组共用 expected_version 原子校验并写入 settings_config_histories(scope=mail_planes)；自绑改动不连带修改开售与租期。",
+        "operationId": "adminPatchMailPlanes",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminMailPlaneSettingsPatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminMailPlaneSettings"
                 }
               }
             }
@@ -2547,12 +3177,187 @@
         "x-jovemail-domain": "admin_domain"
       }
     },
+    "/api/admin/mail-planes/history": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "查询邮件平面渠道配置历史列表",
+        "description": "返回按版本倒序排列的渠道配置历史摘要、修改人与相邻版本字段差异。",
+        "operationId": "adminListMailPlanesHistory",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeConfigHistoryList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "supply",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_domain"
+      }
+    },
+    "/api/admin/mail-planes/history/{version}": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "查看邮件平面渠道配置指定历史版本快照",
+        "description": "返回可载入到草稿的安全快照与相对上一版本的字段差异，只读不直接发布。",
+        "operationId": "adminGetMailPlanesHistoryVersion",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeMailPlanesHistoryDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "supply",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_domain"
+      }
+    },
     "/api/admin/oauth/providers": {
       "get": {
         "tags": [
           "控制台管理接口"
         ],
         "summary": "列出 OAuth 登录提供商",
+        "description": "返回每个厂商独立并发版本 version（首次未落库返回 0）与脱敏配置状态，绝不回传 client_secret 明文或密文。",
         "operationId": "adminListOAuthProviders",
         "security": [
           {
@@ -2565,7 +3370,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminOAuthProviderList"
                 }
               }
             }
@@ -2632,7 +3437,8 @@
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "更新 OAuth 提供商配置",
+        "summary": "更新单个 OAuth 提供商配置",
+        "description": "按厂商独立校验 expected_version（首存传 0），client_secret 留空保留原值、传 clear_client_secret=true 清空。",
         "operationId": "adminUpdateOAuthProvider",
         "security": [
           {
@@ -2652,13 +3458,23 @@
             "example": "1"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminOAuthProviderPatchRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminOAuthProvider"
                 }
               }
             }
@@ -3214,12 +4030,184 @@
         "x-jovemail-domain": "admin_commercial"
       }
     },
+    "/api/admin/payment-settings": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "读取支付通道配置",
+        "description": "独立保存范围，返回 payment_rev 映射的 version 与 epay_key_set 标记，绝不回传 epay_key。",
+        "operationId": "adminPaymentSettings",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminPaymentSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_commercial"
+      },
+      "patch": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "更新支付通道配置",
+        "description": "必须携带 expected_version；仅更新支付列与 payment_rev，绝不触碰计费规则列；epay_key 留空不隐式清空，需传 clear_epay_key=true 清空。",
+        "operationId": "adminPatchPaymentSettings",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPaymentSettingsPatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminPaymentSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "admin_commercial"
+      }
+    },
     "/api/admin/plans": {
       "get": {
         "tags": [
           "控制台管理接口"
         ],
         "summary": "查询全量套餐目录",
+        "description": "返回全量会员套餐及其配置版本号 version（对应底层 config_rev）。",
         "operationId": "adminListPlans",
         "security": [
           {
@@ -3232,7 +4220,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminPlanList"
                 }
               }
             }
@@ -3297,7 +4285,8 @@
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "创建会员套餐",
+        "summary": "创建会员套餐并记录初版配置历史",
+        "description": "同事务创建套餐（version=1）并写入 plan_config_history 初版安全快照。",
         "operationId": "adminCreatePlan",
         "security": [
           {
@@ -3305,13 +4294,23 @@
             "sessionCookie": []
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPlanCreateRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminPlan"
                 }
               }
             }
@@ -3374,15 +4373,15 @@
       }
     },
     "/api/admin/plans/{id}": {
-      "patch": {
+      "get": {
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "更新会员套餐",
-        "operationId": "adminPatchPlan",
+        "summary": "读取单个会员套餐详情与配置版本",
+        "description": "返回单套餐完整可编辑配置与当前 version。",
+        "operationId": "adminGetPlan",
         "security": [
           {
-            "consoleContract": [],
             "sessionCookie": []
           }
         ],
@@ -3404,7 +4403,109 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "plans",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_commercial"
+      },
+      "patch": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "更新单个会员套餐并写入配置历史",
+        "description": "必须携带 expected_version；条件递增 config_rev 并在同事务记录 plan_config_history，支持 restored_from_version 溯源。",
+        "operationId": "adminPatchPlan",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPlanPatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminPlan"
                 }
               }
             }
@@ -3463,6 +4564,202 @@
         "x-jovemail-auth": "admin_session",
         "x-jovemail-admin-scope": "plans",
         "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "admin_commercial"
+      }
+    },
+    "/api/admin/plans/{id}/history": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "查询单个会员套餐配置历史列表",
+        "description": "返回单套餐按版本倒序排列的配置历史摘要与相邻版本字段差异。",
+        "operationId": "adminListPlanHistory",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeConfigHistoryList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "plans",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_commercial"
+      }
+    },
+    "/api/admin/plans/{id}/history/{version}": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "查看单个会员套餐指定历史版本快照",
+        "description": "返回可载入到草稿的安全套餐快照与相对上一版本的字段差异，只读不直接发布。",
+        "operationId": "adminGetPlanHistoryVersion",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopePlanHistoryDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "plans",
+        "x-jovemail-contract-write": false,
         "x-jovemail-domain": "admin_commercial"
       }
     },
@@ -3647,6 +4944,7 @@
           "控制台管理接口"
         ],
         "summary": "读取全局配额与引导设置",
+        "description": "返回全局策略与并发版本号 version，已退役的 user_daily_public_mailbox_limit 恒为 0。",
         "operationId": "adminQuotaSettings",
         "security": [
           {
@@ -3659,7 +4957,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminQuotaSettings"
                 }
               }
             }
@@ -3725,10 +5023,102 @@
           "控制台管理接口"
         ],
         "summary": "更新全局配额与引导设置",
+        "description": "必须携带 expected_version；拒绝非零已退役公开域日限；冲突返回 409 VERSION_CONFLICT。",
         "operationId": "adminPatchQuotaSettings",
         "security": [
           {
             "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminQuotaSettingsPatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminQuotaSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "admin_governance"
+      }
+    },
+    "/api/admin/registration-settings": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "读取注册开放与验证发信配置",
+        "description": "独立保存范围，返回注册发信版本号 version 与 smtp_password_set 布尔标记，不回传明文或密文。",
+        "operationId": "adminRegistrationSettings",
+        "security": [
+          {
             "sessionCookie": []
           }
         ],
@@ -3738,7 +5128,189 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminRegistrationSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_governance"
+      },
+      "patch": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "更新注册开放与验证发信配置",
+        "description": "必须携带 expected_version；仅更新注册与发信列，不触碰登录安全列或 security_rev；smtp_password 留空不隐式清空，需传 clear_smtp_password=true 才清空。",
+        "operationId": "adminPatchRegistrationSettings",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminRegistrationSettingsPatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminRegistrationSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "admin_governance"
+      }
+    },
+    "/api/admin/registration-settings/test-email": {
+      "post": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "测试注册验证发信配置",
+        "description": "仅按草稿或当前配置发送测试邮件，不发布设置，也不覆写注册/安全版本列。",
+        "operationId": "adminTestRegistrationSettingsEmail",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminRegistrationTestEmailRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminRegistrationTestEmail"
                 }
               }
             }
@@ -7335,6 +8907,522 @@
   },
   "components": {
     "schemas": {
+      "AdminBillingRules": {
+        "additionalProperties": false,
+        "properties": {
+          "api_pack_calls": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "api_pack_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "domain_unit_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "outlook_unit_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "topup_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "domain_unit_cents",
+          "outlook_unit_cents",
+          "api_pack_cents",
+          "api_pack_calls",
+          "topup_cents"
+        ],
+        "type": "object"
+      },
+      "AdminBillingRulesPatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "api_pack_calls": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "api_pack_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "domain_unit_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "expected_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "outlook_unit_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "topup_cents": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "type": "object"
+      },
+      "AdminDomainCheckSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "check_inactive": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "failure_threshold": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "interval_minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "last_run_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "max_concurrency": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "next_run_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "recovery_threshold": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "resolver_list_json": {
+            "type": "string"
+          },
+          "resolvers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "timeout_ms": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "enabled",
+          "interval_minutes",
+          "timeout_ms",
+          "max_concurrency",
+          "resolver_list_json",
+          "resolvers",
+          "check_inactive",
+          "failure_threshold",
+          "recovery_threshold"
+        ],
+        "type": "object"
+      },
+      "AdminDomainCheckSettingsPatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "check_inactive": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "expected_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "failure_threshold": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "interval_minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "max_concurrency": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "recovery_threshold": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "resolver_list_json": {
+            "type": "string"
+          },
+          "resolvers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "timeout_ms": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "type": "object"
+      },
+      "AdminLoginSecurity": {
+        "additionalProperties": false,
+        "properties": {
+          "passkey_enabled": {
+            "type": "boolean"
+          },
+          "turnstile_enabled": {
+            "type": "boolean"
+          },
+          "turnstile_secret_key_set": {
+            "type": "boolean"
+          },
+          "turnstile_site_key": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "turnstile_enabled",
+          "turnstile_site_key",
+          "turnstile_secret_key_set",
+          "passkey_enabled"
+        ],
+        "type": "object"
+      },
+      "AdminLoginSecurityPatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "clear_turnstile_secret_key": {
+            "type": "boolean"
+          },
+          "expected_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "passkey_enabled": {
+            "type": "boolean"
+          },
+          "turnstile_enabled": {
+            "type": "boolean"
+          },
+          "turnstile_secret_key": {
+            "type": "string"
+          },
+          "turnstile_site_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "type": "object"
+      },
+      "AdminMailPlaneFamily": {
+        "additionalProperties": false,
+        "properties": {
+          "bind_enabled": {
+            "type": "boolean"
+          },
+          "family": {
+            "type": "string"
+          },
+          "reclaim_hours": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "sell_enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "family",
+          "sell_enabled",
+          "reclaim_hours"
+        ],
+        "type": "object"
+      },
+      "AdminMailPlaneFamilyPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "bind_enabled": {
+            "type": "boolean"
+          },
+          "family": {
+            "type": "string"
+          },
+          "reclaim_hours": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "sell_enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "family"
+        ],
+        "type": "object"
+      },
+      "AdminMailPlaneSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "advanced_buy_max": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "advanced_buy_min": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "advanced_enabled": {
+            "type": "boolean"
+          },
+          "domain_buy_max": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "domain_buy_min": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "domain_enabled": {
+            "type": "boolean"
+          },
+          "domain_ttl_max_hours": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "domain_ttl_min_hours": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "domain_unit_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "families": {
+            "items": {
+              "$ref": "#/components/schemas/AdminMailPlaneFamily"
+            },
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "domain_unit_cents",
+          "domain_enabled",
+          "advanced_enabled",
+          "advanced_buy_min",
+          "advanced_buy_max",
+          "domain_buy_min",
+          "domain_buy_max",
+          "domain_ttl_min_hours",
+          "domain_ttl_max_hours",
+          "families"
+        ],
+        "type": "object"
+      },
+      "AdminMailPlaneSettingsPatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "advanced_buy_max": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "advanced_buy_min": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "advanced_enabled": {
+            "type": "boolean"
+          },
+          "domain_buy_max": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "domain_buy_min": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "domain_enabled": {
+            "type": "boolean"
+          },
+          "domain_ttl_max_hours": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "domain_ttl_min_hours": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "expected_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "families": {
+            "items": {
+              "$ref": "#/components/schemas/AdminMailPlaneFamilyPatch"
+            },
+            "type": "array"
+          },
+          "restored_from_version": {
+            "format": "int64",
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "type": "object"
+      },
+      "AdminOAuthProvider": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_url": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": "string"
+          },
+          "client_secret_set": {
+            "type": "boolean"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "redirect_url": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "provider",
+          "name",
+          "enabled",
+          "configured",
+          "auth_url",
+          "version",
+          "client_secret_set"
+        ],
+        "type": "object"
+      },
+      "AdminOAuthProviderPatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "clear_client_secret": {
+            "type": "boolean"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "expected_version": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "redirect_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "type": "object"
+      },
       "AdminOrderEligibleCounts": {
         "additionalProperties": false,
         "properties": {
@@ -7529,6 +9617,76 @@
         ],
         "type": "object"
       },
+      "AdminPaymentSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "epay_channel": {
+            "type": "string"
+          },
+          "epay_gateway_url": {
+            "type": "string"
+          },
+          "epay_key_set": {
+            "type": "boolean"
+          },
+          "epay_pid": {
+            "type": "string"
+          },
+          "manual_claim_note": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "epay_gateway_url",
+          "epay_pid",
+          "epay_key_set",
+          "epay_channel",
+          "manual_claim_note"
+        ],
+        "type": "object"
+      },
+      "AdminPaymentSettingsPatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "clear_epay_key": {
+            "type": "boolean"
+          },
+          "epay_channel": {
+            "type": "string"
+          },
+          "epay_gateway_url": {
+            "type": "string"
+          },
+          "epay_key": {
+            "type": "string"
+          },
+          "epay_pid": {
+            "type": "string"
+          },
+          "expected_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "manual_claim_note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "type": "object"
+      },
       "AdminPermissionKey": {
         "description": "管理员模块权限键；exports 不能单独授予，须配合至少一项业务权限。",
         "enum": [
@@ -7573,6 +9731,251 @@
           "business",
           "label_zh",
           "label_en"
+        ],
+        "type": "object"
+      },
+      "AdminPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "domain_free_monthly": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration_days": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "featured": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "listed": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_monthly_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "price_quarterly_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "price_yearly_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "quota_json": {
+            "type": "string"
+          },
+          "rental_discount_bps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sort_order": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "tagline": {
+            "type": "string"
+          },
+          "tier": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "code",
+          "name",
+          "tagline",
+          "sort_order",
+          "is_active",
+          "featured",
+          "listed",
+          "price_monthly_cents",
+          "price_quarterly_cents",
+          "price_yearly_cents",
+          "quota_json",
+          "duration_days",
+          "tier",
+          "domain_free_monthly",
+          "rental_discount_bps"
+        ],
+        "type": "object"
+      },
+      "AdminPlanCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "domain_free_monthly": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration_days": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "featured": {
+            "type": "boolean"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "listed": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_monthly_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "price_quarterly_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "price_yearly_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "quota_json": {
+            "type": "string"
+          },
+          "rental_discount_bps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sort_order": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "tagline": {
+            "type": "string"
+          },
+          "tier": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "AdminPlanListData": {
+        "additionalProperties": false,
+        "properties": {
+          "plans": {
+            "items": {
+              "$ref": "#/components/schemas/AdminPlan"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "plans"
+        ],
+        "type": "object"
+      },
+      "AdminPlanPatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "domain_free_monthly": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration_days": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "expected_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "featured": {
+            "type": "boolean"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "listed": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_monthly_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "price_quarterly_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "price_yearly_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "quota_json": {
+            "type": "string"
+          },
+          "rental_discount_bps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "restored_from_version": {
+            "format": "int64",
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          },
+          "sort_order": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "tagline": {
+            "type": "string"
+          },
+          "tier": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_version"
         ],
         "type": "object"
       },
@@ -7723,6 +10126,392 @@
           "user",
           "api_key"
         ],
+        "type": "object"
+      },
+      "AdminQuotaSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "enable_user_onboarding": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "public_domain_mailbox_limit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "require_public_domain_for_quota": {
+            "type": "boolean"
+          },
+          "storage_warn_message": {
+            "type": "string"
+          },
+          "storage_warn_percent": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "user_daily_public_mailbox_limit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "public_domain_mailbox_limit",
+          "user_daily_public_mailbox_limit",
+          "require_public_domain_for_quota",
+          "enable_user_onboarding",
+          "storage_warn_percent"
+        ],
+        "type": "object"
+      },
+      "AdminQuotaSettingsPatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "enable_user_onboarding": {
+            "type": "boolean"
+          },
+          "expected_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "public_domain_mailbox_limit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "require_public_domain_for_quota": {
+            "type": "boolean"
+          },
+          "storage_warn_message": {
+            "type": "string"
+          },
+          "storage_warn_percent": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "user_daily_public_mailbox_limit": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "type": "object"
+      },
+      "AdminRegistrationSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "email_delivery_ready": {
+            "type": "boolean"
+          },
+          "email_delivery_test_recipient": {
+            "type": "string"
+          },
+          "email_delivery_tested_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "email_registration_enabled": {
+            "type": "boolean"
+          },
+          "email_verification_mode": {
+            "enum": [
+              "internal",
+              "smtp"
+            ],
+            "type": "string"
+          },
+          "internal_sender_prefix": {
+            "type": "string"
+          },
+          "registration_open": {
+            "type": "boolean"
+          },
+          "smtp_from_email": {
+            "type": "string"
+          },
+          "smtp_from_name": {
+            "type": "string"
+          },
+          "smtp_host": {
+            "type": "string"
+          },
+          "smtp_password_set": {
+            "type": "boolean"
+          },
+          "smtp_port": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "smtp_security": {
+            "enum": [
+              "none",
+              "starttls",
+              "tls"
+            ],
+            "type": "string"
+          },
+          "smtp_username": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "registration_open",
+          "email_registration_enabled",
+          "email_verification_mode",
+          "internal_sender_prefix",
+          "smtp_host",
+          "smtp_port",
+          "smtp_security",
+          "smtp_username",
+          "smtp_password_set",
+          "smtp_from_name",
+          "smtp_from_email",
+          "email_delivery_ready"
+        ],
+        "type": "object"
+      },
+      "AdminRegistrationSettingsPatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "clear_smtp_password": {
+            "type": "boolean"
+          },
+          "email_registration_enabled": {
+            "type": "boolean"
+          },
+          "email_verification_mode": {
+            "enum": [
+              "internal",
+              "smtp"
+            ],
+            "type": "string"
+          },
+          "expected_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "internal_sender_prefix": {
+            "type": "string"
+          },
+          "registration_open": {
+            "type": "boolean"
+          },
+          "smtp_from_email": {
+            "type": "string"
+          },
+          "smtp_from_name": {
+            "type": "string"
+          },
+          "smtp_host": {
+            "type": "string"
+          },
+          "smtp_password": {
+            "type": "string"
+          },
+          "smtp_port": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "smtp_security": {
+            "enum": [
+              "none",
+              "starttls",
+              "tls"
+            ],
+            "type": "string"
+          },
+          "smtp_username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "type": "object"
+      },
+      "AdminRegistrationTestEmailRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "recipient": {
+            "format": "email",
+            "type": "string"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/AdminRegistrationTestEmailSettingsDraft"
+          }
+        },
+        "required": [
+          "recipient"
+        ],
+        "type": "object"
+      },
+      "AdminRegistrationTestEmailResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "delivery_id": {
+            "type": "string"
+          },
+          "email_delivery_error": {
+            "type": "string"
+          },
+          "email_delivery_ready": {
+            "type": "boolean"
+          },
+          "email_delivery_stage": {
+            "type": "string"
+          },
+          "email_delivery_status": {
+            "type": "string"
+          },
+          "email_delivery_test_recipient": {
+            "type": "string"
+          },
+          "email_delivery_tested_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "email_registration_enabled": {
+            "type": "boolean"
+          },
+          "email_verification_mode": {
+            "type": "string"
+          },
+          "internal_sender_prefix": {
+            "type": "string"
+          },
+          "registration_open": {
+            "type": "boolean"
+          },
+          "sent": {
+            "type": "boolean"
+          },
+          "smtp_from_email": {
+            "type": "string"
+          },
+          "smtp_from_name": {
+            "type": "string"
+          },
+          "smtp_host": {
+            "type": "string"
+          },
+          "smtp_password_set": {
+            "type": "boolean"
+          },
+          "smtp_port": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "smtp_security": {
+            "type": "string"
+          },
+          "smtp_username": {
+            "type": "string"
+          },
+          "tested_mode": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "registration_open",
+          "email_registration_enabled",
+          "email_verification_mode",
+          "email_delivery_ready",
+          "tested_mode"
+        ],
+        "type": "object"
+      },
+      "AdminRegistrationTestEmailSettingsDraft": {
+        "additionalProperties": false,
+        "properties": {
+          "clear_smtp_password": {
+            "type": "boolean"
+          },
+          "email_registration_enabled": {
+            "type": "boolean"
+          },
+          "email_verification_mode": {
+            "enum": [
+              "internal",
+              "smtp"
+            ],
+            "type": "string"
+          },
+          "internal_sender_prefix": {
+            "type": "string"
+          },
+          "registration_open": {
+            "type": "boolean"
+          },
+          "smtp_from_email": {
+            "type": "string"
+          },
+          "smtp_from_name": {
+            "type": "string"
+          },
+          "smtp_host": {
+            "type": "string"
+          },
+          "smtp_password": {
+            "type": "string"
+          },
+          "smtp_port": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "smtp_security": {
+            "enum": [
+              "none",
+              "starttls",
+              "tls"
+            ],
+            "type": "string"
+          },
+          "smtp_username": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "AdminUser": {
@@ -7914,6 +10703,89 @@
         ],
         "type": "object"
       },
+      "ConfigFieldDiff": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "nullable": true
+          },
+          "before": {
+            "nullable": true
+          },
+          "field": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "type": "object"
+      },
+      "ConfigHistoryListData": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigHistorySummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ConfigHistorySummary": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_email": {
+            "type": "string"
+          },
+          "actor_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "change_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigFieldDiff"
+            },
+            "type": "array"
+          },
+          "restored_from_version": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "saved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "schema_version": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "schema_version",
+          "actor_id",
+          "actor_email",
+          "saved_at",
+          "change_count",
+          "changes"
+        ],
+        "type": "object"
+      },
       "ConsoleContractInfo": {
         "additionalProperties": false,
         "properties": {
@@ -7938,6 +10810,7 @@
             "type": "string"
           },
           "data": {
+            "additionalProperties": true,
             "nullable": true
           },
           "error": {
@@ -8398,6 +11271,346 @@
         ],
         "type": "object"
       },
+      "DonateRewardHistoryDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_email": {
+            "type": "string"
+          },
+          "actor_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigFieldDiff"
+            },
+            "type": "array"
+          },
+          "previous_version": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "restored_from_version": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "saved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "schema_version": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/DonateRewardSafeSnapshot"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "schema_version",
+          "actor_id",
+          "actor_email",
+          "saved_at",
+          "snapshot",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "DonateRewardSafeSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment_days": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "exit_limit": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "machine_json": {
+            "type": "string"
+          },
+          "min_stay_days": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "repair_days": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "violation_days": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "min_stay_days",
+          "commitment_days",
+          "repair_days",
+          "violation_days",
+          "exit_limit",
+          "machine_json"
+        ],
+        "type": "object"
+      },
+      "DonateRewardSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment_days": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "exit_limit": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "machine_json": {
+            "type": "string"
+          },
+          "min_stay_days": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "repair_days": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "violation_days": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "min_stay_days",
+          "commitment_days",
+          "repair_days",
+          "violation_days",
+          "exit_limit",
+          "machine_json"
+        ],
+        "type": "object"
+      },
+      "DonateRewardSettingsUpdateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "commitment_days": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "exit_limit": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "expected_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "machine_json": {
+            "type": "string"
+          },
+          "min_stay_days": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "repair_days": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "restored_from_version": {
+            "format": "int64",
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          },
+          "violation_days": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_version",
+          "min_stay_days",
+          "commitment_days",
+          "repair_days",
+          "violation_days",
+          "exit_limit",
+          "machine_json"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminBillingRules": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminBillingRules"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminDomainCheckSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminDomainCheckSettings"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminLoginSecurity": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminLoginSecurity"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminMailPlaneSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminMailPlaneSettings"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminOAuthProvider": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminOAuthProvider"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminOAuthProviderList": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/AdminOAuthProvider"
+            },
+            "type": "array"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeAdminOrderPage": {
         "additionalProperties": false,
         "properties": {
@@ -8423,6 +11636,81 @@
         ],
         "type": "object"
       },
+      "EnvelopeAdminPaymentSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminPaymentSettings"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminPlan"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminPlanList": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminPlanListData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeAdminQuotaAlertPage": {
         "additionalProperties": false,
         "properties": {
@@ -8432,6 +11720,81 @@
           },
           "data": {
             "$ref": "#/components/schemas/AdminQuotaAlertPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminQuotaSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminQuotaSettings"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminRegistrationSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminRegistrationSettings"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminRegistrationTestEmail": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminRegistrationTestEmailResponse"
           },
           "error": {
             "nullable": true,
@@ -8523,6 +11886,31 @@
         ],
         "type": "object"
       },
+      "EnvelopeConfigHistoryList": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ConfigHistoryListData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeConsoleGeneric": {
         "additionalProperties": false,
         "properties": {
@@ -8532,6 +11920,106 @@
           },
           "data": {
             "$ref": "#/components/schemas/ConsoleGenericData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeDonateRewardHistoryDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DonateRewardHistoryDetail"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeDonateRewardSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DonateRewardSettings"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeMailPlanesHistoryDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MailPlanesHistoryDetail"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopePlanHistoryDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PlanHistoryDetail"
           },
           "error": {
             "nullable": true,
@@ -8573,6 +12061,243 @@
         ],
         "type": "object"
       },
+      "MailPlanesHistoryDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_email": {
+            "type": "string"
+          },
+          "actor_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigFieldDiff"
+            },
+            "type": "array"
+          },
+          "previous_version": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "restored_from_version": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "saved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "schema_version": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/MailPlanesSafeSnapshot"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "schema_version",
+          "actor_id",
+          "actor_email",
+          "saved_at",
+          "snapshot",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "MailPlanesSafeSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "advanced_buy_max": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "advanced_buy_min": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "advanced_enabled": {
+            "type": "boolean"
+          },
+          "domain_buy_max": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "domain_buy_min": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "domain_enabled": {
+            "type": "boolean"
+          },
+          "domain_ttl_max_hours": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "domain_ttl_min_hours": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "families": {
+            "items": {
+              "$ref": "#/components/schemas/AdminMailPlaneFamily"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain_enabled",
+          "advanced_enabled",
+          "advanced_buy_min",
+          "advanced_buy_max",
+          "domain_buy_min",
+          "domain_buy_max",
+          "domain_ttl_min_hours",
+          "domain_ttl_max_hours",
+          "families"
+        ],
+        "type": "object"
+      },
+      "PlanHistoryDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_email": {
+            "type": "string"
+          },
+          "actor_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigFieldDiff"
+            },
+            "type": "array"
+          },
+          "previous_version": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "restored_from_version": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "saved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "schema_version": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/PlanSafeSnapshot"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "schema_version",
+          "actor_id",
+          "actor_email",
+          "saved_at",
+          "snapshot",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "PlanSafeSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "domain_free_monthly": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration_days": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "featured": {
+            "type": "boolean"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "listed": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_monthly_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "price_quarterly_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "price_yearly_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "quota_json": {
+            "type": "string"
+          },
+          "rental_discount_bps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sort_order": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "tagline": {
+            "type": "string"
+          },
+          "tier": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "tagline",
+          "sort_order",
+          "is_active",
+          "featured",
+          "listed",
+          "price_monthly_cents",
+          "price_quarterly_cents",
+          "price_yearly_cents",
+          "duration_days",
+          "tier",
+          "domain_free_monthly",
+          "rental_discount_bps",
+          "quota_json"
+        ],
+        "type": "object"
+      },
       "QuotaOverrideItem": {
         "additionalProperties": false,
         "properties": {
@@ -8595,6 +12320,25 @@
         "required": [
           "dimension",
           "limit"
+        ],
+        "type": "object"
+      },
+      "SettingsVersionConflictData": {
+        "additionalProperties": false,
+        "properties": {
+          "current_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "latest": {
+            "additionalProperties": true,
+            "description": "服务端当前生效的安全基线快照（绝不含敏感密钥）。",
+            "type": "object"
+          }
+        },
+        "required": [
+          "current_version",
+          "latest"
         ],
         "type": "object"
       },

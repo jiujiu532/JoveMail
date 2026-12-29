@@ -46,6 +46,8 @@ type SystemBillingSettings struct {
 	EpayKey          string    `gorm:"type:text" json:"-"`
 	EpayChannel      string    `gorm:"size:40;not null;default:alipay" json:"epay_channel"`
 	ManualClaimNote  string    `gorm:"type:text" json:"manual_claim_note"`
+	PricingRev       int64     `gorm:"not null;default:1" json:"-"`
+	PaymentRev       int64     `gorm:"not null;default:1" json:"-"`
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
 }
@@ -70,6 +72,7 @@ type Plan struct {
 	PriceYearlyCents    int64     `json:"price_yearly_cents"`
 	QuotaJSON           string    `gorm:"type:text" json:"quota_json"`
 	DurationDays        int64     `json:"duration_days"`
+	ConfigRev           int64     `gorm:"not null;default:1" json:"-"`
 	CreatedAt           time.Time `json:"created_at"`
 	UpdatedAt           time.Time `json:"updated_at"`
 }

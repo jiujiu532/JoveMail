@@ -10,6 +10,15 @@ export function useMailPlanes() {
   });
 }
 
+export function useAdminMailPlanes(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.admin.mailPlanes,
+    queryFn: () => api<MailPlanes>('/api/admin/mail-planes'),
+    enabled,
+    staleTime: 30_000
+  });
+}
+
 export function useAdvancedCatalog(enabled = true) {
   return useQuery({
     queryKey: queryKeys.advancedCatalog,

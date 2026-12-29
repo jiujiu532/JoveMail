@@ -2185,6 +2185,501 @@ h1 .info-tip-glyph,
   }
 }
 
+/* T07 共享设置底部浮动保存栏（仅在脏态/报错/冲突时出现，视觉对齐 .bulk-dock） */
+.settings-save-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 1.5rem;
+  z-index: 55;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0.5rem 0.65rem 0.5rem 0.85rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.82rem;
+  background: var(--panel);
+  color: var(--foreground);
+  box-shadow: var(--shadow-lg);
+  transform: translateX(-50%);
+  animation: bulk-dock-enter 200ms var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.dark .settings-save-bar {
+  background: var(--soft);
+  border-color: var(--border-strong);
+}
+
+.settings-save-bar.is-conflict {
+  border-color: color-mix(in srgb, var(--warn) 56%, var(--border-strong));
+}
+
+.settings-save-bar.is-error {
+  border-color: color-mix(in srgb, var(--bad) 52%, var(--border-strong));
+}
+
+.settings-save-bar.is-restored {
+  border-color: color-mix(in srgb, var(--focus) 50%, var(--border-strong));
+}
+
+.settings-save-bar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.settings-save-bar-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent);
+}
+
+.settings-save-bar.is-error .settings-save-bar-dot {
+  background: var(--bad);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 22%, transparent);
+}
+
+.settings-save-bar-icon {
+  flex: 0 0 auto;
+  color: var(--focus);
+}
+
+.settings-save-bar.is-conflict .settings-save-bar-icon {
+  color: var(--warn);
+}
+
+.settings-save-bar-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-save-bar-sep {
+  width: 1px;
+  height: 1.25rem;
+  flex: none;
+  background: var(--border);
+}
+
+.settings-save-bar-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+/* T07 白名单配置版本历史右侧抽屉 */
+.modal-backdrop.config-history-backdrop {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: stretch end;
+  overflow: hidden;
+  padding: 0;
+  background: var(--scrim-soft);
+  backdrop-filter: none;
+}
+
+.modal-panel.config-history-drawer {
+  width: min(100%, 40rem);
+  height: 100%;
+  max-height: 100dvh;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  animation: config-history-slide-in 220ms var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+@keyframes config-history-slide-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+.config-history-header {
+  align-items: flex-start;
+  padding: 0.95rem 1.15rem;
+}
+
+.config-history-title-wrap {
+  min-width: 0;
+}
+
+.config-history-title-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--foreground);
+}
+
+.config-history-title-row h2 {
+  font-size: 1rem;
+}
+
+.config-history-version-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 1.35rem;
+  padding: 0 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--focus) 36%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--focus-soft) 55%, var(--panel));
+  color: var(--focus);
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.config-history-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+}
+
+.config-history-body {
+  display: grid;
+  grid-template-rows: minmax(9rem, 15rem) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.config-history-list-pane {
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+  padding: 0.65rem 1rem;
+  background: color-mix(in srgb, var(--soft) 30%, var(--panel));
+}
+
+.config-history-list {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.config-history-item {
+  display: grid;
+  gap: 0.3rem;
+  width: 100%;
+  padding: 0.62rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.62rem;
+  background: var(--panel);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.config-history-item:hover {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--soft) 45%, var(--panel));
+}
+
+.config-history-item.is-selected {
+  border-color: var(--focus);
+  background: color-mix(in srgb, var(--focus-soft) 48%, var(--panel));
+}
+
+.config-history-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.config-history-item-ver {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.config-history-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.42rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.config-history-tag.is-live {
+  background: color-mix(in srgb, var(--good) 12%, var(--panel));
+  color: var(--good);
+}
+
+.config-history-tag.is-restored {
+  background: color-mix(in srgb, var(--focus-soft) 72%, var(--panel));
+  color: var(--focus);
+}
+
+.config-history-item-changes {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.config-history-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.9rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.config-history-item-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.config-history-detail-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.95rem 1.15rem 1.25rem;
+}
+
+.config-history-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.config-history-detail-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.config-history-detail-sub {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+.config-history-baseline-note {
+  padding: 0.75rem 0.85rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, var(--soft) 40%, var(--panel));
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.config-history-diff-list {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.config-history-diff-row {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.58rem;
+  background: color-mix(in srgb, var(--soft) 24%, var(--panel));
+}
+
+.config-history-diff-field {
+  color: var(--foreground);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.config-history-diff-values {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.config-history-diff-before {
+  padding: 0.14rem 0.42rem;
+  border-radius: 0.35rem;
+  background: color-mix(in srgb, var(--bad) 10%, var(--panel));
+  color: color-mix(in srgb, var(--bad) 84%, var(--foreground));
+  text-decoration: line-through;
+}
+
+.config-history-diff-arrow {
+  flex: none;
+  color: var(--muted);
+}
+
+.config-history-diff-after {
+  padding: 0.14rem 0.42rem;
+  border-radius: 0.35rem;
+  background: color-mix(in srgb, var(--good) 12%, var(--panel));
+  color: color-mix(in srgb, var(--good) 86%, var(--foreground));
+  font-weight: 600;
+}
+
+.config-history-empty,
+.config-history-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 1.5rem 1rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+.config-history-error {
+  color: var(--bad);
+}
+
+/* T07 内联 409 版本冲突核对横幅 */
+.settings-conflict-panel {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.9rem 1.05rem;
+  border: 1px solid color-mix(in srgb, var(--warn) 48%, var(--border));
+  border-radius: 0.72rem;
+  background: color-mix(in srgb, var(--warn) 8%, var(--panel));
+}
+
+.settings-conflict-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.settings-conflict-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  color: var(--foreground);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.settings-conflict-title svg {
+  color: var(--warn);
+  flex: none;
+}
+
+.settings-conflict-desc {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.77rem;
+  line-height: 1.5;
+}
+
+.settings-conflict-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.settings-conflict-diffs {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.settings-conflict-diff-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: 0.5rem;
+  background: var(--panel);
+  font-size: 0.76rem;
+}
+
+.settings-conflict-diff-field {
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.settings-conflict-diff-col {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-conflict-diff-col small {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.settings-conflict-diff-col code {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-field-error {
+  margin: 0;
+  color: var(--bad);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+@media (max-width: 639px) {
+  .settings-save-bar {
+    bottom: 0.85rem;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 0.4rem;
+    padding: 0.55rem 0.65rem;
+  }
+
+  .settings-save-bar-sep {
+    display: none;
+  }
+
+  .settings-conflict-diff-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-save-bar,
+  .modal-panel.config-history-drawer {
+    animation: none;
+  }
+
+  .config-history-item {
+    transition: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .input,
   .input-textarea,

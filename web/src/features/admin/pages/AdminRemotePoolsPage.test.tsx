@@ -16,6 +16,7 @@ const outlook = { family: 'outlook', sell_enabled: true, reclaim_hours: 24 };
 const gmail = { family: 'gmail', sell_enabled: true, reclaim_hours: 12 };
 const preset = { family: 'icloud', sell_enabled: true, reclaim_hours: 0 };
 const settings = {
+  version: 1,
   domain_enabled: true, advanced_enabled: true,
   domain_buy_min: 2, domain_buy_max: 10, domain_ttl_min_hours: 1, domain_ttl_max_hours: 48,
   families: [outlook, gmail, preset]
@@ -41,6 +42,7 @@ describe('Admin mail plane settings and pool supply', () => {
     useAppStore.setState({ language: 'zh-CN' });
     client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     client.setQueryData(queryKeys.me, { user: { role: 'admin', enabled: true, is_root: true } });
+    client.setQueryData(queryKeys.admin.mailPlanes, settings);
     client.setQueryData(queryKeys.mailPlanes, settings);
     client.setQueryData(remoteMailboxKeys.adminInventory(), {
       items: [1, 2].map((id) => ({ id, pool_id: 1, access_mode: 'pool', address: `pool${id}@example.test`, inventory_status: 'available' })),
@@ -51,7 +53,7 @@ describe('Admin mail plane settings and pool supply', () => {
     patch.mockReset().mockImplementation(() => success(settings));
     vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit) => {
       if (path === '/api/admin/mail-planes' && init.method === 'PATCH') return patch(JSON.parse(String(init.body)));
-      if (path === '/api/mail-planes') return getPlanes();
+      if (path === '/api/admin/mail-planes' || path === '/api/mail-planes') return getPlanes();
       if (path === '/api/advanced-catalog') return getCatalog();
       throw new Error(`Unexpected request: ${path}`);
     }));
@@ -102,7 +104,7 @@ describe('Admin mail plane settings and pool supply', () => {
   });
 
   it('distinguishes presets, self-binding and site supply even when unsupported sale switches are on', async () => {
-    client.setQueryData(queryKeys.mailPlanes, { ...settings, families: [{ ...outlook, sell_enabled: false }, gmail, preset] });
+    client.setQueryData(queryKeys.admin.mailPlanes, { ...settings, families: [{ ...outlook, sell_enabled: false }, gmail, preset] });
     getCatalog.mockImplementationOnce(() => success({ items: [{ ...stock, family: 'gmail' }] }));
     await render();
     expect(family('iCloud').textContent).toContain('仅登记');
@@ -122,7 +124,7 @@ describe('Admin mail plane settings and pool supply', () => {
     { reason: 'full settings', families: settings.families },
     { reason: 'missing families', families: [] }
   ])('points a closed entrance at Feature Access: $reason', async ({ families }) => {
-    client.setQueryData(queryKeys.mailPlanes, { ...settings, families, advanced_enabled: false });
+    client.setQueryData(queryKeys.admin.mailPlanes, { ...settings, families, advanced_enabled: false });
     await render();
     expect(container.textContent).toMatch(/高级邮箱入口已关闭.*功能开放/);
     expect(container.textContent).not.toMatch(/本站可用库存|升级/);
@@ -174,7 +176,7 @@ describe('Admin mail plane settings and pool supply', () => {
     { reason: 'missing count', sale: true, items: [{ ...stock, available: undefined }] },
     { reason: 'invalid count', sale: true, items: [{ ...stock, available: -1 }] }
   ])('does not infer supply from an inconsistent summary: $reason', async ({ sale, items }) => {
-    client.setQueryData(queryKeys.mailPlanes, { ...settings, families: [{ ...outlook, sell_enabled: sale }] });
+    client.setQueryData(queryKeys.admin.mailPlanes, { ...settings, families: [{ ...outlook, sell_enabled: sale }] });
     getCatalog.mockImplementationOnce(() => success({ items }));
     await render();
     expect(container.textContent).toContain('暂时无法核对');
@@ -204,7 +206,7 @@ describe('Admin mail plane settings and pool supply', () => {
     const expired = { updatedAt: Date.now() - 60_000 };
     act(() => {
       if (source === 'catalog') client.setQueryData(queryKeys.advancedCatalog, { items: [stock] }, expired);
-      else client.setQueryData(queryKeys.mailPlanes, settings, expired);
+      else client.setQueryData(queryKeys.admin.mailPlanes, settings, expired);
     });
     await settle();
     expect(container.textContent).toContain('暂时无法核对');
@@ -259,7 +261,7 @@ describe('Admin mail plane settings and pool supply', () => {
     act(() => toggle().click());
     const updated = { ...outlook, reclaim_hours: 48 };
     act(() => {
-      client.setQueryData(queryKeys.mailPlanes, { ...settings, families: [gmail, updated, preset] });
+      client.setQueryData(queryKeys.admin.mailPlanes, { ...settings, families: [gmail, updated, preset] });
       client.setQueryData(queryKeys.advancedCatalog, { items: [{ ...stock, lease_hours: 48 }] });
     });
     await settle();
@@ -284,14 +286,14 @@ describe('Admin mail plane settings and pool supply', () => {
     getCatalog.mockImplementationOnce(() => success({ items: [] }));
     await click('保存');
     expect(patch).toHaveBeenCalledTimes(2);
-    expect(patch).toHaveBeenLastCalledWith({ families: [edited] });
+    expect(patch).toHaveBeenLastCalledWith({ expected_version: 1, families: [edited] });
     expect(getCatalog).toHaveBeenCalledTimes(3);
     expect(container.textContent).toContain('Outlook 未开售');
     expect(container.textContent).not.toContain('草稿未保存');
   });
 
   it('blocks invalid lease hours and quantity ranges and only saves corrected values', async () => {
-    client.setQueryData(queryKeys.mailPlanes, { ...settings, advanced_buy_min: 2, advanced_buy_max: 10 });
+    client.setQueryData(queryKeys.admin.mailPlanes, { ...settings, advanced_buy_min: 2, advanced_buy_max: 10 });
     await render();
     function change(field: HTMLInputElement, value: string) {
       act(() => {
@@ -317,7 +319,7 @@ describe('Admin mail plane settings and pool supply', () => {
     patch.mockImplementationOnce(() => success({ ...settings, families: [updated, gmail, preset], advanced_buy_min: 3, advanced_buy_max: 10 }));
     getCatalog.mockImplementationOnce(() => success({ items: [{ ...stock, lease_hours: 48 }] }));
     await click('保存');
-    expect(patch).toHaveBeenCalledExactlyOnceWith({ families: [updated], advanced_buy_min: 3 });
+    expect(patch).toHaveBeenCalledExactlyOnceWith({ expected_version: 1, families: [updated], advanced_buy_min: 3 });
     expect(container.querySelector('.ops-supply-banner')?.textContent).toContain('48 小时');
   });
 
@@ -350,11 +352,11 @@ describe('Admin mail plane settings and pool supply', () => {
     expect(fetch).not.toHaveBeenCalled();
     act(() => switches[0].click());
     await click('保存');
-    expect(patch).toHaveBeenCalledExactlyOnceWith({ domain_enabled: false });
+    expect(patch).toHaveBeenCalledExactlyOnceWith({ expected_version: 1, domain_enabled: false });
   });
 
   it.each(['advanced_enabled', 'domain_ttl_max_hours'])('does not guess a missing Feature Access value: %s', async (key) => {
-    client.setQueryData(queryKeys.mailPlanes, { ...settings, [key]: undefined });
+    client.setQueryData(queryKeys.admin.mailPlanes, { ...settings, [key]: undefined });
     await render(AdminMailPlanesPage);
     expect(container.textContent).toContain('暂时无法核对');
     expect(container.textContent).not.toContain('入口已开放');
@@ -367,7 +369,7 @@ describe('Admin mail plane settings and pool supply', () => {
     await render(AdminMailPlanesPage);
     const entrance = () => container.querySelectorAll<HTMLButtonElement>('[role="switch"]')[1];
     act(() => entrance().click());
-    act(() => client.setQueryData(queryKeys.mailPlanes, settings, { updatedAt: Date.now() - 60_000 }));
+    act(() => client.setQueryData(queryKeys.admin.mailPlanes, settings, { updatedAt: Date.now() - 60_000 }));
     await settle();
     expect(container.textContent).toContain('暂时无法核对');
     expect(container.textContent).not.toContain('入口已开放');
@@ -383,7 +385,7 @@ describe('Admin mail plane settings and pool supply', () => {
     const entrance = () => container.querySelectorAll<HTMLButtonElement>('[role="switch"]')[1];
     act(() => entrance().click());
     const refreshed = { ...settings, domain_buy_min: 3 };
-    act(() => client.setQueryData(queryKeys.mailPlanes, refreshed));
+    act(() => client.setQueryData(queryKeys.admin.mailPlanes, refreshed));
     await settle();
     expect(entrance().getAttribute('aria-checked')).toBe('false');
     expect(container.textContent).toMatch(/高级邮箱入口已开放.*号池.*Outlook/);
@@ -395,7 +397,7 @@ describe('Admin mail plane settings and pool supply', () => {
     expect(container.textContent).toContain('高级邮箱入口已开放');
     patch.mockImplementationOnce(() => success({ ...refreshed, advanced_enabled: false }));
     await click('保存');
-    expect(patch).toHaveBeenLastCalledWith({ advanced_enabled: false });
+    expect(patch).toHaveBeenLastCalledWith({ expected_version: 1, advanced_enabled: false });
     expect(container.querySelector('input')?.value).toBe('3');
     expect(container.textContent).toContain('高级邮箱入口已关闭');
     expect(container.textContent).not.toContain('草稿未保存');
@@ -429,5 +431,25 @@ describe('Admin mail plane settings and pool supply', () => {
     expect(body).toContain('交接中');
     expect(body).toContain('撤销中');
     expect(body).not.toMatch(/\b(available|assigned|quarantine|expired|retired|reading|handover|revoking)\b/);
+  });
+
+  it('does not fetch /api/admin/mail-planes for unseeded inventory-only admin and fetches version after switching to supply', async () => {
+    const manager = (permission: string) => ({
+      user: { role: 'admin', enabled: true, admin_permissions: [permission] }
+    });
+    // 清空未预填缓存，验证 inventory-only 管理员冷启动零调用 /api/admin/mail-planes。
+    client.removeQueries({ queryKey: queryKeys.admin.mailPlanes });
+    client.removeQueries({ queryKey: queryKeys.mailPlanes });
+    client.setQueryData(queryKeys.me, manager('inventory'));
+    getPlanes.mockImplementation(() => success({ ...settings, version: 7 }));
+
+    await render();
+    expect(getPlanes).not.toHaveBeenCalled();
+
+    // 切换为 supply 管理员后主动拉取 /api/admin/mail-planes 并拿到 version=7。
+    act(() => client.setQueryData(queryKeys.me, manager('supply')));
+    await settle();
+    expect(getPlanes).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData<{ version?: number }>(queryKeys.admin.mailPlanes)?.version).toBe(7);
   });
 });

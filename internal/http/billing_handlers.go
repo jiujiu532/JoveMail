@@ -427,6 +427,52 @@ func (h *Handler) epayPaymentCallback(c *gin.Context) {
 
 // ---- admin ----
 
+type adminPlanDTO struct {
+	ID                  uint      `json:"id"`
+	Version             int64     `json:"version"`
+	Code                string    `json:"code"`
+	Name                string    `json:"name"`
+	Tagline             string    `json:"tagline"`
+	SortOrder           int       `json:"sort_order"`
+	IsActive            bool      `json:"is_active"`
+	Featured            bool      `json:"featured"`
+	Listed              bool      `json:"listed"`
+	PriceMonthlyCents   int64     `json:"price_monthly_cents"`
+	PriceQuarterlyCents int64     `json:"price_quarterly_cents"`
+	PriceYearlyCents    int64     `json:"price_yearly_cents"`
+	QuotaJSON           string    `json:"quota_json"`
+	DurationDays        int64     `json:"duration_days"`
+	Tier                int       `json:"tier"`
+	DomainFreeMonthly   int64     `json:"domain_free_monthly"`
+	RentalDiscountBPS   int64     `json:"rental_discount_bps"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
+}
+
+func makeAdminPlanDTO(plan models.Plan) adminPlanDTO {
+	return adminPlanDTO{
+		ID:                  plan.ID,
+		Version:             normalizedPositiveVersion(plan.ConfigRev),
+		Code:                plan.Code,
+		Name:                plan.Name,
+		Tagline:             plan.Tagline,
+		SortOrder:           plan.SortOrder,
+		IsActive:            plan.IsActive,
+		Featured:            plan.Featured,
+		Listed:              plan.Listed,
+		PriceMonthlyCents:   plan.PriceMonthlyCents,
+		PriceQuarterlyCents: plan.PriceQuarterlyCents,
+		PriceYearlyCents:    plan.PriceYearlyCents,
+		QuotaJSON:           plan.QuotaJSON,
+		DurationDays:        plan.DurationDays,
+		Tier:                plan.Tier,
+		DomainFreeMonthly:   plan.DomainFreeMonthly,
+		RentalDiscountBPS:   plan.RentalDiscountBPS,
+		CreatedAt:           plan.CreatedAt,
+		UpdatedAt:           plan.UpdatedAt,
+	}
+}
+
 func (h *Handler) adminListPlans(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
@@ -436,10 +482,38 @@ func (h *Handler) adminListPlans(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ok(c, gin.H{"plans": plans})
+	dtos := make([]adminPlanDTO, 0, len(plans))
+	for _, plan := range plans {
+		dtos = append(dtos, makeAdminPlanDTO(plan))
+	}
+	ok(c, gin.H{"plans": dtos})
+}
+
+// GET /api/admin/plans/:id — 单套餐管理详情（含配置版本 version）。
+func (h *Handler) adminGetPlan(c *gin.Context) {
+	if !h.requireAdmin(c) {
+		return
+	}
+	id, err := strconv.ParseUint(strings.TrimSpace(c.Param("id")), 10, 64)
+	if err != nil || id == 0 {
+		fail(c, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var plan models.Plan
+	if err := h.DB.First(&plan, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			fail(c, http.StatusNotFound, "plan not found")
+			return
+		}
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(c, makeAdminPlanDTO(plan))
 }
 
 type adminPlanInput struct {
+	ExpectedVersion     *int64  `json:"expected_version"`
+	RestoredFromVersion *int64  `json:"restored_from_version"`
 	RentalDiscountBPS   *int64  `json:"rental_discount_bps"`
 	Tier                *int    `json:"tier"`
 	DomainFreeMonthly   *int64  `json:"domain_free_monthly"`
@@ -457,9 +531,10 @@ type adminPlanInput struct {
 	DurationDays        *int64  `json:"duration_days"`
 }
 
-// POST /api/admin/plans — 套餐 CRUD。
+// POST /api/admin/plans — 创建套餐并在同事务内记录初版配置历史（config_rev=1）。
 func (h *Handler) adminCreatePlan(c *gin.Context) {
-	if !h.requireAdmin(c) {
+	admin, allowed := h.requireAdminSession(c)
+	if !allowed {
 		return
 	}
 	var input adminPlanInput
@@ -474,15 +549,6 @@ func (h *Handler) adminCreatePlan(c *gin.Context) {
 	code := strings.TrimSpace(*input.Code)
 	if len(code) > 40 {
 		fail(c, http.StatusBadRequest, "code is too long")
-		return
-	}
-	var count int64
-	if err := h.DB.Model(&models.Plan{}).Where("code = ?", code).Count(&count).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if count > 0 {
-		fail(c, http.StatusBadRequest, "plan code already exists")
 		return
 	}
 	quotaJSON, err := normalizePlanQuotaJSON(input.QuotaJSON)
@@ -527,53 +593,74 @@ func (h *Handler) adminCreatePlan(c *gin.Context) {
 		PriceYearlyCents:    pointerInt64Value(input.PriceYearlyCents),
 		QuotaJSON:           quotaJSON,
 		DurationDays:        pointerInt64Value(input.DurationDays),
+		ConfigRev:           1,
 	}
 	if plan.DurationDays < 0 {
 		fail(c, http.StatusBadRequest, "duration_days must be zero or greater")
 		return
 	}
-	if err := h.DB.Create(&plan).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	err = h.DB.Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&models.Plan{}).Where("code = ?", code).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return httpStatusError{Status: http.StatusBadRequest, Message: "plan code already exists"}
+		}
+		if err := tx.Create(&plan).Error; err != nil {
+			if isUniqueConstraintError(err) {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "plan code already exists"}
+			}
+			return err
+		}
+		// GORM 对 default:true 会跳过显式 false，Create 后内存字段也会被默认值覆盖。
+		// 必须以入参意图值补写，不能看 plan.IsActive / plan.Listed。
+		if !isActive || !listed {
+			updates := map[string]any{}
+			if !isActive {
+				updates["is_active"] = false
+			}
+			if !listed {
+				updates["listed"] = false
+			}
+			if err := tx.Model(&plan).Updates(updates).Error; err != nil {
+				return err
+			}
+			plan.IsActive = isActive
+			plan.Listed = listed
+		}
+		plan.ConfigRev = 1
+		snapJSON, snapErr := marshalSafeSnapshot(buildPlanSafeSnapshot(plan))
+		if snapErr != nil {
+			return snapErr
+		}
+		return db.RecordPlanConfigHistory(tx, models.PlanConfigHistory{
+			PlanID:        plan.ID,
+			ConfigRev:     1,
+			SchemaVersion: models.SettingsHistorySchemaVersionV1,
+			SafeSnapshot:  snapJSON,
+			ActorID:       admin.ID,
+			ActorEmail:    admin.Email,
+			SavedAt:       time.Now().UTC(),
+		})
+	})
+	if err != nil {
+		handleSettingsWriteError(c, err)
 		return
 	}
-	// GORM 对 default:true 会跳过显式 false，Create 后内存字段也会被默认值覆盖。
-	// 必须以入参意图值补写，不能看 plan.IsActive / plan.Listed。
-	if !isActive || !listed {
-		updates := map[string]any{}
-		if !isActive {
-			updates["is_active"] = false
-		}
-		if !listed {
-			updates["listed"] = false
-		}
-		if err := h.DB.Model(&plan).Updates(updates).Error; err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-		plan.IsActive = isActive
-		plan.Listed = listed
-	}
-	h.audit("billing.plan_create", actor(c), plan.Code, fmt.Sprintf("id=%d", plan.ID))
-	ok(c, plan)
+	h.audit("billing.plan_create", actor(c), plan.Code, fmt.Sprintf("id=%d version=%d", plan.ID, plan.ConfigRev))
+	ok(c, makeAdminPlanDTO(plan))
 }
 
-// PATCH /api/admin/plans/:id — 套餐局部更新。
+// PATCH /api/admin/plans/:id — 套餐局部更新（强校验 expected_version，条件递增 config_rev 并同事务记历史）。
 func (h *Handler) adminPatchPlan(c *gin.Context) {
-	if !h.requireAdmin(c) {
+	admin, allowed := h.requireAdminSession(c)
+	if !allowed {
 		return
 	}
 	id, err := strconv.ParseUint(strings.TrimSpace(c.Param("id")), 10, 64)
-	if err != nil {
+	if err != nil || id == 0 {
 		fail(c, http.StatusBadRequest, "invalid id")
-		return
-	}
-	var plan models.Plan
-	if err := h.DB.First(&plan, id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			fail(c, http.StatusNotFound, "plan not found")
-			return
-		}
-		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	var input adminPlanInput
@@ -581,90 +668,193 @@ func (h *Handler) adminPatchPlan(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if input.Code != nil {
-		code := strings.TrimSpace(*input.Code)
-		if code == "" || len(code) > 40 {
-			fail(c, http.StatusBadRequest, "code must be 1-40 characters")
-			return
-		}
-		var count int64
-		if err := h.DB.Model(&models.Plan{}).Where("code = ? AND id <> ?", code, plan.ID).Count(&count).Error; err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if count > 0 {
-			fail(c, http.StatusBadRequest, "plan code already exists")
-			return
-		}
-		plan.Code = code
-	}
-	if input.Name != nil {
-		plan.Name = strings.TrimSpace(*input.Name)
-	}
-	if input.Tagline != nil {
-		tagline := strings.TrimSpace(*input.Tagline)
-		if len(tagline) > 160 {
-			fail(c, http.StatusBadRequest, "tagline is too long")
-			return
-		}
-		plan.Tagline = tagline
-	}
-	if input.RentalDiscountBPS != nil {
-		plan.RentalDiscountBPS = *input.RentalDiscountBPS
-	}
-	if input.Tier != nil {
-		plan.Tier = *input.Tier
-	}
-	if input.DomainFreeMonthly != nil {
-		plan.DomainFreeMonthly = *input.DomainFreeMonthly
-	}
-	if input.SortOrder != nil {
-		plan.SortOrder = *input.SortOrder
-	}
-	if input.IsActive != nil {
-		plan.IsActive = *input.IsActive
-	}
-	if input.Featured != nil {
-		plan.Featured = *input.Featured
-	}
-	if input.Listed != nil {
-		plan.Listed = *input.Listed
-	}
-	if err := validatePlanPrices(input); err != nil {
+	expectedVersion, err := requirePositiveExpectedVersion(input.ExpectedVersion)
+	if err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	// 局部更新语义：未携带的价格字段保持原值，不得清零。
-	if input.PriceMonthlyCents != nil {
-		plan.PriceMonthlyCents = *input.PriceMonthlyCents
-	}
-	if input.PriceQuarterlyCents != nil {
-		plan.PriceQuarterlyCents = *input.PriceQuarterlyCents
-	}
-	if input.PriceYearlyCents != nil {
-		plan.PriceYearlyCents = *input.PriceYearlyCents
-	}
-	if input.QuotaJSON != nil {
-		quotaJSON, err := normalizePlanQuotaJSON(input.QuotaJSON)
-		if err != nil {
-			fail(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		plan.QuotaJSON = quotaJSON
-	}
-	if input.DurationDays != nil {
-		if *input.DurationDays < 0 {
-			fail(c, http.StatusBadRequest, "duration_days must be zero or greater")
-			return
-		}
-		plan.DurationDays = *input.DurationDays
-	}
-	if err := h.DB.Save(&plan).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	restoredFrom, err := validateRestoredFromVersion(input.RestoredFromVersion, expectedVersion)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.audit("billing.plan_patch", actor(c), plan.Code, fmt.Sprintf("id=%d", plan.ID))
-	ok(c, plan)
+
+	var updated models.Plan
+	err = h.DB.Transaction(func(tx *gorm.DB) error {
+		var current models.Plan
+		if err := lockForUpdate(tx).First(&current, id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return httpStatusError{Status: http.StatusNotFound, Message: "plan not found"}
+			}
+			return err
+		}
+		currentRev := normalizedPositiveVersion(current.ConfigRev)
+		if currentRev != expectedVersion {
+			return &settingsVersionConflictError{
+				CurrentVersion: currentRev,
+				Latest:         makeAdminPlanDTO(current),
+				Message:        "plan changed, reload before saving",
+			}
+		}
+
+		next := current
+		if input.Code != nil {
+			code := strings.TrimSpace(*input.Code)
+			if code == "" || len(code) > 40 {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "code must be 1-40 characters"}
+			}
+			var count int64
+			if err := tx.Model(&models.Plan{}).Where("code = ? AND id <> ?", code, current.ID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "plan code already exists"}
+			}
+			next.Code = code
+		}
+		if input.Name != nil {
+			next.Name = strings.TrimSpace(*input.Name)
+		}
+		if input.Tagline != nil {
+			tagline := strings.TrimSpace(*input.Tagline)
+			if len(tagline) > 160 {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "tagline is too long"}
+			}
+			next.Tagline = tagline
+		}
+		if input.RentalDiscountBPS != nil {
+			next.RentalDiscountBPS = *input.RentalDiscountBPS
+		}
+		if input.Tier != nil {
+			next.Tier = *input.Tier
+		}
+		if input.DomainFreeMonthly != nil {
+			next.DomainFreeMonthly = *input.DomainFreeMonthly
+		}
+		if input.SortOrder != nil {
+			next.SortOrder = *input.SortOrder
+		}
+		if input.IsActive != nil {
+			next.IsActive = *input.IsActive
+		}
+		if input.Featured != nil {
+			next.Featured = *input.Featured
+		}
+		if input.Listed != nil {
+			next.Listed = *input.Listed
+		}
+		if err := validatePlanPrices(input); err != nil {
+			return httpStatusError{Status: http.StatusBadRequest, Message: err.Error()}
+		}
+		// 局部更新语义：未携带的价格字段保持原值，不得清零。
+		if input.PriceMonthlyCents != nil {
+			next.PriceMonthlyCents = *input.PriceMonthlyCents
+		}
+		if input.PriceQuarterlyCents != nil {
+			next.PriceQuarterlyCents = *input.PriceQuarterlyCents
+		}
+		if input.PriceYearlyCents != nil {
+			next.PriceYearlyCents = *input.PriceYearlyCents
+		}
+		if input.QuotaJSON != nil {
+			quotaJSON, qErr := normalizePlanQuotaJSON(input.QuotaJSON)
+			if qErr != nil {
+				return httpStatusError{Status: http.StatusBadRequest, Message: qErr.Error()}
+			}
+			next.QuotaJSON = quotaJSON
+		}
+		if input.DurationDays != nil {
+			if *input.DurationDays < 0 {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "duration_days must be zero or greater"}
+			}
+			next.DurationDays = *input.DurationDays
+		}
+
+		now := time.Now().UTC()
+		baseJSON, snapErr := marshalSafeSnapshot(buildPlanSafeSnapshot(current))
+		if snapErr != nil {
+			return snapErr
+		}
+		if err := db.EnsurePlanBaselineHistory(tx, models.PlanConfigHistory{
+			PlanID:        current.ID,
+			ConfigRev:     currentRev,
+			SchemaVersion: models.SettingsHistorySchemaVersionV1,
+			SafeSnapshot:  baseJSON,
+			ActorID:       0,
+			ActorEmail:    "system",
+			SavedAt:       baselineSavedAt(current.UpdatedAt, current.CreatedAt, now),
+		}); err != nil {
+			return err
+		}
+		if restoredFrom != nil {
+			if _, histErr := db.GetPlanConfigHistoryVersion(tx, current.ID, *restoredFrom); histErr != nil {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "restored_from_version does not exist"}
+			}
+		}
+
+		nextRev := currentRev + 1
+		res := tx.Model(&models.Plan{}).
+			Where("id = ? AND config_rev = ?", current.ID, current.ConfigRev).
+			Updates(map[string]any{
+				"code":                  next.Code,
+				"name":                  next.Name,
+				"tagline":               next.Tagline,
+				"sort_order":            next.SortOrder,
+				"is_active":             next.IsActive,
+				"featured":              next.Featured,
+				"listed":                next.Listed,
+				"price_monthly_cents":   next.PriceMonthlyCents,
+				"price_quarterly_cents": next.PriceQuarterlyCents,
+				"price_yearly_cents":    next.PriceYearlyCents,
+				"quota_json":            next.QuotaJSON,
+				"duration_days":         next.DurationDays,
+				"tier":                  next.Tier,
+				"domain_free_monthly":   next.DomainFreeMonthly,
+				"rental_discount_bps":   next.RentalDiscountBPS,
+				"config_rev":            nextRev,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			var latest models.Plan
+			if reloadErr := tx.First(&latest, current.ID).Error; reloadErr != nil {
+				return reloadErr
+			}
+			return &settingsVersionConflictError{
+				CurrentVersion: normalizedPositiveVersion(latest.ConfigRev),
+				Latest:         makeAdminPlanDTO(latest),
+				Message:        "plan changed, reload before saving",
+			}
+		}
+		if err := tx.First(&updated, current.ID).Error; err != nil {
+			return err
+		}
+		nextJSON, snapErr := marshalSafeSnapshot(buildPlanSafeSnapshot(updated))
+		if snapErr != nil {
+			return snapErr
+		}
+		return db.RecordPlanConfigHistory(tx, models.PlanConfigHistory{
+			PlanID:          updated.ID,
+			ConfigRev:       nextRev,
+			SchemaVersion:   models.SettingsHistorySchemaVersionV1,
+			SafeSnapshot:    nextJSON,
+			ActorID:         admin.ID,
+			ActorEmail:      admin.Email,
+			RestoredFromRev: restoredFrom,
+			SavedAt:         now,
+		})
+	})
+	if err != nil {
+		handleSettingsWriteError(c, err)
+		return
+	}
+	meta := fmt.Sprintf("id=%d version=%d", updated.ID, updated.ConfigRev)
+	if restoredFrom != nil {
+		meta = fmt.Sprintf("id=%d version=%d restored_from=%d", updated.ID, updated.ConfigRev, *restoredFrom)
+	}
+	h.audit("billing.plan_patch", actor(c), updated.Code, meta)
+	ok(c, makeAdminPlanDTO(updated))
 }
 
 type adminOrdersQueryFilter struct {
@@ -950,98 +1140,218 @@ func (h *Handler) adminBillingSettings(c *gin.Context) {
 	ok(c, billingSettingsDTO(settings))
 }
 
-// PATCH /api/admin/billing-settings — 通道配置更新；密钥经 AES-GCM 密封落库。
+// PATCH /api/admin/billing-settings — 过渡期兼容混写端点（兼容至 T10/T13 切页后停用）。
+// 仅按实际触达的分组限定列更新并递增对应版本号；若携带预期版本号则执行严格冲突校验。
 func (h *Handler) adminPatchBillingSettings(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
 	}
-	settings, err := db.EnsureBillingSettings(h.DB)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
 	var input struct {
-		EpayGatewayURL   *string `json:"epay_gateway_url"`
-		EpayPID          *string `json:"epay_pid"`
-		EpayKey          *string `json:"epay_key"`
-		EpayChannel      *string `json:"epay_channel"`
-		ManualClaimNote  *string `json:"manual_claim_note"`
-		OutlookUnitCents *int64  `json:"outlook_unit_cents"`
-		DomainUnitCents  *int64  `json:"domain_unit_cents"`
-		APIPackCents     *int64  `json:"api_pack_cents"`
-		APIPackCalls     *int64  `json:"api_pack_calls"`
-		TopupCents       *int64  `json:"topup_cents"`
+		ExpectedVersion        *int64  `json:"expected_version"`
+		ExpectedPricingVersion *int64  `json:"expected_pricing_version"`
+		ExpectedPaymentVersion *int64  `json:"expected_payment_version"`
+		EpayGatewayURL         *string `json:"epay_gateway_url"`
+		EpayPID                *string `json:"epay_pid"`
+		EpayKey                *string `json:"epay_key"`
+		ClearEpayKey           *bool   `json:"clear_epay_key"`
+		EpayChannel            *string `json:"epay_channel"`
+		ManualClaimNote        *string `json:"manual_claim_note"`
+		OutlookUnitCents       *int64  `json:"outlook_unit_cents"`
+		DomainUnitCents        *int64  `json:"domain_unit_cents"`
+		APIPackCents           *int64  `json:"api_pack_cents"`
+		APIPackCalls           *int64  `json:"api_pack_calls"`
+		TopupCents             *int64  `json:"topup_cents"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if input.EpayGatewayURL != nil {
-		raw := strings.TrimSpace(*input.EpayGatewayURL)
-		if raw != "" {
-			parsed, err := url.Parse(raw)
-			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-				fail(c, http.StatusBadRequest, "epay_gateway_url must be an http(s) URL")
-				return
-			}
-		}
-		settings.EpayGatewayURL = raw
-	}
-	if input.EpayPID != nil {
-		settings.EpayPID = strings.TrimSpace(*input.EpayPID)
-	}
-	if input.EpayKey != nil && *input.EpayKey != "***" {
-		plain := strings.TrimSpace(*input.EpayKey)
-		if plain == "" {
-			settings.EpayKey = ""
-		} else {
-			sealed, err := h.sealSecret(plain)
-			if err != nil {
-				fail(c, http.StatusInternalServerError, err.Error())
-				return
-			}
-			settings.EpayKey = sealed
-		}
-	}
-	if input.EpayChannel != nil {
-		channel := strings.ToLower(strings.TrimSpace(*input.EpayChannel))
-		if channel == "" {
-			channel = models.EpayChannelAlipay
-		}
-		if channel != models.EpayChannelAlipay && channel != models.EpayChannelWepay {
-			fail(c, http.StatusBadRequest, "unsupported payment channel")
-			return
-		}
-		settings.EpayChannel = channel
-	}
-	if input.ManualClaimNote != nil {
-		settings.ManualClaimNote = strings.TrimSpace(*input.ManualClaimNote)
-	}
-	if input.OutlookUnitCents != nil {
-		settings.OutlookUnitCents = *input.OutlookUnitCents
-	}
-	if input.DomainUnitCents != nil {
-		settings.DomainUnitCents = *input.DomainUnitCents
-	}
-	if input.APIPackCents != nil {
-		settings.APIPackCents = *input.APIPackCents
-	}
-	if input.APIPackCalls != nil {
-		settings.APIPackCalls = *input.APIPackCalls
-	}
-	if input.TopupCents != nil {
-		settings.TopupCents = *input.TopupCents
-	}
-	if settings.OutlookUnitCents < 0 || settings.DomainUnitCents < 0 || settings.TopupCents < 0 || settings.APIPackCents < 0 || settings.APIPackCalls < 0 || (settings.APIPackCents == 0) != (settings.APIPackCalls == 0) {
-		fail(c, http.StatusBadRequest, "invalid price or exchange pack")
+	if (input.ExpectedVersion != nil && *input.ExpectedVersion < 1) ||
+		(input.ExpectedPricingVersion != nil && *input.ExpectedPricingVersion < 1) ||
+		(input.ExpectedPaymentVersion != nil && *input.ExpectedPaymentVersion < 1) {
+		fail(c, http.StatusBadRequest, "expected version must be a positive integer")
 		return
 	}
-	if err := h.DB.Save(settings).Error; err != nil {
+	if _, err := db.EnsureBillingSettings(h.DB); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+
+	touchesPayment := input.EpayGatewayURL != nil || input.EpayPID != nil || input.EpayKey != nil ||
+		input.ClearEpayKey != nil || input.EpayChannel != nil || input.ManualClaimNote != nil
+	touchesPricing := input.OutlookUnitCents != nil || input.DomainUnitCents != nil ||
+		input.APIPackCents != nil || input.APIPackCalls != nil || input.TopupCents != nil
+
+	// 过渡期内：若请求显式携带了任意分项预期版本号，则对本次实际触达的每个分组均强制要求对应版本号。
+	hasAnyVersion := input.ExpectedVersion != nil || input.ExpectedPricingVersion != nil || input.ExpectedPaymentVersion != nil
+	if hasAnyVersion && input.ExpectedVersion == nil {
+		if touchesPricing && input.ExpectedPricingVersion == nil {
+			fail(c, http.StatusBadRequest, "expected_pricing_version is required when updating pricing fields with version check")
+			return
+		}
+		if touchesPayment && input.ExpectedPaymentVersion == nil {
+			fail(c, http.StatusBadRequest, "expected_payment_version is required when updating payment fields with version check")
+			return
+		}
+	}
+
+	var updated models.SystemBillingSettings
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var current models.SystemBillingSettings
+		if err := lockForUpdate(tx).First(&current, "id = ?", 1).Error; err != nil {
+			return err
+		}
+		curPricing := normalizedPositiveVersion(current.PricingRev)
+		curPayment := normalizedPositiveVersion(current.PaymentRev)
+
+		// 若客户端携带预期版本号则严格核对（含无字段写出的 no-op 请求），防止静默覆写或放过过期版本。
+		if input.ExpectedPricingVersion != nil && *input.ExpectedPricingVersion != curPricing {
+			return &settingsVersionConflictError{
+				CurrentVersion: curPricing,
+				Latest:         billingSettingsDTO(&current),
+				Message:        "billing rules changed, reload before saving",
+			}
+		}
+		if input.ExpectedPaymentVersion != nil && *input.ExpectedPaymentVersion != curPayment {
+			return &settingsVersionConflictError{
+				CurrentVersion: curPayment,
+				Latest:         billingSettingsDTO(&current),
+				Message:        "payment settings changed, reload before saving",
+			}
+		}
+		if input.ExpectedVersion != nil {
+			if touchesPricing && !touchesPayment && *input.ExpectedVersion != curPricing {
+				return &settingsVersionConflictError{
+					CurrentVersion: curPricing,
+					Latest:         billingSettingsDTO(&current),
+					Message:        "billing rules changed, reload before saving",
+				}
+			}
+			if touchesPayment && !touchesPricing && *input.ExpectedVersion != curPayment {
+				return &settingsVersionConflictError{
+					CurrentVersion: curPayment,
+					Latest:         billingSettingsDTO(&current),
+					Message:        "payment settings changed, reload before saving",
+				}
+			}
+			if (!touchesPricing && !touchesPayment || (touchesPricing && touchesPayment)) &&
+				(*input.ExpectedVersion != curPricing || *input.ExpectedVersion != curPayment) {
+				return &settingsVersionConflictError{
+					CurrentVersion: max(curPricing, curPayment),
+					Latest:         billingSettingsDTO(&current),
+					Message:        "billing settings changed, reload before saving",
+				}
+			}
+		}
+
+		updates := map[string]any{}
+		where := tx.Model(&models.SystemBillingSettings{}).Where("id = ?", current.ID)
+
+		if touchesPayment {
+			nextGateway := current.EpayGatewayURL
+			if input.EpayGatewayURL != nil {
+				raw := strings.TrimSpace(*input.EpayGatewayURL)
+				if raw != "" {
+					parsed, parseErr := url.Parse(raw)
+					if parseErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+						return httpStatusError{Status: http.StatusBadRequest, Message: "epay_gateway_url must be an http(s) URL"}
+					}
+				}
+				nextGateway = raw
+			}
+			nextPID := current.EpayPID
+			if input.EpayPID != nil {
+				nextPID = strings.TrimSpace(*input.EpayPID)
+			}
+			nextKey, _, secretStatus, secretErr := h.resolveSecretField(current.EpayKey, input.EpayKey, input.ClearEpayKey, "epay_key")
+			if secretErr != nil {
+				return httpStatusError{Status: secretStatus, Message: secretErr.Error()}
+			}
+			nextChannel := current.EpayChannel
+			if input.EpayChannel != nil {
+				channel := strings.ToLower(strings.TrimSpace(*input.EpayChannel))
+				if channel == "" {
+					channel = models.EpayChannelAlipay
+				}
+				if channel != models.EpayChannelAlipay && channel != models.EpayChannelWepay {
+					return httpStatusError{Status: http.StatusBadRequest, Message: "unsupported payment channel"}
+				}
+				nextChannel = channel
+			}
+			nextNote := current.ManualClaimNote
+			if input.ManualClaimNote != nil {
+				nextNote = strings.TrimSpace(*input.ManualClaimNote)
+			}
+			updates["epay_gateway_url"] = nextGateway
+			// GORM 默认将 EpayPID 映射为 epay_p_id 列。
+			updates["epay_p_id"] = nextPID
+			updates["epay_key"] = nextKey
+			updates["epay_channel"] = nextChannel
+			updates["manual_claim_note"] = nextNote
+			updates["payment_rev"] = curPayment + 1
+			where = where.Where("payment_rev = ?", current.PaymentRev)
+		}
+
+		if touchesPricing {
+			nextOutlook := current.OutlookUnitCents
+			nextDomain := current.DomainUnitCents
+			nextPackCents := current.APIPackCents
+			nextPackCalls := current.APIPackCalls
+			nextTopup := current.TopupCents
+			if input.OutlookUnitCents != nil {
+				nextOutlook = *input.OutlookUnitCents
+			}
+			if input.DomainUnitCents != nil {
+				nextDomain = *input.DomainUnitCents
+			}
+			if input.APIPackCents != nil {
+				nextPackCents = *input.APIPackCents
+			}
+			if input.APIPackCalls != nil {
+				nextPackCalls = *input.APIPackCalls
+			}
+			if input.TopupCents != nil {
+				nextTopup = *input.TopupCents
+			}
+			if nextOutlook < 0 || nextDomain < 0 || nextTopup < 0 || nextPackCents < 0 || nextPackCalls < 0 || (nextPackCents == 0) != (nextPackCalls == 0) {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "invalid price or exchange pack"}
+			}
+			updates["outlook_unit_cents"] = nextOutlook
+			updates["domain_unit_cents"] = nextDomain
+			updates["api_pack_cents"] = nextPackCents
+			updates["api_pack_calls"] = nextPackCalls
+			updates["topup_cents"] = nextTopup
+			updates["pricing_rev"] = curPricing + 1
+			where = where.Where("pricing_rev = ?", current.PricingRev)
+		}
+
+		if len(updates) == 0 {
+			updated = current
+			return nil
+		}
+		res := where.Updates(updates)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			var latest models.SystemBillingSettings
+			if reloadErr := tx.First(&latest, "id = ?", 1).Error; reloadErr != nil {
+				return reloadErr
+			}
+			return &settingsVersionConflictError{
+				CurrentVersion: max(normalizedPositiveVersion(latest.PricingRev), normalizedPositiveVersion(latest.PaymentRev)),
+				Latest:         billingSettingsDTO(&latest),
+				Message:        "billing settings changed, reload before saving",
+			}
+		}
+		return tx.First(&updated, "id = ?", 1).Error
+	})
+	if err != nil {
+		handleSettingsWriteError(c, err)
+		return
+	}
 	h.audit("billing_settings.patch", actor(c), "system-billing-settings", "")
-	ok(c, billingSettingsDTO(settings))
+	ok(c, billingSettingsDTO(&updated))
 }
 
 // ---- helpers ----
@@ -1163,6 +1473,8 @@ func orderMetaValue(metaJSON, key string) string {
 func billingSettingsDTO(settings *models.SystemBillingSettings) gin.H {
 	return gin.H{
 		"id":                 settings.ID,
+		"pricing_version":    normalizedPositiveVersion(settings.PricingRev),
+		"payment_version":    normalizedPositiveVersion(settings.PaymentRev),
 		"epay_gateway_url":   settings.EpayGatewayURL,
 		"epay_pid":           settings.EpayPID,
 		"epay_key_set":       settings.EpayKey != "",

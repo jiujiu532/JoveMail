@@ -32,7 +32,10 @@ const (
 	DomainHealthStatusError     = "error"
 )
 
-var ErrDomainCheckAlreadyRunning = errors.New("domain check run already running")
+var (
+	ErrDomainCheckAlreadyRunning   = errors.New("domain check run already running")
+	ErrDomainCheckSettingsConflict = errors.New("domain check settings changed, reload before saving")
+)
 
 type DomainHealthJob struct {
 	DB        *gorm.DB
@@ -76,6 +79,9 @@ func EnsureDomainCheckSettings(db *gorm.DB) (models.DomainCheckSettings, error) 
 	err := db.First(&settings, "id = ?", 1).Error
 	if err == nil {
 		settings = normalizeDomainCheckSettings(settings)
+		if settings.Revision < 1 {
+			settings.Revision = 1
+		}
 		return settings, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -92,25 +98,75 @@ func EnsureDomainCheckSettings(db *gorm.DB) (models.DomainCheckSettings, error) 
 		CheckInactive:     false,
 		FailureThreshold:  2,
 		RecoveryThreshold: 1,
+		Revision:          1,
 		NextRunAt:         &now,
 	}
 	if err := db.Create(&settings).Error; err != nil {
-		return settings, err
+		if err2 := db.First(&settings, "id = ?", 1).Error; err2 != nil {
+			return settings, err
+		}
+		settings = normalizeDomainCheckSettings(settings)
+		if settings.Revision < 1 {
+			settings.Revision = 1
+		}
+		return settings, nil
 	}
 	return settings, nil
 }
 
+// SaveDomainCheckSettings 仅更新域名巡检配置列，绝不覆盖后台巡检刚刷新的 last_run_at/next_run_at 与 revision。
 func SaveDomainCheckSettings(db *gorm.DB, settings models.DomainCheckSettings) (models.DomainCheckSettings, error) {
-	settings.ID = 1
-	settings = normalizeDomainCheckSettings(settings)
-	if settings.NextRunAt == nil {
-		next := time.Now().Add(time.Duration(settings.IntervalMinutes) * time.Minute)
-		settings.NextRunAt = &next
-	}
-	if err := db.Save(&settings).Error; err != nil {
+	if _, err := EnsureDomainCheckSettings(db); err != nil {
 		return settings, err
 	}
-	return settings, nil
+	settings.ID = 1
+	settings = normalizeDomainCheckSettings(settings)
+	updates := domainCheckSettingsConfigUpdates(settings)
+	if err := db.Model(&models.DomainCheckSettings{}).Where("id = ?", 1).Updates(updates).Error; err != nil {
+		return settings, err
+	}
+	var reloaded models.DomainCheckSettings
+	if err := db.First(&reloaded, "id = ?", 1).Error; err != nil {
+		return settings, err
+	}
+	return normalizeDomainCheckSettings(reloaded), nil
+}
+
+// SaveDomainCheckSettingsVersioned 在事务内按预期版本号条件更新域名巡检配置列并递增 revision，
+// 绝不触碰后台巡检实时维护的 last_run_at / next_run_at。
+func SaveDomainCheckSettingsVersioned(tx *gorm.DB, expectedVersion int64, settings models.DomainCheckSettings) (models.DomainCheckSettings, error) {
+	settings.ID = 1
+	settings = normalizeDomainCheckSettings(settings)
+	updates := domainCheckSettingsConfigUpdates(settings)
+	updates["revision"] = expectedVersion + 1
+	// 兼容异常未回填的 revision < 1 行（当 expectedVersion == 1 时视同基线版本 1 并推进至 2）。
+	res := tx.Model(&models.DomainCheckSettings{}).
+		Where("id = ? AND (revision = ? OR (? = 1 AND revision < 1))", 1, expectedVersion, expectedVersion).
+		Updates(updates)
+	if res.Error != nil {
+		return settings, res.Error
+	}
+	if res.RowsAffected != 1 {
+		return settings, ErrDomainCheckSettingsConflict
+	}
+	var reloaded models.DomainCheckSettings
+	if err := tx.First(&reloaded, "id = ?", 1).Error; err != nil {
+		return settings, err
+	}
+	return normalizeDomainCheckSettings(reloaded), nil
+}
+
+func domainCheckSettingsConfigUpdates(settings models.DomainCheckSettings) map[string]any {
+	return map[string]any{
+		"enabled":            settings.Enabled,
+		"interval_minutes":   settings.IntervalMinutes,
+		"timeout_ms":         settings.TimeoutMS,
+		"max_concurrency":    settings.MaxConcurrency,
+		"resolver_list_json": settings.ResolverListJSON,
+		"check_inactive":     settings.CheckInactive,
+		"failure_threshold":  settings.FailureThreshold,
+		"recovery_threshold": settings.RecoveryThreshold,
+	}
 }
 
 func DomainCheckResolvers(settings models.DomainCheckSettings) []string {

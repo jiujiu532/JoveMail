@@ -222,5 +222,31 @@ func writeDonateError(c *gin.Context, err error) {
 }
 
 func donateSettingsDTO(s models.DonateRewardSettings) gin.H {
-	return gin.H{"min_stay_days": s.MinStayDays, "commitment_days": s.CommitmentDays, "repair_days": s.RepairDays, "violation_days": s.ViolationDays, "exit_limit": s.ExitLimit, "machine_json": s.MachineJSON, "revision": strconv.FormatInt(s.Revision, 10)}
+	version := normalizedPositiveVersion(s.Revision)
+	return gin.H{
+		"version":         version,
+		"revision":        strconv.FormatInt(version, 10),
+		"min_stay_days":   s.MinStayDays,
+		"commitment_days": s.CommitmentDays,
+		"repair_days":     s.RepairDays,
+		"violation_days":  s.ViolationDays,
+		"exit_limit":      s.ExitLimit,
+		"machine_json":    s.MachineJSON,
+		"updated_at":      s.UpdatedAt,
+	}
+}
+
+// adminDonateSettingsDTO 仅供管理端配置读写与 409 最新基线使用：
+// 底层数据库 revision 列仅在此适配层转换为契约字段 version，不向外暴露 revision 字段。
+func adminDonateSettingsDTO(s models.DonateRewardSettings) gin.H {
+	return gin.H{
+		"version":         normalizedPositiveVersion(s.Revision),
+		"min_stay_days":   s.MinStayDays,
+		"commitment_days": s.CommitmentDays,
+		"repair_days":     s.RepairDays,
+		"violation_days":  s.ViolationDays,
+		"exit_limit":      s.ExitLimit,
+		"machine_json":    s.MachineJSON,
+		"updated_at":      s.UpdatedAt,
+	}
 }

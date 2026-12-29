@@ -261,7 +261,10 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
         storage_warn_message: quotaForm.storage_warn_message.trim()
       };
       const changed = Object.entries(values).filter(([key, value]) => value !== (current[key as keyof typeof values] ?? ''));
-      return patchJSON<QuotaSettingsWithWarnings>('/api/admin/quota-settings', Object.fromEntries(changed));
+      return patchJSON<QuotaSettingsWithWarnings>('/api/admin/quota-settings', {
+        expected_version: current.version ?? 1,
+        ...Object.fromEntries(changed)
+      });
     },
     onSuccess: (saved) => {
       queryClient.setQueryData(queryKeys.admin.quotaSettings, saved);

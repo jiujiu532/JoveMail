@@ -6,7 +6,42 @@ export type Terms = {
   violation_days: number;
   exit_limit: number;
 };
-export type DonateRewardSettings = Terms & { machine_json: string; revision: string };
+export type DonateRewardSafeSnapshot = Terms & { machine_json: string };
+export type DonateRewardSettings = DonateRewardSafeSnapshot & {
+  version: number;
+  revision?: string;
+  updated_at?: string;
+};
+export type DonateRewardSettingsUpdateInput = DonateRewardSafeSnapshot & {
+  expected_version: number;
+  restored_from_version?: number | null;
+};
+export type DonateRewardHistoryDiff = {
+  field: string;
+  before?: unknown;
+  after?: unknown;
+};
+export type DonateRewardHistorySummary = {
+  version: number;
+  schema_version: number;
+  actor_id: number;
+  actor_email: string;
+  restored_from_version?: number | null;
+  saved_at: string;
+  change_count: number;
+  changes: DonateRewardHistoryDiff[];
+};
+export type DonateRewardHistoryDetail = {
+  version: number;
+  schema_version: number;
+  actor_id: number;
+  actor_email: string;
+  restored_from_version?: number | null;
+  saved_at: string;
+  previous_version?: number | null;
+  snapshot: DonateRewardSafeSnapshot;
+  changes: DonateRewardHistoryDiff[];
+};
 export type DonationOffer = Terms & {
   stage: string;
   factor_bps: number;
@@ -56,7 +91,8 @@ export type Machine = {
   levels: { name: string; days: number; factor_bps: number }[];
   prizes: Prize[];
 };
-export type DonateMe = DonateRewardSettings & {
+export type DonateMe = Omit<DonateRewardSettings, 'version'> & {
+  version?: number;
   donate_blocked: boolean;
   donate_exit_count: number;
   ledgers: DonateLedger[];

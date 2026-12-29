@@ -181,6 +181,7 @@ func TestUserOnboardingRequiresNewUserAndCanComplete(t *testing.T) {
 	}
 	adminHeaders := sessionHeaders(adminLogin)
 	settings := perform(router, http.MethodPatch, "/api/admin/quota-settings", map[string]any{
+		"expected_version":                1,
 		"enable_user_onboarding":          true,
 		"require_public_domain_for_quota": true,
 	}, adminHeaders)
@@ -309,6 +310,7 @@ func TestAdminOnboardingCanBeRequiredWithoutAPIKey(t *testing.T) {
 	}
 	adminHeaders := sessionHeaders(adminLogin)
 	settings := perform(router, http.MethodPatch, "/api/admin/quota-settings", map[string]any{
+		"expected_version":                1,
 		"enable_user_onboarding":          true,
 		"require_public_domain_for_quota": false,
 	}, adminHeaders)

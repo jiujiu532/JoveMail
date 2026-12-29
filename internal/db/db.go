@@ -286,6 +286,8 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.DonateDomainDraw{},
 		&models.DonateRewardGrant{},
 		&models.DonateRewardSettings{},
+		&models.PlanConfigHistory{},
+		&models.SettingsConfigHistory{},
 		&models.FeedbackTicket{},
 		&models.FeedbackMessage{},
 	); err != nil {
@@ -313,6 +315,9 @@ func AutoMigrate(db *gorm.DB) error {
 		return err
 	}
 	if err := BackfillUserAuthzRevision(db); err != nil {
+		return err
+	}
+	if err := BackfillSettingsVersions(db); err != nil {
 		return err
 	}
 	if err := BackfillDomainBoolDefaults(db); err != nil {
@@ -899,6 +904,8 @@ func EnsureLoginSettings(db *gorm.DB) (*models.LoginSettings, error) {
 		EmailVerificationMode: models.EmailVerificationModeInternal,
 		InternalSenderPrefix:  "no-reply",
 		SMTPSecurity:          models.SMTPSecuritySTARTTLS,
+		RegistrationRev:       1,
+		SecurityRev:           1,
 	}
 	if err := db.Create(&settings).Error; err != nil {
 		if err2 := db.First(&settings).Error; err2 != nil {
@@ -910,24 +917,46 @@ func EnsureLoginSettings(db *gorm.DB) (*models.LoginSettings, error) {
 }
 
 func normalizeLoginSettings(db *gorm.DB, settings *models.LoginSettings) (*models.LoginSettings, error) {
-	changed := false
+	// 逐列按条件 WHERE 补齐缺失默认值与非法版本号，避免并发滞后读静默覆写有效配置或回拨版本。
 	if strings.TrimSpace(settings.EmailVerificationMode) == "" {
 		settings.EmailVerificationMode = models.EmailVerificationModeInternal
-		changed = true
+		if err := db.Model(&models.LoginSettings{}).
+			Where("id = ? AND (email_verification_mode IS NULL OR TRIM(email_verification_mode) = '')", settings.ID).
+			Update("email_verification_mode", settings.EmailVerificationMode).Error; err != nil {
+			return nil, err
+		}
 	}
 	if strings.TrimSpace(settings.InternalSenderPrefix) == "" {
 		settings.InternalSenderPrefix = "no-reply"
-		changed = true
+		if err := db.Model(&models.LoginSettings{}).
+			Where("id = ? AND (internal_sender_prefix IS NULL OR TRIM(internal_sender_prefix) = '')", settings.ID).
+			Update("internal_sender_prefix", settings.InternalSenderPrefix).Error; err != nil {
+			return nil, err
+		}
 	}
 	if strings.TrimSpace(settings.SMTPSecurity) == "" {
 		settings.SMTPSecurity = models.SMTPSecuritySTARTTLS
-		changed = true
+		if err := db.Model(&models.LoginSettings{}).
+			Where("id = ? AND (smtp_security IS NULL OR TRIM(smtp_security) = '')", settings.ID).
+			Update("smtp_security", settings.SMTPSecurity).Error; err != nil {
+			return nil, err
+		}
 	}
-	if !changed {
-		return settings, nil
+	if settings.RegistrationRev < 1 {
+		settings.RegistrationRev = 1
+		if err := db.Model(&models.LoginSettings{}).
+			Where("id = ? AND (registration_rev IS NULL OR registration_rev < 1)", settings.ID).
+			Update("registration_rev", int64(1)).Error; err != nil {
+			return nil, err
+		}
 	}
-	if err := db.Save(settings).Error; err != nil {
-		return nil, err
+	if settings.SecurityRev < 1 {
+		settings.SecurityRev = 1
+		if err := db.Model(&models.LoginSettings{}).
+			Where("id = ? AND (security_rev IS NULL OR security_rev < 1)", settings.ID).
+			Update("security_rev", int64(1)).Error; err != nil {
+			return nil, err
+		}
 	}
 	return settings, nil
 }
@@ -936,6 +965,9 @@ func EnsureSystemQuotaSettings(db *gorm.DB) (*models.SystemQuotaSettings, error)
 	var settings models.SystemQuotaSettings
 	err := db.First(&settings).Error
 	if err == nil {
+		if settings.Revision < 1 {
+			settings.Revision = 1
+		}
 		return &settings, nil
 	}
 	if err != gorm.ErrRecordNotFound {
@@ -944,11 +976,15 @@ func EnsureSystemQuotaSettings(db *gorm.DB) (*models.SystemQuotaSettings, error)
 	settings = models.SystemQuotaSettings{
 		ID:                 1,
 		StorageWarnPercent: 80,
+		Revision:           1,
 	}
 	if err := db.Create(&settings).Error; err != nil {
 		// race: another request may have created it
 		if err2 := db.First(&settings).Error; err2 != nil {
 			return nil, err
+		}
+		if settings.Revision < 1 {
+			settings.Revision = 1
 		}
 		return &settings, nil
 	}
@@ -964,16 +1000,23 @@ func EnsureSystemMailPlaneSettings(db *gorm.DB) (*models.SystemMailPlaneSettings
 	if err != gorm.ErrRecordNotFound {
 		return nil, err
 	}
+	// 首次创建前即写入规范化默认 FamilySettingsJSON，消除冷启动时的额外 UPDATE。
+	defaultFamiliesJSON, err := EncodeMailPlaneFamilySettings(nil)
+	if err != nil {
+		return nil, err
+	}
 	settings = models.SystemMailPlaneSettings{
-		ID:                1,
-		DomainEnabled:     true,
-		AdvancedEnabled:   true,
-		AdvancedBuyMin:    1,
-		AdvancedBuyMax:    20,
-		DomainBuyMin:      1,
-		DomainBuyMax:      20,
-		DomainTTLMinHours: 0,
-		DomainTTLMaxHours: 72,
+		ID:                 1,
+		DomainEnabled:      true,
+		AdvancedEnabled:    true,
+		FamilySettingsJSON: defaultFamiliesJSON,
+		AdvancedBuyMin:     1,
+		AdvancedBuyMax:     20,
+		DomainBuyMin:       1,
+		DomainBuyMax:       20,
+		DomainTTLMinHours:  0,
+		DomainTTLMaxHours:  72,
+		Revision:           1,
 	}
 	if err := db.Create(&settings).Error; err != nil {
 		if err2 := db.First(&settings).Error; err2 != nil {
@@ -993,8 +1036,20 @@ func normalizeMailPlaneSettings(db *gorm.DB, settings *models.SystemMailPlaneSet
 	if err != nil {
 		return nil, err
 	}
-	changed := encoded != settings.FamilySettingsJSON
-	settings.FamilySettingsJSON = encoded
+	// 按列带条件 WHERE 更新，避免并发滞后读覆盖其他事务刚刚写入的有效配置或版本号。
+	if encoded != settings.FamilySettingsJSON {
+		rawBefore := settings.FamilySettingsJSON
+		settings.FamilySettingsJSON = encoded
+		q := db.Model(&models.SystemMailPlaneSettings{})
+		if rawBefore == "" {
+			q = q.Where("id = ? AND (family_settings_json IS NULL OR family_settings_json = '')", settings.ID)
+		} else {
+			q = q.Where("id = ? AND family_settings_json = ?", settings.ID, rawBefore)
+		}
+		if err := q.Update("family_settings_json", encoded).Error; err != nil {
+			return nil, err
+		}
+	}
 
 	buyMin := settings.AdvancedBuyMin
 	buyMax := settings.AdvancedBuyMax
@@ -1010,7 +1065,14 @@ func normalizeMailPlaneSettings(db *gorm.DB, settings *models.SystemMailPlaneSet
 	if buyMin != settings.AdvancedBuyMin || buyMax != settings.AdvancedBuyMax {
 		settings.AdvancedBuyMin = buyMin
 		settings.AdvancedBuyMax = buyMax
-		changed = true
+		if err := db.Model(&models.SystemMailPlaneSettings{}).
+			Where("id = ? AND (advanced_buy_min < 1 OR advanced_buy_max < advanced_buy_min)", settings.ID).
+			Updates(map[string]any{
+				"advanced_buy_min": buyMin,
+				"advanced_buy_max": buyMax,
+			}).Error; err != nil {
+			return nil, err
+		}
 	}
 
 	domainBuyMin := settings.DomainBuyMin
@@ -1024,6 +1086,19 @@ func normalizeMailPlaneSettings(db *gorm.DB, settings *models.SystemMailPlaneSet
 	if domainBuyMax < domainBuyMin {
 		domainBuyMax = domainBuyMin
 	}
+	if domainBuyMin != settings.DomainBuyMin || domainBuyMax != settings.DomainBuyMax {
+		settings.DomainBuyMin = domainBuyMin
+		settings.DomainBuyMax = domainBuyMax
+		if err := db.Model(&models.SystemMailPlaneSettings{}).
+			Where("id = ? AND (domain_buy_min < 1 OR domain_buy_max < domain_buy_min)", settings.ID).
+			Updates(map[string]any{
+				"domain_buy_min": domainBuyMin,
+				"domain_buy_max": domainBuyMax,
+			}).Error; err != nil {
+			return nil, err
+		}
+	}
+
 	domainTTLMin := settings.DomainTTLMinHours
 	domainTTLMax := settings.DomainTTLMaxHours
 	if domainTTLMin < 0 {
@@ -1035,19 +1110,26 @@ func normalizeMailPlaneSettings(db *gorm.DB, settings *models.SystemMailPlaneSet
 	if domainTTLMax < domainTTLMin {
 		domainTTLMax = domainTTLMin
 	}
-	if domainBuyMin != settings.DomainBuyMin || domainBuyMax != settings.DomainBuyMax ||
-		domainTTLMin != settings.DomainTTLMinHours || domainTTLMax != settings.DomainTTLMaxHours {
-		settings.DomainBuyMin = domainBuyMin
-		settings.DomainBuyMax = domainBuyMax
+	if domainTTLMin != settings.DomainTTLMinHours || domainTTLMax != settings.DomainTTLMaxHours {
 		settings.DomainTTLMinHours = domainTTLMin
 		settings.DomainTTLMaxHours = domainTTLMax
-		changed = true
+		if err := db.Model(&models.SystemMailPlaneSettings{}).
+			Where("id = ? AND (domain_ttl_min_hours < 0 OR domain_ttl_max_hours < domain_ttl_min_hours)", settings.ID).
+			Updates(map[string]any{
+				"domain_ttl_min_hours": domainTTLMin,
+				"domain_ttl_max_hours": domainTTLMax,
+			}).Error; err != nil {
+			return nil, err
+		}
 	}
-	if !changed {
-		return settings, nil
-	}
-	if err := db.Save(settings).Error; err != nil {
-		return nil, err
+
+	if settings.Revision < 1 {
+		settings.Revision = 1
+		if err := db.Model(&models.SystemMailPlaneSettings{}).
+			Where("id = ? AND (revision IS NULL OR revision < 1)", settings.ID).
+			Update("revision", int64(1)).Error; err != nil {
+			return nil, err
+		}
 	}
 	return settings, nil
 }
@@ -1169,6 +1251,8 @@ func EnsureBillingSettings(db *gorm.DB) (*models.SystemBillingSettings, error) {
 	settings = models.SystemBillingSettings{
 		ID:          1,
 		EpayChannel: models.EpayChannelAlipay,
+		PricingRev:  1,
+		PaymentRev:  1,
 	}
 	if err := db.Create(&settings).Error; err != nil {
 		// race: another request may have created it
@@ -1181,12 +1265,30 @@ func EnsureBillingSettings(db *gorm.DB) (*models.SystemBillingSettings, error) {
 }
 
 func normalizeBillingSettings(db *gorm.DB, settings *models.SystemBillingSettings) (*models.SystemBillingSettings, error) {
-	if strings.TrimSpace(settings.EpayChannel) != "" {
-		return settings, nil
+	// 逐列条件回填，防止并发滞后读覆写独立分组或回拨 pricing_rev / payment_rev。
+	if strings.TrimSpace(settings.EpayChannel) == "" {
+		settings.EpayChannel = models.EpayChannelAlipay
+		if err := db.Model(&models.SystemBillingSettings{}).
+			Where("id = ? AND (epay_channel IS NULL OR TRIM(epay_channel) = '')", settings.ID).
+			Update("epay_channel", settings.EpayChannel).Error; err != nil {
+			return nil, err
+		}
 	}
-	settings.EpayChannel = models.EpayChannelAlipay
-	if err := db.Save(settings).Error; err != nil {
-		return nil, err
+	if settings.PricingRev < 1 {
+		settings.PricingRev = 1
+		if err := db.Model(&models.SystemBillingSettings{}).
+			Where("id = ? AND (pricing_rev IS NULL OR pricing_rev < 1)", settings.ID).
+			Update("pricing_rev", int64(1)).Error; err != nil {
+			return nil, err
+		}
+	}
+	if settings.PaymentRev < 1 {
+		settings.PaymentRev = 1
+		if err := db.Model(&models.SystemBillingSettings{}).
+			Where("id = ? AND (payment_rev IS NULL OR payment_rev < 1)", settings.ID).
+			Update("payment_rev", int64(1)).Error; err != nil {
+			return nil, err
+		}
 	}
 	return settings, nil
 }

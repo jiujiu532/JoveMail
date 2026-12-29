@@ -5,6 +5,33 @@
   min-width: 0;
 }
 
+.rewards-page:has(.settings-save-bar) {
+  padding-bottom: 4.5rem;
+}
+
+.rewards-version-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 1.35rem;
+  padding: 0 0.48rem;
+  border: 1px solid color-mix(in srgb, var(--focus) 32%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--focus-soft) 48%, var(--panel));
+  color: var(--focus);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.rewards-conflict-wrap {
+  padding: 0.9rem 1.15rem 0;
+}
+
+.rewards-unit-field.is-invalid {
+  border-color: var(--bad);
+}
+
 .rewards-hub-bar {
   display: flex;
   flex-wrap: wrap;

@@ -94,10 +94,10 @@ func TestMailPlanesRejectUnrepresentableRanges(t *testing.T) {
 	}
 	before := read()
 	for _, body := range []map[string]any{
-		{"domain_ttl_min_hours": maxHours + 1, "domain_ttl_max_hours": maxHours + 1},
-		{"domain_buy_min": int64(maxCount + 1), "domain_buy_max": int64(maxCount + 1)},
-		{"advanced_buy_max": int64(maxCount + 1)},
-		{"families": []mailPlaneFamilyDTO{{Family: "outlook", ReclaimHours: maxHours + 1}}},
+		{"expected_version": 1, "domain_ttl_min_hours": maxHours + 1, "domain_ttl_max_hours": maxHours + 1},
+		{"expected_version": 1, "domain_buy_min": int64(maxCount + 1), "domain_buy_max": int64(maxCount + 1)},
+		{"expected_version": 1, "advanced_buy_max": int64(maxCount + 1)},
+		{"expected_version": 1, "families": []mailPlaneFamilyDTO{{Family: "outlook", ReclaimHours: maxHours + 1}}},
 	} {
 		body["domain_enabled"] = false
 		res := perform(router, http.MethodPatch, "/api/admin/mail-planes", body, headers)
@@ -105,7 +105,7 @@ func TestMailPlanesRejectUnrepresentableRanges(t *testing.T) {
 			t.Errorf("invalid range %v: status=%d, want 400 with no changes", body, res.Code)
 		}
 	}
-	valid := map[string]any{"domain_buy_max": maxCount, "advanced_buy_max": maxCount, "domain_ttl_max_hours": maxHours,
+	valid := map[string]any{"expected_version": 1, "domain_buy_max": maxCount, "advanced_buy_max": maxCount, "domain_ttl_max_hours": maxHours,
 		"families": []mailPlaneFamilyDTO{{Family: "outlook", ReclaimHours: maxHours}}}
 	res := perform(router, http.MethodPatch, "/api/admin/mail-planes", valid, headers)
 	got := read()
@@ -132,9 +132,11 @@ func TestMailPlanesPatchReturnsDomainPrice(t *testing.T) {
 		}
 		return result.Data
 	}
+	version := int64(1)
 	check := func(buyMax int, cents int64) {
 		t.Helper()
-		patched := request(http.MethodPatch, "/api/admin/mail-planes", map[string]any{"domain_buy_max": buyMax, "domain_unit_cents": 99})
+		patched := request(http.MethodPatch, "/api/admin/mail-planes", map[string]any{"expected_version": version, "domain_buy_max": buyMax, "domain_unit_cents": 99})
+		version++
 		got := request(http.MethodGet, "/api/mail-planes", nil)
 		if patched.DomainUnitCents != cents || got.DomainUnitCents != cents {
 			t.Fatalf("domain_unit_cents: PATCH=%d GET=%d, want %d", patched.DomainUnitCents, got.DomainUnitCents, cents)
@@ -161,7 +163,7 @@ func TestMailPlanesPricingFailureDoesNotSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	get := perform(router, http.MethodGet, "/api/mail-planes", nil, headers)
-	patch := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{"domain_enabled": false}, headers)
+	patch := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{"expected_version": 1, "domain_enabled": false}, headers)
 	if get.Code != http.StatusInternalServerError || patch.Code != http.StatusInternalServerError {
 		t.Errorf("pricing failure: GET=%d PATCH=%d, want 500 for both", get.Code, patch.Code)
 	}
@@ -313,7 +315,8 @@ func TestMailPlanesDefaultOpenAndCatalogHidesUnsoldInventory(t *testing.T) {
 	}
 
 	patched := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
-		"families": []map[string]any{{"family": "outlook", "sell_enabled": true, "reclaim_hours": 24}},
+		"expected_version": 1,
+		"families":         []map[string]any{{"family": "outlook", "sell_enabled": true, "reclaim_hours": 24}},
 	}, adminHeaders)
 	if patched.Code != http.StatusOK {
 		t.Fatalf("admin patch mail-planes = %d: %s", patched.Code, patched.Body.String())
@@ -342,13 +345,15 @@ func TestMailPlanesDefaultOpenAndCatalogHidesUnsoldInventory(t *testing.T) {
 	}
 
 	gmailOn := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
-		"families": []map[string]any{{"family": "gmail", "sell_enabled": true, "reclaim_hours": 12}},
+		"expected_version": 2,
+		"families":         []map[string]any{{"family": "gmail", "sell_enabled": true, "reclaim_hours": 12}},
 	}, adminHeaders)
 	if gmailOn.Code != http.StatusOK {
 		t.Fatalf("enable gmail = %d: %s", gmailOn.Code, gmailOn.Body.String())
 	}
 	partial := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
-		"families": []map[string]any{{"family": "outlook", "sell_enabled": true, "reclaim_hours": 48}},
+		"expected_version": 3,
+		"families":         []map[string]any{{"family": "outlook", "sell_enabled": true, "reclaim_hours": 48}},
 	}, adminHeaders)
 	if partial.Code != http.StatusOK {
 		t.Fatalf("partial patch = %d: %s", partial.Code, partial.Body.String())
@@ -372,6 +377,7 @@ func TestMailPlanesDefaultOpenAndCatalogHidesUnsoldInventory(t *testing.T) {
 
 	// 关闭 advanced 平面后，目录返回空列表以隐藏库存。
 	disableAdv := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
+		"expected_version": 4,
 		"advanced_enabled": false,
 	}, adminHeaders)
 	if disableAdv.Code != http.StatusOK {
@@ -428,7 +434,7 @@ func TestGenerateEmailRejectedWhenDomainPlaneDisabled(t *testing.T) {
 	}
 
 	// 关闭 domain 平面后返回 409。
-	disable := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{"domain_enabled": false}, adminHeaders)
+	disable := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{"expected_version": 1, "domain_enabled": false}, adminHeaders)
 	if disable.Code != http.StatusOK {
 		t.Fatalf("disable domain plane = %d: %s", disable.Code, disable.Body.String())
 	}

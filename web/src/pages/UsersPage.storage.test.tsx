@@ -15,6 +15,7 @@ const owner: User = {
   public_mailbox_today: 0, private_mailbox_created: 0, created_at: '2026-12-13T00:00:00Z'
 };
 const saved = {
+  version: 1,
   public_domain_mailbox_limit: 5, user_daily_public_mailbox_limit: 0,
   require_public_domain_for_quota: false, enable_user_onboarding: true,
   storage_warn_percent: 0, storage_warn_message: '旧提示'
@@ -59,7 +60,8 @@ describe('UsersPage storage warnings', () => {
     users = [];
     current = { ...saved };
     updates.mockReset().mockImplementation((payload) => {
-      current = { ...current, ...payload };
+      const { expected_version: _expectedVersion, ...rest } = payload as Partial<typeof saved> & { expected_version?: number };
+      current = { ...current, ...rest, version: current.version + 1 };
       return success(current);
     });
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -126,14 +128,22 @@ describe('UsersPage storage warnings', () => {
     expect(updates).not.toHaveBeenCalled();
     await act(async () => save().click());
     await settle();
-    expect(updates).toHaveBeenCalledWith({ storage_warn_percent: 100, storage_warn_message: '用量达到 {percent}%' });
+    expect(updates).toHaveBeenCalledWith({
+      expected_version: 1,
+      storage_warn_percent: 100,
+      storage_warn_message: '用量达到 {percent}%'
+    });
     expect(save().disabled).toBe(true);
     expect(percent.value).toBe('100');
     input(percent, '0');
     input(message, '');
     await act(async () => save().click());
     await settle();
-    expect(updates).toHaveBeenLastCalledWith({ storage_warn_percent: 0, storage_warn_message: '' });
+    expect(updates).toHaveBeenLastCalledWith({
+      expected_version: 2,
+      storage_warn_percent: 0,
+      storage_warn_message: ''
+    });
     expect(request.mock.calls.filter(([path, init]) => path === '/api/admin/quota-settings' && init.method !== 'PATCH')).toHaveLength(3);
   });
 
@@ -146,7 +156,7 @@ describe('UsersPage storage warnings', () => {
     expect(field('存储告警阈值（%）').value).toBe('85');
     expect(save().disabled).toBe(false);
     expect(updates).toHaveBeenCalledTimes(1);
-    expect(updates).toHaveBeenCalledWith({ storage_warn_percent: 85 });
+    expect(updates).toHaveBeenCalledWith({ expected_version: 1, storage_warn_percent: 85 });
   });
 
   it('offers both per-order limits and a separate monthly credit override', async () => {

@@ -24,6 +24,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -56,14 +57,16 @@ type oauthProviderMeta struct {
 }
 
 type oauthProviderDTO struct {
-	Provider     string `json:"provider"`
-	Name         string `json:"name"`
-	Enabled      bool   `json:"enabled"`
-	Configured   bool   `json:"configured"`
-	AuthURL      string `json:"auth_url"`
-	ClientID     string `json:"client_id,omitempty"`
-	ClientSecret string `json:"client_secret,omitempty"`
-	RedirectURL  string `json:"redirect_url,omitempty"`
+	Provider        string `json:"provider"`
+	Name            string `json:"name"`
+	Enabled         bool   `json:"enabled"`
+	Configured      bool   `json:"configured"`
+	AuthURL         string `json:"auth_url"`
+	Version         *int64 `json:"version,omitempty"`
+	ClientID        string `json:"client_id,omitempty"`
+	ClientSecret    string `json:"client_secret,omitempty"`
+	ClientSecretSet *bool  `json:"client_secret_set,omitempty"`
+	RedirectURL     string `json:"redirect_url,omitempty"`
 }
 
 type oauthStateCookie struct {
@@ -126,15 +129,15 @@ func (h *Handler) adminListOAuthProviders(c *gin.Context) {
 	}
 	providers := make([]oauthProviderDTO, 0, len(oauthProviderMetas()))
 	for _, meta := range oauthProviderMetas() {
-		cfg, ok, err := h.effectiveOAuthConfig(meta.Provider)
+		cfg, version, okCfg, err := h.effectiveOAuthConfigWithVersion(h.DB, meta.Provider)
 		if err != nil {
 			fail(c, http.StatusInternalServerError, err.Error())
 			return
 		}
-		if !ok {
+		if !okCfg {
 			continue
 		}
-		providers = append(providers, h.oauthProviderDTO(meta, cfg, true))
+		providers = append(providers, h.oauthProviderAdminDTO(meta, cfg, version))
 	}
 	ok(c, providers)
 }
@@ -149,76 +152,178 @@ func (h *Handler) adminUpdateOAuthProvider(c *gin.Context) {
 		fail(c, http.StatusNotFound, "oauth provider not found")
 		return
 	}
-	current, _, err := h.effectiveOAuthConfig(provider)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
 	var input struct {
-		ClientID     *string `json:"client_id"`
-		ClientSecret *string `json:"client_secret"`
-		RedirectURL  *string `json:"redirect_url"`
-		Enabled      *bool   `json:"enabled"`
+		ExpectedVersion   *int64  `json:"expected_version"`
+		ClientID          *string `json:"client_id"`
+		ClientSecret      *string `json:"client_secret"`
+		ClearClientSecret *bool   `json:"clear_client_secret"`
+		RedirectURL       *string `json:"redirect_url"`
+		Enabled           *bool   `json:"enabled"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if input.ClientID != nil {
-		current.ClientID = strings.TrimSpace(*input.ClientID)
-	}
-	if input.ClientSecret != nil {
-		secret := strings.TrimSpace(*input.ClientSecret)
-		if secret != "" && secret != "***" {
-			current.ClientSecret = secret
-		}
-	}
-	if input.RedirectURL != nil {
-		current.RedirectURL = strings.TrimSpace(*input.RedirectURL)
-	}
-	if current.RedirectURL == "" {
-		current.RedirectURL = h.defaultOAuthRedirectURL(provider)
-	}
-	if err := validateOAuthRedirectURL(provider, current.RedirectURL); err != nil {
+	expectedVersion, err := requireNonNegativeExpectedVersion(input.ExpectedVersion)
+	if err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	if input.Enabled != nil {
-		current.Enabled = *input.Enabled
-	}
-	if current.Enabled && !oauthConfigConfigured(current) {
-		fail(c, http.StatusBadRequest, "client_id and client_secret are required before enabling this provider")
-		return
-	}
-	// OAuth client_secret 经 sealSecret 加密落库，避免明文存库；未传新密钥时保留原库密文。
-	storedSecret := ""
-	secretUpdated := input.ClientSecret != nil && strings.TrimSpace(*input.ClientSecret) != "" && strings.TrimSpace(*input.ClientSecret) != "***"
-	if current.ClientSecret != "" {
-		sealed, err := h.sealSecret(current.ClientSecret)
-		if err != nil {
-			fail(c, http.StatusServiceUnavailable, "secret encryption is unavailable")
-			return
-		}
-		storedSecret = sealed
-	} else if !secretUpdated {
+
+	var resultDTO oauthProviderDTO
+	err = h.DB.Transaction(func(tx *gorm.DB) error {
 		var existing models.OAuthProviderSetting
-		if err := h.DB.First(&existing, "provider = ?", provider).Error; err == nil && strings.TrimSpace(existing.ClientSecret) != "" {
-			storedSecret = existing.ClientSecret
+		findErr := lockForUpdate(tx).First(&existing, "provider = ?", provider).Error
+		hasRow := findErr == nil
+		if findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound) {
+			return findErr
 		}
-	}
-	setting := models.OAuthProviderSetting{
-		Provider:     provider,
-		ClientID:     current.ClientID,
-		ClientSecret: storedSecret,
-		RedirectURL:  current.RedirectURL,
-		Enabled:      current.Enabled,
-	}
-	if err := h.DB.Save(&setting).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+
+		currentCfg := h.defaultEnvOAuthConfig(provider)
+		currentVersion := int64(0)
+		existingSealedSecret := ""
+		if hasRow {
+			currentVersion = normalizedPositiveVersion(existing.Revision)
+			existingSealedSecret = existing.ClientSecret
+			currentCfg = config.OAuthProviderConfig{
+				ClientID:     strings.TrimSpace(existing.ClientID),
+				ClientSecret: h.openLegacyOrSealedSecret(existing.ClientSecret),
+				RedirectURL:  strings.TrimSpace(existing.RedirectURL),
+				Enabled:      existing.Enabled,
+			}
+		} else if currentCfg.ClientSecret != "" {
+			// 首次落库若环境变量已提供默认密钥，当本次未清空且未提供新明文时须先密封入库，绝不静默吞错丢密钥。
+			clearing := input.ClearClientSecret != nil && *input.ClearClientSecret
+			replacing := input.ClientSecret != nil &&
+				strings.TrimSpace(*input.ClientSecret) != "" &&
+				strings.TrimSpace(*input.ClientSecret) != "***"
+			if !clearing && !replacing {
+				sealed, sealErr := h.sealSecret(currentCfg.ClientSecret)
+				if sealErr != nil {
+					return httpStatusError{Status: http.StatusServiceUnavailable, Message: "secret encryption is unavailable"}
+				}
+				existingSealedSecret = sealed
+			}
+		}
+		if currentCfg.RedirectURL == "" {
+			currentCfg.RedirectURL = h.defaultOAuthRedirectURL(provider)
+		}
+
+		if currentVersion != expectedVersion {
+			return &settingsVersionConflictError{
+				CurrentVersion: currentVersion,
+				Latest:         h.oauthProviderAdminDTO(meta, currentCfg, currentVersion),
+				Message:        "oauth provider settings changed, reload before saving",
+			}
+		}
+
+		nextCfg := currentCfg
+		if input.ClientID != nil {
+			nextCfg.ClientID = strings.TrimSpace(*input.ClientID)
+		}
+		if input.RedirectURL != nil {
+			nextCfg.RedirectURL = strings.TrimSpace(*input.RedirectURL)
+		}
+		if nextCfg.RedirectURL == "" {
+			nextCfg.RedirectURL = h.defaultOAuthRedirectURL(provider)
+		}
+		if err := validateOAuthRedirectURL(provider, nextCfg.RedirectURL); err != nil {
+			return httpStatusError{Status: http.StatusBadRequest, Message: err.Error()}
+		}
+		if input.Enabled != nil {
+			nextCfg.Enabled = *input.Enabled
+		}
+
+		// 密钥仅写：留空或 "***" 保持原密钥，显式 clear_client_secret=true 才清空。
+		storedSecret, secretChanged, secretStatus, secretErr := h.resolveSecretField(
+			existingSealedSecret,
+			input.ClientSecret,
+			input.ClearClientSecret,
+			"client_secret",
+		)
+		if secretErr != nil {
+			return httpStatusError{Status: secretStatus, Message: secretErr.Error()}
+		}
+		if storedSecret == "" {
+			nextCfg.ClientSecret = ""
+		} else if secretChanged {
+			nextCfg.ClientSecret = h.openLegacyOrSealedSecret(storedSecret)
+		}
+
+		if nextCfg.Enabled && !oauthConfigConfigured(nextCfg) {
+			return httpStatusError{Status: http.StatusBadRequest, Message: "client_id and client_secret are required before enabling this provider"}
+		}
+
+		if !hasRow {
+			setting := models.OAuthProviderSetting{
+				Provider:     provider,
+				ClientID:     nextCfg.ClientID,
+				ClientSecret: storedSecret,
+				RedirectURL:  nextCfg.RedirectURL,
+				Enabled:      nextCfg.Enabled,
+				Revision:     1,
+			}
+			// 使用 ON CONFLICT DO NOTHING 避免 PostgreSQL 并发首插触发 23505 中止事务（25P02），
+			// RowsAffected != 1 时可在健康事务内回读胜出方最新基线并返回 409 VERSION_CONFLICT。
+			createRes := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "provider"}},
+				DoNothing: true,
+			}).Create(&setting)
+			if createRes.Error != nil {
+				return createRes.Error
+			}
+			if createRes.RowsAffected != 1 {
+				latestCfg, latestVer, _, reloadErr := h.effectiveOAuthConfigWithVersion(tx, provider)
+				if reloadErr != nil {
+					return reloadErr
+				}
+				return &settingsVersionConflictError{
+					CurrentVersion: latestVer,
+					Latest:         h.oauthProviderAdminDTO(meta, latestCfg, latestVer),
+					Message:        "oauth provider settings changed, reload before saving",
+				}
+			}
+			resultDTO = h.oauthProviderAdminDTO(meta, nextCfg, 1)
+			return nil
+		}
+
+		nextRev := currentVersion + 1
+		res := tx.Model(&models.OAuthProviderSetting{}).
+			Where("provider = ? AND revision = ?", provider, existing.Revision).
+			Updates(map[string]any{
+				"client_id":     nextCfg.ClientID,
+				"client_secret": storedSecret,
+				"redirect_url":  nextCfg.RedirectURL,
+				"enabled":       nextCfg.Enabled,
+				"revision":      nextRev,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			latestCfg, latestVer, _, reloadErr := h.effectiveOAuthConfigWithVersion(tx, provider)
+			if reloadErr != nil {
+				return reloadErr
+			}
+			return &settingsVersionConflictError{
+				CurrentVersion: latestVer,
+				Latest:         h.oauthProviderAdminDTO(meta, latestCfg, latestVer),
+				Message:        "oauth provider settings changed, reload before saving",
+			}
+		}
+		resultDTO = h.oauthProviderAdminDTO(meta, nextCfg, nextRev)
+		return nil
+	})
+	if err != nil {
+		handleSettingsWriteError(c, err)
 		return
 	}
-	h.audit("oauth_provider.patch", actor(c), provider, "")
-	ok(c, h.oauthProviderDTO(meta, current, true))
+	ver := int64(0)
+	if resultDTO.Version != nil {
+		ver = *resultDTO.Version
+	}
+	h.audit("oauth_provider.patch", actor(c), provider, fmt.Sprintf("version=%d", ver))
+	ok(c, resultDTO)
 }
 
 func (h *Handler) oauthRedirect(c *gin.Context) {
@@ -363,21 +468,33 @@ func (h *Handler) oauthProviderForLogin(provider string) (config.OAuthProviderCo
 	return cfg, meta, true
 }
 
-func (h *Handler) effectiveOAuthConfig(provider string) (config.OAuthProviderConfig, bool, error) {
-	provider = strings.ToLower(strings.TrimSpace(provider))
-	if _, ok := knownOAuthProvider(provider); !ok {
-		return config.OAuthProviderConfig{}, false, nil
-	}
-	cfg := config.OAuthProviderConfig{}
+func (h *Handler) defaultEnvOAuthConfig(provider string) config.OAuthProviderConfig {
 	switch provider {
 	case oauthProviderGitHub:
-		cfg = h.Config.GitHubOAuth
+		return h.Config.GitHubOAuth
 	case oauthProviderLinuxDo:
-		cfg = h.Config.LinuxDoOAuth
+		return h.Config.LinuxDoOAuth
+	default:
+		return config.OAuthProviderConfig{}
 	}
+}
+
+func (h *Handler) effectiveOAuthConfig(provider string) (config.OAuthProviderConfig, bool, error) {
+	cfg, _, okCfg, err := h.effectiveOAuthConfigWithVersion(h.DB, provider)
+	return cfg, okCfg, err
+}
+
+func (h *Handler) effectiveOAuthConfigWithVersion(tx *gorm.DB, provider string) (config.OAuthProviderConfig, int64, bool, error) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if _, ok := knownOAuthProvider(provider); !ok {
+		return config.OAuthProviderConfig{}, 0, false, nil
+	}
+	cfg := h.defaultEnvOAuthConfig(provider)
+	version := int64(0)
 	var setting models.OAuthProviderSetting
-	err := h.DB.First(&setting, "provider = ?", provider).Error
+	err := tx.First(&setting, "provider = ?", provider).Error
 	if err == nil {
+		version = normalizedPositiveVersion(setting.Revision)
 		cfg = config.OAuthProviderConfig{
 			ClientID:     strings.TrimSpace(setting.ClientID),
 			ClientSecret: h.openLegacyOrSealedSecret(setting.ClientSecret),
@@ -385,12 +502,12 @@ func (h *Handler) effectiveOAuthConfig(provider string) (config.OAuthProviderCon
 			Enabled:      setting.Enabled,
 		}
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return cfg, true, err
+		return cfg, 0, true, err
 	}
 	if cfg.RedirectURL == "" {
 		cfg.RedirectURL = h.defaultOAuthRedirectURL(provider)
 	}
-	return cfg, true, nil
+	return cfg, version, true, nil
 }
 
 func (h *Handler) defaultOAuthRedirectURL(provider string) string {
@@ -399,6 +516,15 @@ func (h *Handler) defaultOAuthRedirectURL(provider string) string {
 		base = "http://localhost:3000"
 	}
 	return base + "/api/oauth/" + provider + "/callback"
+}
+
+func (h *Handler) oauthProviderAdminDTO(meta oauthProviderMeta, cfg config.OAuthProviderConfig, version int64) oauthProviderDTO {
+	dto := h.oauthProviderDTO(meta, cfg, true)
+	v := version
+	hasSecret := strings.TrimSpace(cfg.ClientSecret) != ""
+	dto.Version = &v
+	dto.ClientSecretSet = &hasSecret
+	return dto
 }
 
 func (h *Handler) oauthProviderDTO(meta oauthProviderMeta, cfg config.OAuthProviderConfig, admin bool) oauthProviderDTO {

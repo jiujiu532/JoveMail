@@ -6,7 +6,7 @@ import type { MailPlanes } from '../../../api';
 import { patchJSON } from '../../../api';
 import { Button, Input, Switch } from '../../../components/ui';
 import { InfoTip } from '../../../components/shared';
-import { useMailPlanes } from '../../../hooks/useMailPlanes';
+import { useAdminMailPlanes } from '../../../hooks/useMailPlanes';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useText } from '../../../locales';
 import { AdminPageFrame } from '../components/AdminPageFrame';
@@ -14,7 +14,7 @@ import { AdminPageFrame } from '../components/AdminPageFrame';
 export function AdminMailPlanesPage({ embedded = false }: { embedded?: boolean }) {
   const text = useText();
   const queryClient = useQueryClient();
-  const planes = useMailPlanes();
+  const planes = useAdminMailPlanes();
   const labels = text.adminPlaceholders;
   const saved = {
     domain_enabled: planes.data?.domain_enabled,
@@ -55,10 +55,12 @@ export function AdminMailPlanesPage({ embedded = false }: { embedded?: boolean }
   const verified = planes.isSuccess && !planes.isStale && !planes.isFetching && !incomplete;
 
   const save = useMutation({
-    mutationFn: () => patchJSON<MailPlanes>('/api/admin/mail-planes',
-      Object.fromEntries(changes.map(([key]) => [key, form[key]]))
-    ),
+    mutationFn: () => patchJSON<MailPlanes>('/api/admin/mail-planes', {
+      expected_version: planes.data?.version ?? 1,
+      ...Object.fromEntries(changes.map(([key]) => [key, form[key]]))
+    }),
     onSuccess: (data) => {
+      queryClient.setQueryData(queryKeys.admin.mailPlanes, data);
       queryClient.setQueryData(queryKeys.mailPlanes, data);
       setDraft({});
       queryClient.invalidateQueries({ queryKey: queryKeys.advancedCatalog });

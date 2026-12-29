@@ -49,6 +49,16 @@ export { BackToTopButton } from './BackToTopButton';
 export type { BackToTopButtonProps } from './BackToTopButton';
 export { BulkActionDock } from './BulkActionDock';
 export type { BulkActionDockProps } from './BulkActionDock';
+export { SettingsSaveBar } from './SettingsSaveBar';
+export type { SettingsSaveBarProps } from './SettingsSaveBar';
+export { ConfigHistoryDrawer } from './ConfigHistoryDrawer';
+export type {
+  ConfigHistoryDetailItem,
+  ConfigHistoryDrawerProps,
+  ConfigHistoryFieldDiff,
+  ConfigHistoryScope,
+  ConfigHistorySummaryItem
+} from './ConfigHistoryDrawer';
 export { DateRangePicker } from './DateRangePicker';
 export type { DateRangePickerProps } from './DateRangePicker';
 export { DateTimePicker } from './DateTimePicker';

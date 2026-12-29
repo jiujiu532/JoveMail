@@ -102,6 +102,7 @@ export type DomainCheckRun = {
 
 export type DomainCheckSettings = {
   id: number;
+  version?: number;
   enabled: boolean;
   interval_minutes: number;
   timeout_ms: number;
@@ -184,6 +185,8 @@ export type OAuthProvider = {
   name: string;
   enabled: boolean;
   configured: boolean;
+  version?: number;
+  client_secret_set?: boolean;
   auth_url: string;
   client_id?: string;
   client_secret?: string;
@@ -257,6 +260,8 @@ export type MeResponse = {
 
 export type LoginSettings = {
   id: number;
+  registration_version?: number;
+  security_version?: number;
   registration_open: boolean;
   email_registration_enabled: boolean;
   email_verification_mode: 'internal' | 'smtp';

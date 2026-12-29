@@ -27,8 +27,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// expectedAdminRouteScopes 是独立于 routeContracts 的管理/DNS/version-check 路由权限基准表（共 81 条：
-// 71 原 /api/admin/* + 1 新增 PUT /api/admin/users/{id}/authorization + 8 /api/dns-* + 1 GET /api/version/check）。
+// expectedAdminRouteScopes 是独立于 routeContracts 的管理/DNS/version-check 路由权限基准表（共 98 条：
+// 89 /api/admin/* + 8 /api/dns-* + 1 GET /api/version/check）。
 // 用于打破 routeContracts 自证循环，确保每次路由权限改动均须显式对齐。
 var expectedAdminRouteScopes = map[routeContractKey]string{
 	// Root 专属版本更新检查（1 条）
@@ -71,27 +71,42 @@ var expectedAdminRouteScopes = map[routeContractKey]string{
 	{method: http.MethodGet, path: "/api/admin/site-domains"}:            models.AdminDomains,
 	{method: http.MethodPost, path: "/api/admin/site-domains/{id}/kick"}: models.AdminDomains,
 
-	// OAuth / Login / Quota Settings（7 条 root）
-	{method: http.MethodGet, path: "/api/admin/oauth/providers"}:              "root",
-	{method: http.MethodPatch, path: "/api/admin/oauth/providers/{provider}"}: "root",
-	{method: http.MethodGet, path: "/api/admin/login-settings"}:               "root",
-	{method: http.MethodPatch, path: "/api/admin/login-settings"}:             "root",
-	{method: http.MethodPost, path: "/api/admin/login-settings/test-email"}:   "root",
-	{method: http.MethodGet, path: "/api/admin/quota-settings"}:               "root",
-	{method: http.MethodPatch, path: "/api/admin/quota-settings"}:             "root",
+	// OAuth / Registration / Security / Login / Quota Settings（12 条 root）
+	{method: http.MethodGet, path: "/api/admin/oauth/providers"}:                   "root",
+	{method: http.MethodPatch, path: "/api/admin/oauth/providers/{provider}"}:      "root",
+	{method: http.MethodGet, path: "/api/admin/registration-settings"}:             "root",
+	{method: http.MethodPatch, path: "/api/admin/registration-settings"}:           "root",
+	{method: http.MethodPost, path: "/api/admin/registration-settings/test-email"}: "root",
+	{method: http.MethodGet, path: "/api/admin/login-security"}:                    "root",
+	{method: http.MethodPatch, path: "/api/admin/login-security"}:                  "root",
+	{method: http.MethodGet, path: "/api/admin/login-settings"}:                    "root",
+	{method: http.MethodPatch, path: "/api/admin/login-settings"}:                  "root",
+	{method: http.MethodPost, path: "/api/admin/login-settings/test-email"}:        "root",
+	{method: http.MethodGet, path: "/api/admin/quota-settings"}:                    "root",
+	{method: http.MethodPatch, path: "/api/admin/quota-settings"}:                  "root",
 
-	// Supply（1 条）
-	{method: http.MethodPatch, path: "/api/admin/mail-planes"}: models.AdminSupply,
+	// Supply（4 条：含管理读与白名单配置历史）
+	{method: http.MethodGet, path: "/api/admin/mail-planes"}:                   models.AdminSupply,
+	{method: http.MethodPatch, path: "/api/admin/mail-planes"}:                 models.AdminSupply,
+	{method: http.MethodGet, path: "/api/admin/mail-planes/history"}:           models.AdminSupply,
+	{method: http.MethodGet, path: "/api/admin/mail-planes/history/{version}"}: models.AdminSupply,
 
-	// Plans（3 条）
-	{method: http.MethodGet, path: "/api/admin/plans"}:        models.AdminPlans,
-	{method: http.MethodPost, path: "/api/admin/plans"}:       models.AdminPlans,
-	{method: http.MethodPatch, path: "/api/admin/plans/{id}"}: models.AdminPlans,
+	// Plans（6 条：含单套餐详情与白名单配置历史）
+	{method: http.MethodGet, path: "/api/admin/plans"}:                        models.AdminPlans,
+	{method: http.MethodPost, path: "/api/admin/plans"}:                       models.AdminPlans,
+	{method: http.MethodGet, path: "/api/admin/plans/{id}"}:                   models.AdminPlans,
+	{method: http.MethodPatch, path: "/api/admin/plans/{id}"}:                 models.AdminPlans,
+	{method: http.MethodGet, path: "/api/admin/plans/{id}/history"}:           models.AdminPlans,
+	{method: http.MethodGet, path: "/api/admin/plans/{id}/history/{version}"}: models.AdminPlans,
 
-	// Orders / Billing Settings / Wallet（7 条：3 orders + 4 root）
+	// Orders / Billing Rules / Payment Settings / Legacy Billing Settings / Wallet（11 条：3 orders + 8 root）
 	{method: http.MethodGet, path: "/api/admin/orders"}:                         models.AdminOrders,
 	{method: http.MethodPost, path: "/api/admin/orders/{id}/manual-approve"}:    models.AdminOrders,
 	{method: http.MethodPost, path: "/api/admin/orders/{id}/manual-reject"}:     models.AdminOrders,
+	{method: http.MethodGet, path: "/api/admin/billing-rules"}:                  "root",
+	{method: http.MethodPatch, path: "/api/admin/billing-rules"}:                "root",
+	{method: http.MethodGet, path: "/api/admin/payment-settings"}:               "root",
+	{method: http.MethodPatch, path: "/api/admin/payment-settings"}:             "root",
 	{method: http.MethodGet, path: "/api/admin/billing-settings"}:               "root",
 	{method: http.MethodPatch, path: "/api/admin/billing-settings"}:             "root",
 	{method: http.MethodPost, path: "/api/admin/orders/{id}/compensate"}:        "root",
@@ -140,11 +155,13 @@ var expectedAdminRouteScopes = map[routeContractKey]string{
 	{method: http.MethodPost, path: "/api/admin/feedback/tickets/{id}/replies"}: models.AdminFeedback,
 	{method: http.MethodPost, path: "/api/admin/feedback/tickets/{id}/close"}:   models.AdminFeedback,
 
-	// Donations（4 条）
-	{method: http.MethodGet, path: "/api/admin/donate-rewards/settings"}:            models.AdminDonations,
-	{method: http.MethodPut, path: "/api/admin/donate-rewards/settings"}:            models.AdminDonations,
-	{method: http.MethodGet, path: "/api/admin/donate-rewards/ledgers"}:             models.AdminDonations,
-	{method: http.MethodPost, path: "/api/admin/donate-rewards/users/{id}/unblock"}: models.AdminDonations,
+	// Donations（6 条：含白名单配置历史）
+	{method: http.MethodGet, path: "/api/admin/donate-rewards/settings"}:                   models.AdminDonations,
+	{method: http.MethodPut, path: "/api/admin/donate-rewards/settings"}:                   models.AdminDonations,
+	{method: http.MethodGet, path: "/api/admin/donate-rewards/settings/history"}:           models.AdminDonations,
+	{method: http.MethodGet, path: "/api/admin/donate-rewards/settings/history/{version}"}: models.AdminDonations,
+	{method: http.MethodGet, path: "/api/admin/donate-rewards/ledgers"}:                    models.AdminDonations,
+	{method: http.MethodPost, path: "/api/admin/donate-rewards/users/{id}/unblock"}:        models.AdminDonations,
 }
 
 // TestRouteRegistryMatchesGinBidirectionally 校验声明式 routeContracts、Gin 实注册 /api/* 路由
@@ -224,15 +241,15 @@ func TestRouteRegistryMatchesGinBidirectionally(t *testing.T) {
 		t.Fatalf("Gin /api/* routes missing from routeContracts:\n%s", strings.Join(missing, "\n"))
 	}
 
-	// 核对 72 个 /api/admin/*（原 71 + 新增 PUT /api/admin/users/{id}/authorization）+ 8 个 /api/dns-* = 80 组，另加 GET /api/version/check。
-	if adminPrefixCount != 72 || dnsPrefixCount != 8 || versionCheckCount != 1 {
-		t.Fatalf("admin route counts = admin:%d dns:%d version_check:%d, want 72/8/1", adminPrefixCount, dnsPrefixCount, versionCheckCount)
+	// 核对 89 个 /api/admin/* + 8 个 /api/dns-* = 97 组，另加 GET /api/version/check = 98 条。
+	if adminPrefixCount != 89 || dnsPrefixCount != 8 || versionCheckCount != 1 {
+		t.Fatalf("admin route counts = admin:%d dns:%d version_check:%d, want 89/8/1", adminPrefixCount, dnsPrefixCount, versionCheckCount)
 	}
-	if modulePermCount != 63 || rootOnlyCount != 18 {
-		t.Fatalf("admin scope counts = module:%d root:%d, want 63/18", modulePermCount, rootOnlyCount)
+	if modulePermCount != 71 || rootOnlyCount != 27 {
+		t.Fatalf("admin scope counts = module:%d root:%d, want 71/27", modulePermCount, rootOnlyCount)
 	}
-	if len(expectedAdminRouteScopes) != 81 {
-		t.Fatalf("expectedAdminRouteScopes len = %d, want 81", len(expectedAdminRouteScopes))
+	if len(expectedAdminRouteScopes) != 98 {
+		t.Fatalf("expectedAdminRouteScopes len = %d, want 98", len(expectedAdminRouteScopes))
 	}
 
 	// 独立基准表 expectedAdminRouteScopes ↔ routeContracts 双向一致性核对（打破自证循环）。
@@ -251,7 +268,7 @@ func TestRouteRegistryMatchesGinBidirectionally(t *testing.T) {
 		}
 	}
 
-	// 以独立基准表驱动全量 81 条管理/DNS/version-check 路由的 canManageRoute 矩阵核查。
+	// 以独立基准表驱动全量 98 条管理/DNS/version-check 路由的 canManageRoute 矩阵核查。
 	root := &models.User{ID: 1, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	ordinary := &models.User{ID: 2, Role: models.UserRoleUser, Enabled: true}
 	disabledRoot := &models.User{ID: 3, Role: models.UserRoleAdmin, IsRoot: true, Enabled: false}
@@ -298,7 +315,7 @@ func TestRouteRegistryMatchesGinBidirectionally(t *testing.T) {
 	}
 }
 
-// TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests 经由真实 NewRouter 全量探测全部 81 条管理/DNS/version-check 路由，
+// TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests 经由真实 NewRouter 全量探测全部 98 条管理/DNS/version-check 路由，
 // 验证匿名、普通用户、以及仅有 exports 权限的管理员访问时一律返回 404（绝不暴露 200/400/409/500）。
 func TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests(t *testing.T) {
 	db := httpTestDB(t)
@@ -340,6 +357,7 @@ func TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests(t *testing.T) {
 			"{key_id}", "1",
 			"{provider}", "github",
 			"{message_id}", "msg-1",
+			"{version}", "1",
 		)
 		return r.Replace(tmpl)
 	}
@@ -356,7 +374,7 @@ func TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests(t *testing.T) {
 	})
 
 	for _, principal := range principals {
-		// 重置测试限流器避免 81 条全量探测触发 IP 级限流干扰 404 断言。
+		// 重置测试限流器避免 98 条全量探测触发 IP 级限流干扰 404 断言。
 		h.RateLimiter = ratelimit.New()
 		for _, key := range keys {
 			target := concretePath(key.path)

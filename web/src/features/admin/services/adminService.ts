@@ -28,6 +28,7 @@ export type DomainHealthFilters = {
 };
 
 export type DomainCheckSettingsPayload = {
+  expected_version: number;
   enabled: boolean;
   interval_minutes: number;
   timeout_ms: number;

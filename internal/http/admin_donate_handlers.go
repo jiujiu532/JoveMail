@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	appdb "jovemail/internal/db"
 	"jovemail/internal/domainpool"
 	"jovemail/internal/models"
 
@@ -162,49 +164,161 @@ func (h *Handler) getAdminDonateRewardSettings(c *gin.Context) {
 	if m, err := domainpool.ParseMachine(settings.MachineJSON); err == nil {
 		settings.MachineJSON = m.JSON()
 	}
-	ok(c, donateSettingsDTO(settings))
+	ok(c, adminDonateSettingsDTO(settings))
 }
 
 func (h *Handler) putAdminDonateRewardSettings(c *gin.Context) {
-	if _, allowed := h.requireAdminSession(c); !allowed {
+	admin, allowed := h.requireAdminSession(c)
+	if !allowed {
 		return
 	}
 	var input struct {
-		MinStayDays    int    `json:"min_stay_days"`
-		CommitmentDays int    `json:"commitment_days"`
-		RepairDays     int    `json:"repair_days"`
-		ViolationDays  int    `json:"violation_days"`
-		ExitLimit      int    `json:"exit_limit"`
-		MachineJSON    string `json:"machine_json"`
-		Revision       string `json:"revision"`
+		MinStayDays         int    `json:"min_stay_days"`
+		CommitmentDays      int    `json:"commitment_days"`
+		RepairDays          int    `json:"repair_days"`
+		ViolationDays       int    `json:"violation_days"`
+		ExitLimit           int    `json:"exit_limit"`
+		MachineJSON         string `json:"machine_json"`
+		ExpectedVersion     *int64 `json:"expected_version"`
+		RestoredFromVersion *int64 `json:"restored_from_version"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	s := models.DonateRewardSettings{ID: 1, MinStayDays: input.MinStayDays, CommitmentDays: input.CommitmentDays, RepairDays: input.RepairDays, ViolationDays: input.ViolationDays, ExitLimit: input.ExitLimit, MachineJSON: input.MachineJSON}
-	m, err := domainpool.ValidatedMachine(s, h.DB)
+	expectedVersion, err := requirePositiveExpectedVersion(input.ExpectedVersion)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	restoredFrom, err := validateRestoredFromVersion(input.RestoredFromVersion, expectedVersion)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	candidate := models.DonateRewardSettings{
+		ID:             1,
+		MinStayDays:    input.MinStayDays,
+		CommitmentDays: input.CommitmentDays,
+		RepairDays:     input.RepairDays,
+		ViolationDays:  input.ViolationDays,
+		ExitLimit:      input.ExitLimit,
+		MachineJSON:    input.MachineJSON,
+	}
+	m, err := domainpool.ValidatedMachine(candidate, h.DB)
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid donation terms, levels or prize pool")
 		return
 	}
-	s.MachineJSON = m.JSON()
-	rev, err := strconv.ParseInt(input.Revision, 10, 64)
-	if err != nil || rev < 1 {
-		fail(c, http.StatusBadRequest, "revision required")
+	candidate.MachineJSON = m.JSON()
+
+	if _, err := domainpool.LoadSettings(h.DB); err != nil {
+		writeDonateError(c, err)
 		return
 	}
-	res := h.DB.Model(&s).Where("revision = ?", rev).Updates(map[string]any{"revision": gorm.Expr("revision + 1"), "min_stay_days": s.MinStayDays, "commitment_days": s.CommitmentDays, "repair_days": s.RepairDays, "violation_days": s.ViolationDays, "exit_limit": s.ExitLimit, "machine_json": s.MachineJSON})
-	if res.Error != nil {
-		writeDonateError(c, res.Error)
+
+	var updated models.DonateRewardSettings
+	err = h.DB.Transaction(func(tx *gorm.DB) error {
+		var current models.DonateRewardSettings
+		if err := lockForUpdate(tx).First(&current, 1).Error; err != nil {
+			return err
+		}
+		currentRev := normalizedPositiveVersion(current.Revision)
+		if cm, parseErr := domainpool.ParseMachine(current.MachineJSON); parseErr == nil {
+			current.MachineJSON = cm.JSON()
+		}
+		if currentRev != expectedVersion {
+			return &settingsVersionConflictError{
+				CurrentVersion: currentRev,
+				Latest:         adminDonateSettingsDTO(current),
+				Message:        "donation settings changed, reload before saving",
+			}
+		}
+		now := time.Now().UTC()
+		baseJSON, snapErr := marshalSafeSnapshot(buildDonateRewardSafeSnapshot(current))
+		if snapErr != nil {
+			return snapErr
+		}
+		if err := appdb.EnsureSettingsBaselineHistory(tx, models.SettingsConfigHistory{
+			Scope:         models.SettingsHistoryScopeDonateRewards,
+			ObjectID:      1,
+			Version:       currentRev,
+			SchemaVersion: models.SettingsHistorySchemaVersionV1,
+			SafeSnapshot:  baseJSON,
+			ActorID:       0,
+			ActorEmail:    "system",
+			SavedAt:       baselineSavedAt(current.UpdatedAt, current.CreatedAt, now),
+		}); err != nil {
+			return err
+		}
+		if restoredFrom != nil {
+			if _, histErr := appdb.GetSettingsHistoryVersion(tx, models.SettingsHistoryScopeDonateRewards, 1, *restoredFrom); histErr != nil {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "restored_from_version does not exist"}
+			}
+		}
+
+		nextRev := currentRev + 1
+		res := tx.Model(&models.DonateRewardSettings{}).
+			Where("id = ? AND revision = ?", 1, current.Revision).
+			Updates(map[string]any{
+				"revision":        nextRev,
+				"min_stay_days":   candidate.MinStayDays,
+				"commitment_days": candidate.CommitmentDays,
+				"repair_days":     candidate.RepairDays,
+				"violation_days":  candidate.ViolationDays,
+				"exit_limit":      candidate.ExitLimit,
+				"machine_json":    candidate.MachineJSON,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			var latest models.DonateRewardSettings
+			if reloadErr := tx.First(&latest, 1).Error; reloadErr != nil {
+				return reloadErr
+			}
+			if lm, parseErr := domainpool.ParseMachine(latest.MachineJSON); parseErr == nil {
+				latest.MachineJSON = lm.JSON()
+			}
+			return &settingsVersionConflictError{
+				CurrentVersion: normalizedPositiveVersion(latest.Revision),
+				Latest:         adminDonateSettingsDTO(latest),
+				Message:        "donation settings changed, reload before saving",
+			}
+		}
+		if err := tx.First(&updated, 1).Error; err != nil {
+			return err
+		}
+		if um, parseErr := domainpool.ParseMachine(updated.MachineJSON); parseErr == nil {
+			updated.MachineJSON = um.JSON()
+		}
+		nextJSON, snapErr := marshalSafeSnapshot(buildDonateRewardSafeSnapshot(updated))
+		if snapErr != nil {
+			return snapErr
+		}
+		return appdb.RecordSettingsHistory(tx, models.SettingsConfigHistory{
+			Scope:               models.SettingsHistoryScopeDonateRewards,
+			ObjectID:            1,
+			Version:             nextRev,
+			SchemaVersion:       models.SettingsHistorySchemaVersionV1,
+			SafeSnapshot:        nextJSON,
+			ActorID:             admin.ID,
+			ActorEmail:          admin.Email,
+			RestoredFromVersion: restoredFrom,
+			SavedAt:             now,
+		})
+	})
+	if err != nil {
+		handleSettingsWriteError(c, err)
 		return
 	}
-	if res.RowsAffected != 1 {
-		fail(c, http.StatusConflict, "donation settings changed")
-		return
+	meta := fmt.Sprintf("version=%d", updated.Revision)
+	if restoredFrom != nil {
+		meta = fmt.Sprintf("version=%d restored_from=%d", updated.Revision, *restoredFrom)
 	}
-	h.audit("donate.settings", actor(c), "donate", "")
-	h.getAdminDonateRewardSettings(c)
+	h.audit("donate.settings", actor(c), "donate", meta)
+	ok(c, adminDonateSettingsDTO(updated))
 }
 
 func (h *Handler) listAdminDonateLedgers(c *gin.Context) {

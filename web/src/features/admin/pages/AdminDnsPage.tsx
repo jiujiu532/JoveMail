@@ -135,6 +135,8 @@ export function AdminDnsPage() {
 
   const saveSettings = useSaveDomainCheckSettingsMutation({
     onSuccess: (settings) => {
+      // 立即同步回写包含新 version 的巡检配置，避免连续保存时命中缓存旧版本导致 409。
+      queryClient.setQueryData(queryKeys.admin.domainCheckSettings, settings);
       const nextForm = domainCheckSettingsFormFromSettings(settings);
       settingsBaselineRef.current = formFingerprint(nextForm);
       setSettingsForm(nextForm);
@@ -207,7 +209,10 @@ export function AdminDnsPage() {
       toast.error(text.admin.validation.invalidNumber);
       return;
     }
-    saveSettings.mutate(payload);
+    saveSettings.mutate({
+      ...payload,
+      expected_version: domainCheckSettings.data?.version ?? 1
+    });
   };
 
   return (
@@ -592,7 +597,7 @@ function domainCheckSettingsFormFromSettings(settings: DomainCheckSettings): Dom
   };
 }
 
-function settingsPayload(form: DomainCheckSettingsForm): DomainCheckSettingsPayload | null {
+function settingsPayload(form: DomainCheckSettingsForm): Omit<DomainCheckSettingsPayload, 'expected_version'> | null {
   const keys = ['interval_minutes', 'timeout_ms', 'max_concurrency', 'failure_threshold', 'recovery_threshold'] as const;
   const allValid = keys.every((key) => {
     const parsed = Number.parseInt(form[key], 10);

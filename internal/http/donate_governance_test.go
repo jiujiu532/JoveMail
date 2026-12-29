@@ -179,6 +179,7 @@ func TestDonateDrawOnlySettingsRoundTrip(t *testing.T) {
 	}
 	request := donationRequest(t, &Handler{DB: db})
 	input := request(&manager, "GET", donateSettingsPath, nil, 200)
+	input["expected_version"] = input["version"]
 	input["machine_json"] = drawOnlySettings(t)
 	saved := request(&manager, "PUT", donateSettingsPath, input, 200)
 	var stored models.DonateRewardSettings
@@ -205,6 +206,7 @@ func TestDonateDrawOnlySettingsRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		saved["expected_version"] = saved["version"]
 		saved["machine_json"] = string(data)
 		request(&manager, "PUT", donateSettingsPath, saved, 400)
 	}
@@ -228,6 +230,7 @@ func TestDonateSettingsPreviewAndAccountDrawAfterWithdrawal(t *testing.T) {
 	}
 	request := donationRequest(t, h)
 	input := request(&manager, "GET", donateSettingsPath, nil, 200)
+	input["expected_version"] = input["version"]
 	input["machine_json"] = `{"base_draws":1,"levels":[{"name":"basic","days":0,"factor_bps":10000}],"prizes":[{"id":"boost","kind":"growth_boost","days":5,"weight":1}]}`
 	request(&owner, "PUT", donateSettingsPath, input, 404)
 	saved := request(&manager, "PUT", donateSettingsPath, input, 200)
@@ -236,6 +239,7 @@ func TestDonateSettingsPreviewAndAccountDrawAfterWithdrawal(t *testing.T) {
 	donate := fmt.Sprintf("/api/domains/%d/donate", d.ID)
 	request(&other, "GET", preview, nil, 404)
 	first := request(&owner, "GET", preview, nil, 200)
+	saved["expected_version"] = saved["version"]
 	saved["commitment_days"] = 31
 	request(&manager, "PUT", donateSettingsPath, saved, 200)
 	request(&owner, "POST", donate, first, 409)

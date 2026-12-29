@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/bits"
 	"net/http"
@@ -64,21 +65,26 @@ type domainHealthListResponse struct {
 }
 
 type adminLoginSettingsInput struct {
-	TurnstileEnabled         *bool   `json:"turnstile_enabled"`
-	TurnstileSiteKey         *string `json:"turnstile_site_key"`
-	TurnstileSecretKey       *string `json:"turnstile_secret_key"`
-	PasskeyEnabled           *bool   `json:"passkey_enabled"`
-	RegistrationOpen         *bool   `json:"registration_open"`
-	EmailRegistrationEnabled *bool   `json:"email_registration_enabled"`
-	EmailVerificationMode    *string `json:"email_verification_mode"`
-	InternalSenderPrefix     *string `json:"internal_sender_prefix"`
-	SMTPHost                 *string `json:"smtp_host"`
-	SMTPPort                 *int    `json:"smtp_port"`
-	SMTPSecurity             *string `json:"smtp_security"`
-	SMTPUsername             *string `json:"smtp_username"`
-	SMTPPassword             *string `json:"smtp_password"`
-	SMTPFromName             *string `json:"smtp_from_name"`
-	SMTPFromEmail            *string `json:"smtp_from_email"`
+	ExpectedVersion             *int64  `json:"expected_version"`
+	ExpectedRegistrationVersion *int64  `json:"expected_registration_version"`
+	ExpectedSecurityVersion     *int64  `json:"expected_security_version"`
+	TurnstileEnabled            *bool   `json:"turnstile_enabled"`
+	TurnstileSiteKey            *string `json:"turnstile_site_key"`
+	TurnstileSecretKey          *string `json:"turnstile_secret_key"`
+	ClearTurnstileSecretKey     *bool   `json:"clear_turnstile_secret_key"`
+	PasskeyEnabled              *bool   `json:"passkey_enabled"`
+	RegistrationOpen            *bool   `json:"registration_open"`
+	EmailRegistrationEnabled    *bool   `json:"email_registration_enabled"`
+	EmailVerificationMode       *string `json:"email_verification_mode"`
+	InternalSenderPrefix        *string `json:"internal_sender_prefix"`
+	SMTPHost                    *string `json:"smtp_host"`
+	SMTPPort                    *int    `json:"smtp_port"`
+	SMTPSecurity                *string `json:"smtp_security"`
+	SMTPUsername                *string `json:"smtp_username"`
+	SMTPPassword                *string `json:"smtp_password"`
+	ClearSMTPPassword           *bool   `json:"clear_smtp_password"`
+	SMTPFromName                *string `json:"smtp_from_name"`
+	SMTPFromEmail               *string `json:"smtp_from_email"`
 }
 
 func (h *Handler) adminDomainHealth(c *gin.Context) {
@@ -292,6 +298,7 @@ func domainHealthOrder(now time.Time) clause.OrderBy {
 
 type domainCheckSettingsDTO struct {
 	models.DomainCheckSettings
+	Version   int64                   `json:"version"`
 	Resolvers []string                `json:"resolvers"`
 	LastRun   *models.DomainCheckRun  `json:"last_run,omitempty"`
 	Recent    []models.DomainCheckRun `json:"recent_runs,omitempty"`
@@ -313,12 +320,8 @@ func (h *Handler) patchAdminDomainCheckSettings(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
 	}
-	settings, err := jobs.EnsureDomainCheckSettings(h.DB)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
 	var input struct {
+		ExpectedVersion    *int64          `json:"expected_version"`
 		Enabled            *bool           `json:"enabled"`
 		IntervalMinutes    *int            `json:"interval_minutes"`
 		TimeoutMS          *int            `json:"timeout_ms"`
@@ -334,86 +337,113 @@ func (h *Handler) patchAdminDomainCheckSettings(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
+	expectedVersion, err := requirePositiveExpectedVersion(input.ExpectedVersion)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	if input.GlobalProbeEnabled != nil {
 		fail(c, http.StatusBadRequest, "global_probe_enabled is retired; configure resolvers instead")
 		return
 	}
-	if input.Enabled != nil {
-		settings.Enabled = *input.Enabled
-	}
-	if input.IntervalMinutes != nil {
-		if *input.IntervalMinutes < 1 || *input.IntervalMinutes > 1440 {
-			fail(c, http.StatusBadRequest, "interval_minutes must be between 1 and 1440")
-			return
-		}
-		settings.IntervalMinutes = *input.IntervalMinutes
-		next := time.Now().Add(time.Duration(settings.IntervalMinutes) * time.Minute)
-		settings.NextRunAt = &next
-	}
-	if input.TimeoutMS != nil {
-		if *input.TimeoutMS < 500 || *input.TimeoutMS > 30000 {
-			fail(c, http.StatusBadRequest, "timeout_ms must be between 500 and 30000")
-			return
-		}
-		settings.TimeoutMS = *input.TimeoutMS
-	}
-	if input.MaxConcurrency != nil {
-		if *input.MaxConcurrency < 1 || *input.MaxConcurrency > 50 {
-			fail(c, http.StatusBadRequest, "max_concurrency must be between 1 and 50")
-			return
-		}
-		settings.MaxConcurrency = *input.MaxConcurrency
-	}
-	if input.Resolvers != nil {
-		resolvers, err := cleanResolvers(input.Resolvers)
-		if err != nil {
-			fail(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		raw, _ := json.Marshal(resolvers)
-		settings.ResolverListJSON = string(raw)
-	} else if strings.TrimSpace(input.ResolverListJSON) != "" {
-		var resolvers []string
-		if err := json.Unmarshal([]byte(input.ResolverListJSON), &resolvers); err != nil {
-			fail(c, http.StatusBadRequest, "resolver_list_json must be a JSON string array")
-			return
-		}
-		resolvers, err := cleanResolvers(resolvers)
-		if err != nil {
-			fail(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		raw, _ := json.Marshal(resolvers)
-		settings.ResolverListJSON = string(raw)
-	}
-	if input.CheckInactive != nil {
-		settings.CheckInactive = *input.CheckInactive
-	}
-	if input.FailureThreshold != nil {
-		if *input.FailureThreshold < 1 || *input.FailureThreshold > 20 {
-			fail(c, http.StatusBadRequest, "failure_threshold must be between 1 and 20")
-			return
-		}
-		settings.FailureThreshold = *input.FailureThreshold
-	}
-	if input.RecoveryThreshold != nil {
-		if *input.RecoveryThreshold < 1 || *input.RecoveryThreshold > 20 {
-			fail(c, http.StatusBadRequest, "recovery_threshold must be between 1 and 20")
-			return
-		}
-		settings.RecoveryThreshold = *input.RecoveryThreshold
-	}
-	if settings.Enabled && settings.NextRunAt == nil {
-		next := time.Now()
-		settings.NextRunAt = &next
-	}
-	settings, err = jobs.SaveDomainCheckSettings(h.DB, settings)
-	if err != nil {
+	if _, err := jobs.EnsureDomainCheckSettings(h.DB); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit("domain_check_settings.patch", actor(c), "domain-check-settings", "")
-	ok(c, h.domainCheckSettingsDTO(settings))
+
+	var updated models.DomainCheckSettings
+	err = h.DB.Transaction(func(tx *gorm.DB) error {
+		var current models.DomainCheckSettings
+		if err := lockForUpdate(tx).First(&current, "id = ?", 1).Error; err != nil {
+			return err
+		}
+		currentRev := normalizedPositiveVersion(current.Revision)
+		if currentRev != expectedVersion {
+			return &settingsVersionConflictError{
+				CurrentVersion: currentRev,
+				Latest:         h.domainCheckSettingsDTOTx(tx, current),
+				Message:        "domain check settings changed, reload before saving",
+			}
+		}
+
+		candidate := current
+		if input.Enabled != nil {
+			candidate.Enabled = *input.Enabled
+		}
+		if input.IntervalMinutes != nil {
+			if *input.IntervalMinutes < 1 || *input.IntervalMinutes > 1440 {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "interval_minutes must be between 1 and 1440"}
+			}
+			candidate.IntervalMinutes = *input.IntervalMinutes
+		}
+		if input.TimeoutMS != nil {
+			if *input.TimeoutMS < 500 || *input.TimeoutMS > 30000 {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "timeout_ms must be between 500 and 30000"}
+			}
+			candidate.TimeoutMS = *input.TimeoutMS
+		}
+		if input.MaxConcurrency != nil {
+			if *input.MaxConcurrency < 1 || *input.MaxConcurrency > 50 {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "max_concurrency must be between 1 and 50"}
+			}
+			candidate.MaxConcurrency = *input.MaxConcurrency
+		}
+		if input.Resolvers != nil {
+			resolvers, rErr := cleanResolvers(input.Resolvers)
+			if rErr != nil {
+				return httpStatusError{Status: http.StatusBadRequest, Message: rErr.Error()}
+			}
+			raw, _ := json.Marshal(resolvers)
+			candidate.ResolverListJSON = string(raw)
+		} else if strings.TrimSpace(input.ResolverListJSON) != "" {
+			var resolvers []string
+			if uErr := json.Unmarshal([]byte(input.ResolverListJSON), &resolvers); uErr != nil {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "resolver_list_json must be a JSON string array"}
+			}
+			cleaned, rErr := cleanResolvers(resolvers)
+			if rErr != nil {
+				return httpStatusError{Status: http.StatusBadRequest, Message: rErr.Error()}
+			}
+			raw, _ := json.Marshal(cleaned)
+			candidate.ResolverListJSON = string(raw)
+		}
+		if input.CheckInactive != nil {
+			candidate.CheckInactive = *input.CheckInactive
+		}
+		if input.FailureThreshold != nil {
+			if *input.FailureThreshold < 1 || *input.FailureThreshold > 20 {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "failure_threshold must be between 1 and 20"}
+			}
+			candidate.FailureThreshold = *input.FailureThreshold
+		}
+		if input.RecoveryThreshold != nil {
+			if *input.RecoveryThreshold < 1 || *input.RecoveryThreshold > 20 {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "recovery_threshold must be between 1 and 20"}
+			}
+			candidate.RecoveryThreshold = *input.RecoveryThreshold
+		}
+
+		var saveErr error
+		updated, saveErr = jobs.SaveDomainCheckSettingsVersioned(tx, currentRev, candidate)
+		if errors.Is(saveErr, jobs.ErrDomainCheckSettingsConflict) {
+			var latest models.DomainCheckSettings
+			if reloadErr := tx.First(&latest, "id = ?", 1).Error; reloadErr != nil {
+				return reloadErr
+			}
+			return &settingsVersionConflictError{
+				CurrentVersion: normalizedPositiveVersion(latest.Revision),
+				Latest:         h.domainCheckSettingsDTOTx(tx, latest),
+				Message:        "domain check settings changed, reload before saving",
+			}
+		}
+		return saveErr
+	})
+	if err != nil {
+		handleSettingsWriteError(c, err)
+		return
+	}
+	h.audit("domain_check_settings.patch", actor(c), "domain-check-settings", fmt.Sprintf("version=%d", updated.Revision))
+	ok(c, h.domainCheckSettingsDTO(updated))
 }
 
 func (h *Handler) createAdminDomainCheckRun(c *gin.Context) {
@@ -858,15 +888,20 @@ func (h *Handler) adminQuotaAlerts(c *gin.Context) {
 }
 
 func (h *Handler) domainCheckSettingsDTO(settings models.DomainCheckSettings) domainCheckSettingsDTO {
+	return h.domainCheckSettingsDTOTx(h.DB, settings)
+}
+
+func (h *Handler) domainCheckSettingsDTOTx(tx *gorm.DB, settings models.DomainCheckSettings) domainCheckSettingsDTO {
 	var lastRun *models.DomainCheckRun
 	var latest models.DomainCheckRun
-	if err := h.DB.Order("started_at desc").First(&latest).Error; err == nil {
+	if err := tx.Order("started_at desc").First(&latest).Error; err == nil {
 		lastRun = &latest
 	}
 	var recent []models.DomainCheckRun
-	_ = h.DB.Order("started_at desc").Limit(10).Find(&recent).Error
+	_ = tx.Order("started_at desc").Limit(10).Find(&recent).Error
 	return domainCheckSettingsDTO{
 		DomainCheckSettings: settings,
+		Version:             normalizedPositiveVersion(settings.Revision),
 		Resolvers:           jobs.DomainCheckResolvers(settings),
 		LastRun:             lastRun,
 		Recent:              recent,
@@ -1108,6 +1143,35 @@ func severityRank(severity string) int {
 	}
 }
 
+// adminQuotaSettingsDTO 承载全局策略安全响应，预留干净扩展结构便于 T08 叠加只读时区字段。
+type adminQuotaSettingsDTO struct {
+	ID                          uint      `json:"id"`
+	Version                     int64     `json:"version"`
+	PublicDomainMailboxLimit    int64     `json:"public_domain_mailbox_limit"`
+	UserDailyPublicMailboxLimit int64     `json:"user_daily_public_mailbox_limit"`
+	RequirePublicDomainForQuota bool      `json:"require_public_domain_for_quota"`
+	EnableUserOnboarding        bool      `json:"enable_user_onboarding"`
+	StorageWarnPercent          int       `json:"storage_warn_percent"`
+	StorageWarnMessage          string    `json:"storage_warn_message,omitempty"`
+	CreatedAt                   time.Time `json:"created_at"`
+	UpdatedAt                   time.Time `json:"updated_at"`
+}
+
+func makeAdminQuotaSettingsDTO(settings *models.SystemQuotaSettings) adminQuotaSettingsDTO {
+	return adminQuotaSettingsDTO{
+		ID:                          settings.ID,
+		Version:                     normalizedPositiveVersion(settings.Revision),
+		PublicDomainMailboxLimit:    settings.PublicDomainMailboxLimit,
+		UserDailyPublicMailboxLimit: 0, // 已退役，仅兼容旧客户端回读。
+		RequirePublicDomainForQuota: settings.RequirePublicDomainForQuota,
+		EnableUserOnboarding:        settings.EnableUserOnboarding,
+		StorageWarnPercent:          settings.StorageWarnPercent,
+		StorageWarnMessage:          settings.StorageWarnMessage,
+		CreatedAt:                   settings.CreatedAt,
+		UpdatedAt:                   settings.UpdatedAt,
+	}
+}
+
 func (h *Handler) adminQuotaSettings(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
@@ -1117,20 +1181,15 @@ func (h *Handler) adminQuotaSettings(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	settings.UserDailyPublicMailboxLimit = 0 // 已退役，仅兼容旧客户端回读。
-	ok(c, settings)
+	ok(c, makeAdminQuotaSettingsDTO(settings))
 }
 
 func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
 	}
-	settings, err := db.EnsureSystemQuotaSettings(h.DB)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
 	var input struct {
+		ExpectedVersion             *int64  `json:"expected_version"`
 		PublicDomainMailboxLimit    *int64  `json:"public_domain_mailbox_limit"`
 		UserDailyPublicMailboxLimit *int64  `json:"user_daily_public_mailbox_limit"`
 		RequirePublicDomainForQuota *bool   `json:"require_public_domain_for_quota"`
@@ -1142,40 +1201,91 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if input.PublicDomainMailboxLimit != nil {
-		if *input.PublicDomainMailboxLimit < 0 {
-			fail(c, http.StatusBadRequest, "public_domain_mailbox_limit must be zero or greater")
-			return
-		}
-		settings.PublicDomainMailboxLimit = *input.PublicDomainMailboxLimit
+	expectedVersion, err := requirePositiveExpectedVersion(input.ExpectedVersion)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
 	}
 	if input.UserDailyPublicMailboxLimit != nil && *input.UserDailyPublicMailboxLimit != 0 {
 		fail(c, http.StatusBadRequest, "use domain_mailbox_daily on the plan or personal override")
 		return
 	}
-	if input.RequirePublicDomainForQuota != nil {
-		settings.RequirePublicDomainForQuota = *input.RequirePublicDomainForQuota
-	}
-	if input.EnableUserOnboarding != nil {
-		settings.EnableUserOnboarding = *input.EnableUserOnboarding
-	}
-	if input.StorageWarnPercent != nil {
-		if *input.StorageWarnPercent < 0 || *input.StorageWarnPercent > 100 {
-			fail(c, http.StatusBadRequest, "storage_warn_percent must be between 0 and 100")
-			return
-		}
-		settings.StorageWarnPercent = *input.StorageWarnPercent
-	}
-	if input.StorageWarnMessage != nil {
-		settings.StorageWarnMessage = *input.StorageWarnMessage
-	}
-	if err := h.DB.Save(settings).Error; err != nil {
+	if _, err := db.EnsureSystemQuotaSettings(h.DB); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit("quota_settings.patch", actor(c), "system-quota-settings", "")
-	settings.UserDailyPublicMailboxLimit = 0 // 已退役，仅兼容旧客户端回读。
-	ok(c, settings)
+
+	var updated models.SystemQuotaSettings
+	err = h.DB.Transaction(func(tx *gorm.DB) error {
+		var current models.SystemQuotaSettings
+		if err := lockForUpdate(tx).First(&current, "id = ?", 1).Error; err != nil {
+			return err
+		}
+		currentRev := normalizedPositiveVersion(current.Revision)
+		if currentRev != expectedVersion {
+			return &settingsVersionConflictError{
+				CurrentVersion: currentRev,
+				Latest:         makeAdminQuotaSettingsDTO(&current),
+				Message:        "quota settings changed, reload before saving",
+			}
+		}
+
+		next := current
+		if input.PublicDomainMailboxLimit != nil {
+			if *input.PublicDomainMailboxLimit < 0 {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "public_domain_mailbox_limit must be zero or greater"}
+			}
+			next.PublicDomainMailboxLimit = *input.PublicDomainMailboxLimit
+		}
+		if input.RequirePublicDomainForQuota != nil {
+			next.RequirePublicDomainForQuota = *input.RequirePublicDomainForQuota
+		}
+		if input.EnableUserOnboarding != nil {
+			next.EnableUserOnboarding = *input.EnableUserOnboarding
+		}
+		if input.StorageWarnPercent != nil {
+			if *input.StorageWarnPercent < 0 || *input.StorageWarnPercent > 100 {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "storage_warn_percent must be between 0 and 100"}
+			}
+			next.StorageWarnPercent = *input.StorageWarnPercent
+		}
+		if input.StorageWarnMessage != nil {
+			next.StorageWarnMessage = *input.StorageWarnMessage
+		}
+
+		// 限定列更新，保持历史库中已退役的 user_daily_public_mailbox_limit 原值不被误改写。
+		res := tx.Model(&models.SystemQuotaSettings{}).
+			Where("id = ? AND revision = ?", current.ID, current.Revision).
+			Updates(map[string]any{
+				"public_domain_mailbox_limit":     next.PublicDomainMailboxLimit,
+				"require_public_domain_for_quota": next.RequirePublicDomainForQuota,
+				"enable_user_onboarding":          next.EnableUserOnboarding,
+				"storage_warn_percent":            next.StorageWarnPercent,
+				"storage_warn_message":            next.StorageWarnMessage,
+				"revision":                        currentRev + 1,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			var latest models.SystemQuotaSettings
+			if reloadErr := tx.First(&latest, "id = ?", 1).Error; reloadErr != nil {
+				return reloadErr
+			}
+			return &settingsVersionConflictError{
+				CurrentVersion: normalizedPositiveVersion(latest.Revision),
+				Latest:         makeAdminQuotaSettingsDTO(&latest),
+				Message:        "quota settings changed, reload before saving",
+			}
+		}
+		return tx.First(&updated, "id = ?", 1).Error
+	})
+	if err != nil {
+		handleSettingsWriteError(c, err)
+		return
+	}
+	h.audit("quota_settings.patch", actor(c), "system-quota-settings", fmt.Sprintf("version=%d", updated.Revision))
+	ok(c, makeAdminQuotaSettingsDTO(&updated))
 }
 
 func (h *Handler) mailboxStats(c *gin.Context) {
@@ -1253,13 +1363,10 @@ func (h *Handler) adminLoginSettings(c *gin.Context) {
 	ok(c, loginSettingsDTO(h.Config, h.decryptLoginSettings(settings)))
 }
 
+// patchAdminLoginSettings 保留过渡期兼容混写语义：按实际触达分组（注册发信 / 登录安全）限定列更新并递增对应版本号；
+// 若请求携带预期版本号则严格校验，绝不覆盖 email_delivery_tested_* 或未修改分组。
 func (h *Handler) patchAdminLoginSettings(c *gin.Context) {
 	if !h.requireAdmin(c) {
-		return
-	}
-	settings, err := db.EnsureLoginSettings(h.DB)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	var input adminLoginSettingsInput
@@ -1267,52 +1374,181 @@ func (h *Handler) patchAdminLoginSettings(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	// 先在内存中解封已有密文（兼容存量明文行），确保校验与邮件测试指纹始终基于明文一致计算。
-	plainSettings := h.decryptLoginSettings(settings)
-	applyAdminLoginSettingsInput(plainSettings, input)
-	if plainSettings.TurnstileEnabled && (plainSettings.TurnstileSiteKey == "" || plainSettings.TurnstileSecretKey == "") {
-		fail(c, http.StatusBadRequest, "turnstile site key and secret key are required when turnstile is enabled")
+	if (input.ExpectedVersion != nil && *input.ExpectedVersion < 1) ||
+		(input.ExpectedRegistrationVersion != nil && *input.ExpectedRegistrationVersion < 1) ||
+		(input.ExpectedSecurityVersion != nil && *input.ExpectedSecurityVersion < 1) {
+		fail(c, http.StatusBadRequest, "expected version must be a positive integer")
 		return
 	}
-	if err := validateLoginEmailSettings(plainSettings); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
-		return
-	}
-	if plainSettings.EmailRegistrationEnabled && !loginEmailDeliveryReady(h.Config, plainSettings) {
-		fail(c, http.StatusBadRequest, "send a test email successfully before enabling email registration")
-		return
-	}
-	toSave := *plainSettings
-	// 非空敏感字段统一通过 sealSecret 加密后再落库；若本次未修改密钥且原密文存在，则保留原库密文避免轮换期误清空。
-	turnstileUnchanged := input.TurnstileSecretKey == nil || strings.TrimSpace(*input.TurnstileSecretKey) == "***"
-	if toSave.TurnstileSecretKey != "" {
-		sealed, err := h.sealSecret(toSave.TurnstileSecretKey)
-		if err != nil {
-			fail(c, http.StatusServiceUnavailable, "secret encryption is unavailable")
-			return
-		}
-		toSave.TurnstileSecretKey = sealed
-	} else if turnstileUnchanged && strings.TrimSpace(settings.TurnstileSecretKey) != "" {
-		toSave.TurnstileSecretKey = settings.TurnstileSecretKey
-	}
-	smtpPasswordUnchanged := input.SMTPPassword == nil || strings.TrimSpace(*input.SMTPPassword) == "***"
-	if toSave.SMTPPassword != "" {
-		sealed, err := h.sealSecret(toSave.SMTPPassword)
-		if err != nil {
-			fail(c, http.StatusServiceUnavailable, "secret encryption is unavailable")
-			return
-		}
-		toSave.SMTPPassword = sealed
-	} else if smtpPasswordUnchanged && strings.TrimSpace(settings.SMTPPassword) != "" {
-		toSave.SMTPPassword = settings.SMTPPassword
-	}
-	if err := h.DB.Save(&toSave).Error; err != nil {
+	if _, err := db.EnsureLoginSettings(h.DB); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	plainSettings.UpdatedAt = toSave.UpdatedAt
+
+	touchesRegistration := input.RegistrationOpen != nil || input.EmailRegistrationEnabled != nil ||
+		input.EmailVerificationMode != nil || input.InternalSenderPrefix != nil ||
+		input.SMTPHost != nil || input.SMTPPort != nil || input.SMTPSecurity != nil ||
+		input.SMTPUsername != nil || input.SMTPPassword != nil || input.ClearSMTPPassword != nil ||
+		input.SMTPFromName != nil || input.SMTPFromEmail != nil
+	touchesSecurity := input.TurnstileEnabled != nil || input.TurnstileSiteKey != nil ||
+		input.TurnstileSecretKey != nil || input.ClearTurnstileSecretKey != nil || input.PasskeyEnabled != nil
+
+	// 过渡期内：若请求显式携带了任意分项预期版本号，则对本次实际触达的每个分组均强制校验对应版本号。
+	hasAnyVersion := input.ExpectedVersion != nil || input.ExpectedRegistrationVersion != nil || input.ExpectedSecurityVersion != nil
+	if hasAnyVersion && input.ExpectedVersion == nil {
+		if touchesRegistration && input.ExpectedRegistrationVersion == nil {
+			fail(c, http.StatusBadRequest, "expected_registration_version is required when updating registration fields with version check")
+			return
+		}
+		if touchesSecurity && input.ExpectedSecurityVersion == nil {
+			fail(c, http.StatusBadRequest, "expected_security_version is required when updating security fields with version check")
+			return
+		}
+	}
+
+	var updated models.LoginSettings
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var current models.LoginSettings
+		if err := lockForUpdate(tx).First(&current, "id = ?", 1).Error; err != nil {
+			return err
+		}
+		curReg := normalizedPositiveVersion(current.RegistrationRev)
+		curSec := normalizedPositiveVersion(current.SecurityRev)
+
+		if input.ExpectedRegistrationVersion != nil && *input.ExpectedRegistrationVersion != curReg {
+			return &settingsVersionConflictError{
+				CurrentVersion: curReg,
+				Latest:         loginSettingsDTO(h.Config, h.decryptLoginSettings(&current)),
+				Message:        "registration settings changed, reload before saving",
+			}
+		}
+		if input.ExpectedSecurityVersion != nil && *input.ExpectedSecurityVersion != curSec {
+			return &settingsVersionConflictError{
+				CurrentVersion: curSec,
+				Latest:         loginSettingsDTO(h.Config, h.decryptLoginSettings(&current)),
+				Message:        "login security settings changed, reload before saving",
+			}
+		}
+		if input.ExpectedVersion != nil {
+			if touchesRegistration && !touchesSecurity && *input.ExpectedVersion != curReg {
+				return &settingsVersionConflictError{
+					CurrentVersion: curReg,
+					Latest:         loginSettingsDTO(h.Config, h.decryptLoginSettings(&current)),
+					Message:        "registration settings changed, reload before saving",
+				}
+			}
+			if touchesSecurity && !touchesRegistration && *input.ExpectedVersion != curSec {
+				return &settingsVersionConflictError{
+					CurrentVersion: curSec,
+					Latest:         loginSettingsDTO(h.Config, h.decryptLoginSettings(&current)),
+					Message:        "login security settings changed, reload before saving",
+				}
+			}
+			if (!touchesRegistration && !touchesSecurity || (touchesRegistration && touchesSecurity)) &&
+				(*input.ExpectedVersion != curReg || *input.ExpectedVersion != curSec) {
+				return &settingsVersionConflictError{
+					CurrentVersion: max(curReg, curSec),
+					Latest:         loginSettingsDTO(h.Config, h.decryptLoginSettings(&current)),
+					Message:        "login settings changed, reload before saving",
+				}
+			}
+		}
+
+		plainSettings := h.decryptLoginSettings(&current)
+		applyAdminLoginSettingsInput(plainSettings, input)
+
+		updates := map[string]any{}
+		where := tx.Model(&models.LoginSettings{}).Where("id = ?", current.ID)
+
+		if touchesSecurity {
+			nextTurnstileSecret, _, secretStatus, secretErr := h.resolveSecretField(
+				current.TurnstileSecretKey,
+				input.TurnstileSecretKey,
+				input.ClearTurnstileSecretKey,
+				"turnstile_secret_key",
+			)
+			if secretErr != nil {
+				return httpStatusError{Status: secretStatus, Message: secretErr.Error()}
+			}
+			if nextTurnstileSecret == "" {
+				plainSettings.TurnstileSecretKey = ""
+			} else {
+				plainSettings.TurnstileSecretKey = h.openLegacyOrSealedSecret(nextTurnstileSecret)
+			}
+			if plainSettings.TurnstileEnabled && (plainSettings.TurnstileSiteKey == "" || plainSettings.TurnstileSecretKey == "") {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "turnstile site key and secret key are required when turnstile is enabled"}
+			}
+			updates["turnstile_enabled"] = plainSettings.TurnstileEnabled
+			updates["turnstile_site_key"] = plainSettings.TurnstileSiteKey
+			updates["turnstile_secret_key"] = nextTurnstileSecret
+			updates["passkey_enabled"] = plainSettings.PasskeyEnabled
+			updates["security_rev"] = curSec + 1
+			where = where.Where("security_rev = ?", current.SecurityRev)
+		}
+
+		if touchesRegistration {
+			nextSMTPPassword, _, secretStatus, secretErr := h.resolveSecretField(
+				current.SMTPPassword,
+				input.SMTPPassword,
+				input.ClearSMTPPassword,
+				"smtp_password",
+			)
+			if secretErr != nil {
+				return httpStatusError{Status: secretStatus, Message: secretErr.Error()}
+			}
+			if nextSMTPPassword == "" {
+				plainSettings.SMTPPassword = ""
+			} else {
+				plainSettings.SMTPPassword = h.openLegacyOrSealedSecret(nextSMTPPassword)
+			}
+			if err := validateLoginEmailSettings(plainSettings); err != nil {
+				return httpStatusError{Status: http.StatusBadRequest, Message: err.Error()}
+			}
+			if plainSettings.EmailRegistrationEnabled && !loginEmailDeliveryReady(h.Config, plainSettings) {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "send a test email successfully before enabling email registration"}
+			}
+			updates["registration_open"] = plainSettings.RegistrationOpen
+			updates["email_registration_enabled"] = plainSettings.EmailRegistrationEnabled
+			updates["email_verification_mode"] = plainSettings.EmailVerificationMode
+			updates["internal_sender_prefix"] = plainSettings.InternalSenderPrefix
+			updates["smtp_host"] = plainSettings.SMTPHost
+			updates["smtp_port"] = plainSettings.SMTPPort
+			updates["smtp_security"] = plainSettings.SMTPSecurity
+			updates["smtp_username"] = plainSettings.SMTPUsername
+			updates["smtp_password"] = nextSMTPPassword
+			updates["smtp_from_name"] = plainSettings.SMTPFromName
+			updates["smtp_from_email"] = plainSettings.SMTPFromEmail
+			updates["registration_rev"] = curReg + 1
+			where = where.Where("registration_rev = ?", current.RegistrationRev)
+		}
+
+		if len(updates) == 0 {
+			updated = current
+			return nil
+		}
+		res := where.Updates(updates)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			var latest models.LoginSettings
+			if reloadErr := tx.First(&latest, "id = ?", 1).Error; reloadErr != nil {
+				return reloadErr
+			}
+			return &settingsVersionConflictError{
+				CurrentVersion: max(normalizedPositiveVersion(latest.RegistrationRev), normalizedPositiveVersion(latest.SecurityRev)),
+				Latest:         loginSettingsDTO(h.Config, h.decryptLoginSettings(&latest)),
+				Message:        "login settings changed, reload before saving",
+			}
+		}
+		return tx.First(&updated, "id = ?", 1).Error
+	})
+	if err != nil {
+		handleSettingsWriteError(c, err)
+		return
+	}
 	h.audit("login_settings.patch", actor(c), "login-settings", "")
-	ok(c, loginSettingsDTO(h.Config, plainSettings))
+	ok(c, loginSettingsDTO(h.Config, h.decryptLoginSettings(&updated)))
 }
 
 func (h *Handler) testAdminLoginSettingsEmail(c *gin.Context) {
@@ -1377,7 +1613,7 @@ func applyAdminLoginSettingsInput(settings *models.LoginSettings, input adminLog
 	if input.TurnstileSiteKey != nil {
 		settings.TurnstileSiteKey = strings.TrimSpace(*input.TurnstileSiteKey)
 	}
-	if input.TurnstileSecretKey != nil && *input.TurnstileSecretKey != "***" {
+	if input.TurnstileSecretKey != nil && strings.TrimSpace(*input.TurnstileSecretKey) != "" && strings.TrimSpace(*input.TurnstileSecretKey) != "***" {
 		settings.TurnstileSecretKey = strings.TrimSpace(*input.TurnstileSecretKey)
 	}
 	if input.PasskeyEnabled != nil {
@@ -1407,7 +1643,7 @@ func applyAdminLoginSettingsInput(settings *models.LoginSettings, input adminLog
 	if input.SMTPUsername != nil {
 		settings.SMTPUsername = strings.TrimSpace(*input.SMTPUsername)
 	}
-	if input.SMTPPassword != nil && *input.SMTPPassword != "***" {
+	if input.SMTPPassword != nil && strings.TrimSpace(*input.SMTPPassword) != "" && strings.TrimSpace(*input.SMTPPassword) != "***" {
 		settings.SMTPPassword = strings.TrimSpace(*input.SMTPPassword)
 	}
 	if input.SMTPFromName != nil {
@@ -1476,6 +1712,8 @@ func loginSettingsDTO(cfg config.Config, settings *models.LoginSettings) gin.H {
 	emailDeliveryReady := loginEmailDeliveryReady(cfg, settings)
 	return gin.H{
 		"id":                            settings.ID,
+		"registration_version":          normalizedPositiveVersion(settings.RegistrationRev),
+		"security_version":              normalizedPositiveVersion(settings.SecurityRev),
 		"turnstile_enabled":             settings.TurnstileEnabled,
 		"turnstile_site_key":            settings.TurnstileSiteKey,
 		"turnstile_secret_key":          secretKey,

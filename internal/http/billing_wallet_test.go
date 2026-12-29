@@ -439,10 +439,10 @@ func TestWalletHTTPPricingValidationAndCheckoutReplay(t *testing.T) {
 	if got := perform(r, "GET", quotas, nil, rootSession); got.Code != 200 || decodeEnvelope(t, got.Body.Bytes())["user_daily_public_mailbox_limit"] != float64(0) {
 		t.Fatalf("retired cap status %d", got.Code)
 	}
-	if got := perform(r, "PATCH", quotas, map[string]any{"user_daily_public_mailbox_limit": 9}, rootSession); got.Code != 400 {
+	if got := perform(r, "PATCH", quotas, map[string]any{"expected_version": 1, "user_daily_public_mailbox_limit": 9}, rootSession); got.Code != 400 {
 		t.Fatalf("accepted retired cap: %d", got.Code)
 	}
-	if got := perform(r, "PATCH", quotas, map[string]any{"user_daily_public_mailbox_limit": 0, "storage_warn_percent": 80}, rootSession); got.Code != 200 {
+	if got := perform(r, "PATCH", quotas, map[string]any{"expected_version": 1, "user_daily_public_mailbox_limit": 0, "storage_warn_percent": 80}, rootSession); got.Code != 200 {
 		t.Fatalf("compatible settings update: %d", got.Code)
 	}
 	var cap models.SystemQuotaSettings

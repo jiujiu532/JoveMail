@@ -318,19 +318,19 @@ func TestMailPlanesPatchBuyRangeValidation(t *testing.T) {
 	}
 
 	bad := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
-		"advanced_buy_min": 0, "advanced_buy_max": 10,
+		"expected_version": 1, "advanced_buy_min": 0, "advanced_buy_max": 10,
 	}, headers)
 	if bad.Code != http.StatusBadRequest {
 		t.Fatalf("min=0 patch = %d %s, want 400", bad.Code, bad.Body.String())
 	}
 	inverted := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
-		"advanced_buy_min": 5, "advanced_buy_max": 2,
+		"expected_version": 1, "advanced_buy_min": 5, "advanced_buy_max": 2,
 	}, headers)
 	if inverted.Code != http.StatusBadRequest {
 		t.Fatalf("max<min patch = %d %s, want 400", inverted.Code, inverted.Body.String())
 	}
 	okRange := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
-		"advanced_buy_min": 2, "advanced_buy_max": 8,
+		"expected_version": 1, "advanced_buy_min": 2, "advanced_buy_max": 8,
 	}, headers)
 	if okRange.Code != http.StatusOK {
 		t.Fatalf("valid range patch = %d %s", okRange.Code, okRange.Body.String())

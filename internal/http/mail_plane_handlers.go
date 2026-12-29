@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"fmt"
 	"math"
 	"net/http"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"jovemail/internal/models"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // 供给保存、目录展示和成交都受接口数量类型与整小时换算上限约束。
@@ -53,8 +55,33 @@ type advancedCatalogDTO struct {
 	Items []advancedCatalogItemDTO `json:"items"`
 }
 
-func (h *Handler) pricedMailPlaneSettings(settings *models.SystemMailPlaneSettings, families []models.MailPlaneFamilySetting) (mailPlaneSettingsDTO, error) {
-	price, err := billing.Pricing(h.DB)
+type mailPlaneFamilyPatchDTO struct {
+	Family       string `json:"family"`
+	SellEnabled  *bool  `json:"sell_enabled,omitempty"`
+	BindEnabled  *bool  `json:"bind_enabled,omitempty"`
+	ReclaimHours *int   `json:"reclaim_hours,omitempty"`
+}
+
+type adminMailPlaneSettingsDTO struct {
+	Version int64 `json:"version"`
+	mailPlaneSettingsDTO
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (h *Handler) adminMailPlaneSettingsDTO(tx *gorm.DB, settings *models.SystemMailPlaneSettings, families []models.MailPlaneFamilySetting) (adminMailPlaneSettingsDTO, error) {
+	base, err := pricedMailPlaneSettingsTx(tx, settings, families)
+	if err != nil {
+		return adminMailPlaneSettingsDTO{}, err
+	}
+	return adminMailPlaneSettingsDTO{
+		Version:              normalizedPositiveVersion(settings.Revision),
+		mailPlaneSettingsDTO: base,
+		UpdatedAt:            settings.UpdatedAt,
+	}, nil
+}
+
+func pricedMailPlaneSettingsTx(tx *gorm.DB, settings *models.SystemMailPlaneSettings, families []models.MailPlaneFamilySetting) (mailPlaneSettingsDTO, error) {
+	price, err := billing.Pricing(tx)
 	if err != nil {
 		return mailPlaneSettingsDTO{}, err
 	}
@@ -82,6 +109,10 @@ func (h *Handler) pricedMailPlaneSettings(settings *models.SystemMailPlaneSettin
 		})
 	}
 	return out, nil
+}
+
+func (h *Handler) pricedMailPlaneSettings(settings *models.SystemMailPlaneSettings, families []models.MailPlaneFamilySetting) (mailPlaneSettingsDTO, error) {
+	return pricedMailPlaneSettingsTx(h.DB, settings, families)
 }
 
 func (h *Handler) loadMailPlaneSettings() (*models.SystemMailPlaneSettings, []models.MailPlaneFamilySetting, error) {
@@ -133,152 +164,291 @@ func (h *Handler) getMailPlanes(c *gin.Context) {
 	ok(c, out)
 }
 
-func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
+func (h *Handler) getAdminMailPlanes(c *gin.Context) {
 	if _, allowed := h.requireAdminSession(c); !allowed {
 		return
 	}
-	settings, err := appdb.EnsureSystemMailPlaneSettings(h.DB)
+	settings, families, err := h.loadMailPlaneSettings()
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	out, err := h.adminMailPlaneSettingsDTO(h.DB, settings, families)
+	if err != nil {
+		walletFailure(c, err)
+		return
+	}
+	ok(c, out)
+}
+
+func (h *Handler) patchAdminMailPlanes(c *gin.Context) {
+	admin, allowed := h.requireAdminSession(c)
+	if !allowed {
+		return
+	}
 	var input struct {
-		DomainEnabled     *bool                `json:"domain_enabled"`
-		AdvancedEnabled   *bool                `json:"advanced_enabled"`
-		AdvancedBuyMin    *int                 `json:"advanced_buy_min"`
-		AdvancedBuyMax    *int                 `json:"advanced_buy_max"`
-		DomainBuyMin      *int                 `json:"domain_buy_min"`
-		DomainBuyMax      *int                 `json:"domain_buy_max"`
-		DomainTTLMinHours *int                 `json:"domain_ttl_min_hours"`
-		DomainTTLMaxHours *int                 `json:"domain_ttl_max_hours"`
-		Families          []mailPlaneFamilyDTO `json:"families"`
+		ExpectedVersion     *int64                    `json:"expected_version"`
+		RestoredFromVersion *int64                    `json:"restored_from_version"`
+		DomainEnabled       *bool                     `json:"domain_enabled"`
+		AdvancedEnabled     *bool                     `json:"advanced_enabled"`
+		AdvancedBuyMin      *int                      `json:"advanced_buy_min"`
+		AdvancedBuyMax      *int                      `json:"advanced_buy_max"`
+		DomainBuyMin        *int                      `json:"domain_buy_min"`
+		DomainBuyMax        *int                      `json:"domain_buy_max"`
+		DomainTTLMinHours   *int                      `json:"domain_ttl_min_hours"`
+		DomainTTLMaxHours   *int                      `json:"domain_ttl_max_hours"`
+		Families            []mailPlaneFamilyPatchDTO `json:"families"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if input.DomainEnabled != nil {
-		settings.DomainEnabled = *input.DomainEnabled
-	}
-	if input.AdvancedEnabled != nil {
-		settings.AdvancedEnabled = *input.AdvancedEnabled
-	}
-	if input.AdvancedBuyMin != nil || input.AdvancedBuyMax != nil {
-		buyMin := settings.AdvancedBuyMin
-		buyMax := settings.AdvancedBuyMax
-		if input.AdvancedBuyMin != nil {
-			buyMin = *input.AdvancedBuyMin
-		}
-		if input.AdvancedBuyMax != nil {
-			buyMax = *input.AdvancedBuyMax
-		}
-		if buyMin < 1 || buyMax < buyMin || buyMax > maxMailboxBuyCount {
-			fail(c, http.StatusBadRequest, "advanced buy range must satisfy 1 <= min <= max <= 2147483647")
-			return
-		}
-		settings.AdvancedBuyMin = buyMin
-		settings.AdvancedBuyMax = buyMax
-	}
-	if input.DomainBuyMin != nil || input.DomainBuyMax != nil {
-		buyMin := settings.DomainBuyMin
-		buyMax := settings.DomainBuyMax
-		if input.DomainBuyMin != nil {
-			buyMin = *input.DomainBuyMin
-		}
-		if input.DomainBuyMax != nil {
-			buyMax = *input.DomainBuyMax
-		}
-		if buyMin < 1 || buyMax < buyMin || buyMax > maxMailboxBuyCount {
-			fail(c, http.StatusBadRequest, "domain buy range must satisfy 1 <= min <= max <= 2147483647")
-			return
-		}
-		settings.DomainBuyMin = buyMin
-		settings.DomainBuyMax = buyMax
-	}
-	if input.DomainTTLMinHours != nil || input.DomainTTLMaxHours != nil {
-		ttlMin := settings.DomainTTLMinHours
-		ttlMax := settings.DomainTTLMaxHours
-		if input.DomainTTLMinHours != nil {
-			ttlMin = *input.DomainTTLMinHours
-		}
-		if input.DomainTTLMaxHours != nil {
-			ttlMax = *input.DomainTTLMaxHours
-		}
-		if ttlMin < 0 || ttlMax < ttlMin || ttlMax > maxMailboxHours {
-			fail(c, http.StatusBadRequest, "domain ttl range must satisfy 0 <= min <= max <= 2562047 hours")
-			return
-		}
-		settings.DomainTTLMinHours = ttlMin
-		settings.DomainTTLMaxHours = ttlMax
-	}
-	if input.Families != nil {
-		existing, err := appdb.DecodeMailPlaneFamilySettings(settings.FamilySettingsJSON)
-		if err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-		merged := existing
-		for _, row := range input.Families {
-			family := strings.TrimSpace(row.Family)
-			if !models.IsRemoteFamily(family) {
-				fail(c, http.StatusBadRequest, "unknown remote family")
-				return
-			}
-			if row.ReclaimHours < 0 || row.ReclaimHours > maxMailboxHours {
-				fail(c, http.StatusBadRequest, "reclaim_hours must be between 0 and 2562047")
-				return
-			}
-			next := models.MailPlaneFamilySetting{
-				Family:       family,
-				SellEnabled:  row.SellEnabled,
-				ReclaimHours: row.ReclaimHours,
-			}
-			replaced := false
-			for i, current := range merged {
-				if current.Family != family {
-					continue
-				}
-				if row.BindEnabled != nil {
-					v := *row.BindEnabled && models.IsManagedRemoteFamily(family)
-					next.BindEnabled = &v
-				} else {
-					next.BindEnabled = current.BindEnabled
-				}
-				merged[i] = next
-				replaced = true
-				break
-			}
-			if !replaced {
-				if row.BindEnabled != nil {
-					v := *row.BindEnabled && models.IsManagedRemoteFamily(family)
-					next.BindEnabled = &v
-				}
-				merged = append(merged, next)
-			}
-		}
-		encoded, err := appdb.EncodeMailPlaneFamilySettings(merged)
-		if err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-		settings.FamilySettingsJSON = encoded
-	}
-	// 前端用 PATCH 响应更新 GET 的缓存，先构造完整响应，避免读价失败时配置已生效。
-	families, err := appdb.DecodeMailPlaneFamilySettings(settings.FamilySettingsJSON)
+	expectedVersion, err := requirePositiveExpectedVersion(input.ExpectedVersion)
 	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	restoredFrom, err := validateRestoredFromVersion(input.RestoredFromVersion, expectedVersion)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, err := appdb.EnsureSystemMailPlaneSettings(h.DB); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out, err := h.pricedMailPlaneSettings(settings, families)
+
+	var out adminMailPlaneSettingsDTO
+	err = h.DB.Transaction(func(tx *gorm.DB) error {
+		var current models.SystemMailPlaneSettings
+		if err := lockForUpdate(tx).First(&current, "id = ?", 1).Error; err != nil {
+			return err
+		}
+		currentFamilies, err := appdb.DecodeMailPlaneFamilySettings(current.FamilySettingsJSON)
+		if err != nil {
+			return err
+		}
+		currentRev := normalizedPositiveVersion(current.Revision)
+		if currentRev != expectedVersion {
+			latestDTO, dtoErr := h.adminMailPlaneSettingsDTO(tx, &current, currentFamilies)
+			if dtoErr != nil {
+				return dtoErr
+			}
+			return &settingsVersionConflictError{
+				CurrentVersion: currentRev,
+				Latest:         latestDTO,
+				Message:        "mail plane settings changed, reload before saving",
+			}
+		}
+
+		next := current
+		if input.DomainEnabled != nil {
+			next.DomainEnabled = *input.DomainEnabled
+		}
+		if input.AdvancedEnabled != nil {
+			next.AdvancedEnabled = *input.AdvancedEnabled
+		}
+		if input.AdvancedBuyMin != nil || input.AdvancedBuyMax != nil {
+			buyMin := next.AdvancedBuyMin
+			buyMax := next.AdvancedBuyMax
+			if input.AdvancedBuyMin != nil {
+				buyMin = *input.AdvancedBuyMin
+			}
+			if input.AdvancedBuyMax != nil {
+				buyMax = *input.AdvancedBuyMax
+			}
+			if buyMin < 1 || buyMax < buyMin || buyMax > maxMailboxBuyCount {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "advanced buy range must satisfy 1 <= min <= max <= 2147483647"}
+			}
+			next.AdvancedBuyMin = buyMin
+			next.AdvancedBuyMax = buyMax
+		}
+		if input.DomainBuyMin != nil || input.DomainBuyMax != nil {
+			buyMin := next.DomainBuyMin
+			buyMax := next.DomainBuyMax
+			if input.DomainBuyMin != nil {
+				buyMin = *input.DomainBuyMin
+			}
+			if input.DomainBuyMax != nil {
+				buyMax = *input.DomainBuyMax
+			}
+			if buyMin < 1 || buyMax < buyMin || buyMax > maxMailboxBuyCount {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "domain buy range must satisfy 1 <= min <= max <= 2147483647"}
+			}
+			next.DomainBuyMin = buyMin
+			next.DomainBuyMax = buyMax
+		}
+		if input.DomainTTLMinHours != nil || input.DomainTTLMaxHours != nil {
+			ttlMin := next.DomainTTLMinHours
+			ttlMax := next.DomainTTLMaxHours
+			if input.DomainTTLMinHours != nil {
+				ttlMin = *input.DomainTTLMinHours
+			}
+			if input.DomainTTLMaxHours != nil {
+				ttlMax = *input.DomainTTLMaxHours
+			}
+			if ttlMin < 0 || ttlMax < ttlMin || ttlMax > maxMailboxHours {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "domain ttl range must satisfy 0 <= min <= max <= 2562047 hours"}
+			}
+			next.DomainTTLMinHours = ttlMin
+			next.DomainTTLMaxHours = ttlMax
+		}
+		if input.Families != nil {
+			merged := append([]models.MailPlaneFamilySetting(nil), currentFamilies...)
+			for _, row := range input.Families {
+				family := strings.TrimSpace(row.Family)
+				if !models.IsRemoteFamily(family) {
+					return httpStatusError{Status: http.StatusBadRequest, Message: "unknown remote family"}
+				}
+				if row.ReclaimHours != nil && (*row.ReclaimHours < 0 || *row.ReclaimHours > maxMailboxHours) {
+					return httpStatusError{Status: http.StatusBadRequest, Message: "reclaim_hours must be between 0 and 2562047"}
+				}
+				replaced := false
+				for i, cur := range merged {
+					if cur.Family != family {
+						continue
+					}
+					// 按字段精确合并：仅改 bind_enabled 时保持原 sell_enabled 与 reclaim_hours 不变。
+					updatedRow := cur
+					if row.SellEnabled != nil {
+						updatedRow.SellEnabled = *row.SellEnabled
+					}
+					if row.ReclaimHours != nil {
+						updatedRow.ReclaimHours = *row.ReclaimHours
+					}
+					if row.BindEnabled != nil {
+						v := *row.BindEnabled && models.IsManagedRemoteFamily(family)
+						updatedRow.BindEnabled = &v
+					}
+					merged[i] = updatedRow
+					replaced = true
+					break
+				}
+				if !replaced {
+					newRow := models.MailPlaneFamilySetting{Family: family}
+					if row.SellEnabled != nil {
+						newRow.SellEnabled = *row.SellEnabled
+					}
+					if row.ReclaimHours != nil {
+						newRow.ReclaimHours = *row.ReclaimHours
+					}
+					if row.BindEnabled != nil {
+						v := *row.BindEnabled && models.IsManagedRemoteFamily(family)
+						newRow.BindEnabled = &v
+					}
+					merged = append(merged, newRow)
+				}
+			}
+			encoded, encErr := appdb.EncodeMailPlaneFamilySettings(merged)
+			if encErr != nil {
+				return encErr
+			}
+			next.FamilySettingsJSON = encoded
+		}
+
+		// 前端用 PATCH 响应更新缓存；先读定价确保读价失败时整笔事务回滚不落库。
+		nextFamilies, decErr := appdb.DecodeMailPlaneFamilySettings(next.FamilySettingsJSON)
+		if decErr != nil {
+			return decErr
+		}
+		if _, priceErr := billing.Pricing(tx); priceErr != nil {
+			return priceErr
+		}
+
+		now := time.Now().UTC()
+		baseJSON, snapErr := marshalSafeSnapshot(buildMailPlanesSafeSnapshot(&current, currentFamilies))
+		if snapErr != nil {
+			return snapErr
+		}
+		if err := appdb.EnsureSettingsBaselineHistory(tx, models.SettingsConfigHistory{
+			Scope:         models.SettingsHistoryScopeMailPlanes,
+			ObjectID:      1,
+			Version:       currentRev,
+			SchemaVersion: models.SettingsHistorySchemaVersionV1,
+			SafeSnapshot:  baseJSON,
+			ActorID:       0,
+			ActorEmail:    "system",
+			SavedAt:       baselineSavedAt(current.UpdatedAt, current.CreatedAt, now),
+		}); err != nil {
+			return err
+		}
+		if restoredFrom != nil {
+			if _, histErr := appdb.GetSettingsHistoryVersion(tx, models.SettingsHistoryScopeMailPlanes, 1, *restoredFrom); histErr != nil {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "restored_from_version does not exist"}
+			}
+		}
+
+		nextRev := currentRev + 1
+		res := tx.Model(&models.SystemMailPlaneSettings{}).
+			Where("id = ? AND revision = ?", current.ID, current.Revision).
+			Updates(map[string]any{
+				"domain_enabled":       next.DomainEnabled,
+				"advanced_enabled":     next.AdvancedEnabled,
+				"advanced_buy_min":     next.AdvancedBuyMin,
+				"advanced_buy_max":     next.AdvancedBuyMax,
+				"domain_buy_min":       next.DomainBuyMin,
+				"domain_buy_max":       next.DomainBuyMax,
+				"domain_ttl_min_hours": next.DomainTTLMinHours,
+				"domain_ttl_max_hours": next.DomainTTLMaxHours,
+				"family_settings_json": next.FamilySettingsJSON,
+				"revision":             nextRev,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			var latest models.SystemMailPlaneSettings
+			if reloadErr := tx.First(&latest, "id = ?", 1).Error; reloadErr != nil {
+				return reloadErr
+			}
+			latestFamilies, decLatestErr := appdb.DecodeMailPlaneFamilySettings(latest.FamilySettingsJSON)
+			if decLatestErr != nil {
+				return decLatestErr
+			}
+			latestDTO, dtoErr := h.adminMailPlaneSettingsDTO(tx, &latest, latestFamilies)
+			if dtoErr != nil {
+				return dtoErr
+			}
+			return &settingsVersionConflictError{
+				CurrentVersion: normalizedPositiveVersion(latest.Revision),
+				Latest:         latestDTO,
+				Message:        "mail plane settings changed, reload before saving",
+			}
+		}
+
+		var reloaded models.SystemMailPlaneSettings
+		if err := tx.First(&reloaded, "id = ?", 1).Error; err != nil {
+			return err
+		}
+		nextJSON, snapErr := marshalSafeSnapshot(buildMailPlanesSafeSnapshot(&reloaded, nextFamilies))
+		if snapErr != nil {
+			return snapErr
+		}
+		if err := appdb.RecordSettingsHistory(tx, models.SettingsConfigHistory{
+			Scope:               models.SettingsHistoryScopeMailPlanes,
+			ObjectID:            1,
+			Version:             nextRev,
+			SchemaVersion:       models.SettingsHistorySchemaVersionV1,
+			SafeSnapshot:        nextJSON,
+			ActorID:             admin.ID,
+			ActorEmail:          admin.Email,
+			RestoredFromVersion: restoredFrom,
+			SavedAt:             now,
+		}); err != nil {
+			return err
+		}
+		out, err = h.adminMailPlaneSettingsDTO(tx, &reloaded, nextFamilies)
+		return err
+	})
 	if err != nil {
-		walletFailure(c, err)
+		handleSettingsWriteError(c, err)
 		return
 	}
-	if err := h.DB.Save(settings).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
+	meta := fmt.Sprintf("version=%d", out.Version)
+	if restoredFrom != nil {
+		meta = fmt.Sprintf("version=%d restored_from=%d", out.Version, *restoredFrom)
 	}
-	h.audit("mail_planes.patch", actor(c), "system-mail-plane-settings", "")
+	h.audit("mail_planes.patch", actor(c), "system-mail-plane-settings", meta)
 	ok(c, out)
 }
 

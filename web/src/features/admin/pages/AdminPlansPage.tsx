@@ -20,6 +20,7 @@ import '../../../styles/automation.css';
 
 type PlanFormState = {
   id: number | null;
+  version?: number;
   code: string;
   name: string;
   tagline: string;
@@ -65,6 +66,7 @@ const emptyForm = (): PlanFormState => ({
 
 const formFromPlan = (plan: BillingPlan): PlanFormState => ({
   id: plan.id,
+  version: plan.version,
   tier: String(plan.tier),
   domain_free_monthly: String(plan.domain_free_monthly),
   discountPercent: centsToYuanInput(plan.rental_discount_bps),
@@ -222,9 +224,22 @@ export function AdminPlansPage() {
     mutationFn: (payload: { form: PlanFormState; body: ReturnType<typeof buildPlanPayload> }) =>
       payload.form.id == null
         ? postJSON<BillingPlan>('/api/admin/plans', payload.body)
-        : patchJSON<BillingPlan>(`/api/admin/plans/${payload.form.id}`, payload.body),
-    onSuccess: () => {
+        : patchJSON<BillingPlan>(`/api/admin/plans/${payload.form.id}`, {
+            ...payload.body,
+            expected_version: payload.form.version ?? 1
+          }),
+    onSuccess: (savedPlan) => {
       toast.success(text.admin.plans.saveSuccess);
+      // 立即同步回写新 version 到套餐列表缓存，避免连续打开编辑弹窗命中旧版本导致 409。
+      queryClient.setQueryData<{ plans: BillingPlan[] }>(queryKeys.admin.plansRoot, (current) => {
+        if (!current) return { plans: [savedPlan] };
+        const exists = current.plans.some((item) => item.id === savedPlan.id);
+        return {
+          plans: exists
+            ? current.plans.map((item) => (item.id === savedPlan.id ? savedPlan : item))
+            : [...current.plans, savedPlan]
+        };
+      });
       setForm(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.admin.plansRoot });
       // 公开定价页与管理端共用同一份套餐目录。

@@ -57,6 +57,10 @@ export const queryKeys = {
     siteDomainsRoot: ['admin-site-domains'] as const,
     siteDomains: (origin: string, q: string, page: number, perPage: number) => ['admin-site-domains', origin, q, page, perPage] as const,
     donateSettings: ['admin-donate-rewards-settings'] as const,
+    donateSettingsHistory: ['admin-donate-rewards-settings-history'] as const,
+    donateSettingsHistoryVersion: (version: number | null) =>
+      ['admin-donate-rewards-settings-history', version] as const,
+    mailPlanes: ['admin-mail-planes'] as const,
     donateLedgersRoot: ['admin-donate-rewards-ledgers'] as const,
     donateLedgers: (status: string, q: string, page: number, perPage: number) => ['admin-donate-rewards-ledgers', status, q, page, perPage] as const,
     domainCheckSettings: ['admin-domain-check-settings'] as const,

@@ -90,12 +90,22 @@ export function BillingSettingsPanel({ close }: { close: () => void }) {
     retry: false,
     // 密钥只在发起请求时读取，禁止进入组件状态、查询参数或变更缓存。
     mutationFn: async () => {
-      const update = { ...body };
-      if (clearKey) update.epay_key = '';
+      const update: Record<string, string | number | boolean> = { ...body };
+      if (clearKey) update.clear_epay_key = true;
       else if (replaceKey) {
         const value = secret.current?.value.trim();
         if (!value || value === '***') throw new Error('Invalid key');
         update.epay_key = value;
+      }
+      const touchesPricing = prices.some(([name]) => name in update);
+      const touchesPayment = (
+        ['epay_pid', 'epay_gateway_url', 'epay_channel', 'manual_claim_note', 'epay_key', 'clear_epay_key'] as const
+      ).some((name) => name in update);
+      if (touchesPricing && saved?.pricing_version != null) {
+        update.expected_pricing_version = saved.pricing_version;
+      }
+      if (touchesPayment && saved?.payment_version != null) {
+        update.expected_payment_version = saved.payment_version;
       }
       const result = await patchJSON<BillingSettings>('/api/admin/billing-settings', update);
       if (typeof result?.epay_key_set !== 'boolean' || (replaceKey && !result.epay_key_set) ||

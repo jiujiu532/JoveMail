@@ -1,10 +1,18 @@
 import { api, postJSON } from '../../api';
 import type { PaginatedResponse } from '../../api';
+import {
+  internalOpenapiClient,
+  unwrapInternalApiResult,
+  type InternalApiSchema
+} from '../../lib/openapiClient';
 import type {
   AdminSiteDomainItem,
   DonateDrawResult,
   DonateMe,
+  DonateRewardHistoryDetail,
+  DonateRewardHistorySummary,
   DonateRewardSettings,
+  DonateRewardSettingsUpdateInput,
   DonateLedger,
   DonationOffer,
 } from './types';
@@ -41,15 +49,38 @@ export function kickAdminSiteDomain(id: number) {
   return postJSON(`/api/admin/site-domains/${id}/kick`, {});
 }
 
-export function fetchDonateRewardSettings() {
-  return api<DonateRewardSettings>('/api/admin/donate-rewards/settings');
+export async function fetchDonateRewardSettings(): Promise<DonateRewardSettings> {
+  return unwrapInternalApiResult<InternalApiSchema<'EnvelopeDonateRewardSettings'>>(
+    await internalOpenapiClient.GET('/api/admin/donate-rewards/settings')
+  );
 }
 
-export function saveDonateRewardSettings(body: DonateRewardSettings) {
-  return api<DonateRewardSettings>('/api/admin/donate-rewards/settings', {
-    method: 'PUT',
-    body: JSON.stringify(body),
-  });
+export async function saveDonateRewardSettings(
+  body: DonateRewardSettingsUpdateInput
+): Promise<DonateRewardSettings> {
+  return unwrapInternalApiResult<InternalApiSchema<'EnvelopeDonateRewardSettings'>>(
+    await internalOpenapiClient.PUT('/api/admin/donate-rewards/settings', {
+      body
+    })
+  );
+}
+
+export async function listDonateRewardSettingsHistory(): Promise<{
+  items: DonateRewardHistorySummary[];
+}> {
+  return unwrapInternalApiResult<InternalApiSchema<'EnvelopeConfigHistoryList'>>(
+    await internalOpenapiClient.GET('/api/admin/donate-rewards/settings/history')
+  );
+}
+
+export async function getDonateRewardSettingsHistoryVersion(
+  version: number
+): Promise<DonateRewardHistoryDetail> {
+  return unwrapInternalApiResult<InternalApiSchema<'EnvelopeDonateRewardHistoryDetail'>>(
+    await internalOpenapiClient.GET('/api/admin/donate-rewards/settings/history/{version}', {
+      params: { path: { version: String(version) } }
+    })
+  );
 }
 
 export function listAdminDonateLedgers(params: URLSearchParams) {

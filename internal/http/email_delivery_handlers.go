@@ -77,10 +77,14 @@ func EmailDeliverySuccessCallback(cfg config.Config) func(context.Context, *gorm
 		if err != nil {
 			return err
 		}
-		settings.EmailDeliveryTestedAt = &now
-		settings.EmailDeliveryTestHash = delivery.SettingsHash
-		settings.EmailDeliveryTestRecipient = delivery.Recipient
-		return database.WithContext(ctx).Save(settings).Error
+		// 仅更新发信验证回执三列，严禁整行 Save 覆盖并发修改的 registration_rev/security_rev 或站点配置。
+		return database.WithContext(ctx).Model(&models.LoginSettings{}).
+			Where("id = ?", settings.ID).
+			Updates(map[string]any{
+				"email_delivery_tested_at":      &now,
+				"email_delivery_test_hash":      delivery.SettingsHash,
+				"email_delivery_test_recipient": delivery.Recipient,
+			}).Error
 	}
 }
 

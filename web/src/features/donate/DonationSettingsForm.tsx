@@ -1,8 +1,19 @@
-import { useState } from 'react';
-import { AlertCircle, Gift, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { useState, type RefObject } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Gift,
+  History,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { InfoTip, SegmentedTabs, SelectDropdown } from '../../components/shared';
 import { Button, Input, Switch } from '../../components/ui';
+import type { SettingsConflictState } from '../../hooks';
 import { useAppStore } from '../../store';
+import { formatDonateFieldLabel } from './settingsHelpers';
 import {
   parseMachineJSON,
   prizeOdds,
@@ -86,22 +97,71 @@ function amountPreview(m: Machine, bps: number) {
   return [scale(c, 5000), scale(a), scale(d)].join(' / ');
 }
 
+function formatDiffDisplayValue(value: unknown): string {
+  if (value === undefined || value === null) return '—';
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function parseWholeIntInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^-?\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+function isMachineFieldKey(key: string): boolean {
+  return (
+    key === 'machine_json' ||
+    key === 'prizes' ||
+    key.startsWith('base_') ||
+    key.startsWith('level-') ||
+    key.startsWith('prize-')
+  );
+}
+
 export function DonationSettingsForm({
   value,
+  currentVersion,
   change,
   save,
-  reset,
+  canSubmit = true,
   pending,
-  dirty,
+  fieldErrors = {},
+  rawNumericDrafts = {},
+  onRawNumericChange,
+  onClearRawNumericDrafts,
+  onClearFieldError,
+  conflict = null,
+  conflictPanelRef,
+  onReloadLatest,
+  onRebaseLatest,
+  onOpenHistory,
 }: {
   value: DonateRewardSettings;
+  currentVersion: number;
   change: (
     next: DonateRewardSettings | ((current: DonateRewardSettings) => DonateRewardSettings)
   ) => void;
   save: () => void;
-  reset: () => void;
+  canSubmit?: boolean;
   pending: boolean;
-  dirty: boolean;
+  fieldErrors?: Record<string, string>;
+  rawNumericDrafts?: Record<string, string>;
+  onRawNumericChange?: (fieldKey: string, raw: string | null) => void;
+  onClearRawNumericDrafts?: (prefix?: string) => void;
+  onClearFieldError?: (fieldKey: string) => void;
+  conflict?: SettingsConflictState<DonateRewardSettings> | null;
+  conflictPanelRef?: RefObject<HTMLDivElement | null>;
+  onReloadLatest?: () => void;
+  onRebaseLatest?: () => void;
+  onOpenHistory?: () => void;
 }) {
   const zh = useAppStore((s) => s.language) === 'zh-CN';
   const [json, setJson] = useState(false);
@@ -144,7 +204,8 @@ export function DonationSettingsForm({
     ? '抽奖时使用当前全站统一配置。可添加同类不同面值，至少启用一个非再抽奖项。'
     : 'All draws use the current site-wide configuration. Multiple values per kind are allowed. Enable at least one prize other than redraw.';
 
-  const addEmptyPrize = () =>
+  const addEmptyPrize = () => {
+    onClearFieldError?.('prizes');
     patch((currentMachine) => {
       let n = currentMachine.prizes.length + 1;
       while (currentMachine.prizes.some((item) => item.id === `p${n}`)) n++;
@@ -152,8 +213,40 @@ export function DonationSettingsForm({
         prizes: [...currentMachine.prizes, { id: `p${n}`, kind: 'empty', weight: 1 }],
       };
     });
+  };
 
-  const loadStarterPrizes = () => patch({ prizes: createStarterPrizes() });
+  const clearMachineDraftsAndErrors = (prefix?: string) => {
+    onClearRawNumericDrafts?.(prefix);
+    if (!onClearFieldError) return;
+    for (const key of Object.keys(fieldErrors)) {
+      if (prefix ? key.startsWith(prefix) : isMachineFieldKey(key)) {
+        onClearFieldError(key);
+      }
+    }
+  };
+
+  const loadStarterPrizes = () => {
+    onClearFieldError?.('prizes');
+    clearMachineDraftsAndErrors('prize-');
+    patch({ prizes: createStarterPrizes() });
+  };
+
+  // 对序列化在 machine_json 内的数值输入框做安全解析：清空或输入非法数字时仅暂存原始文本，
+  // 绝不把 NaN 写进 JSON.stringify 变成 null 导致表单崩溃并被强制踢入 JSON 报错模式。
+  const handleMachineNumberChange = (
+    key: string,
+    raw: string,
+    commit: (parsed: number) => void
+  ) => {
+    onClearFieldError?.(key);
+    const parsed = parseWholeIntInput(raw);
+    if (parsed === null) {
+      onRawNumericChange?.(key, raw);
+      return;
+    }
+    onRawNumericChange?.(key, null);
+    commit(parsed);
+  };
 
   const renderNumberField = (
     key: string,
@@ -162,76 +255,106 @@ export function DonationSettingsForm({
     onChange: (n: number) => void,
     min = 0,
     unit?: string,
-    hint?: string
-  ) => (
-    <label key={key} className="rewards-compact-field">
-      <span className="rewards-compact-label-row">
-        <span className="rewards-compact-label">{label}</span>
-        {hint ? <span className="rewards-live-conversion">{hint}</span> : null}
-      </span>
-      {unit ? (
-        <span className="rewards-unit-field">
+    hint?: string,
+    options?: { safeMachineJSON?: boolean }
+  ) => {
+    const error = fieldErrors[key];
+    const hasRawOverride = options?.safeMachineJSON && key in rawNumericDrafts;
+    const displayValue = hasRawOverride
+      ? rawNumericDrafts[key]
+      : Number.isNaN(v)
+        ? ''
+        : v;
+    const handleInput = (raw: string) => {
+      if (options?.safeMachineJSON) {
+        handleMachineNumberChange(key, raw, onChange);
+        return;
+      }
+      onClearFieldError?.(key);
+      onChange(raw === '' ? Number.NaN : Number(raw));
+    };
+    return (
+      <label key={key} className="rewards-compact-field">
+        <span className="rewards-compact-label-row">
+          <span className="rewards-compact-label">{label}</span>
+          {hint ? <span className="rewards-live-conversion">{hint}</span> : null}
+        </span>
+        {unit ? (
+          <span className={`rewards-unit-field ${error ? 'is-invalid' : ''}`}>
+            <Input
+              controlSize="sm"
+              className="rewards-number-input"
+              data-settings-field={key}
+              aria-invalid={Boolean(error)}
+              type="number"
+              step={1}
+              min={min}
+              value={displayValue}
+              onChange={(e) => handleInput(e.target.value)}
+            />
+            <span className="rewards-unit-badge">{unit}</span>
+          </span>
+        ) : (
           <Input
             controlSize="sm"
-            className="rewards-number-input"
+            className="rewards-mono-input"
+            data-settings-field={key}
+            aria-invalid={Boolean(error)}
             type="number"
             step={1}
             min={min}
-            required
-            value={v}
-            onChange={(e) => onChange(Number(e.target.value))}
+            value={displayValue}
+            onChange={(e) => handleInput(e.target.value)}
           />
-          <span className="rewards-unit-badge">{unit}</span>
-        </span>
-      ) : (
-        <Input
-          controlSize="sm"
-          className="rewards-mono-input"
-          type="number"
-          step={1}
-          min={min}
-          required
-          value={v}
-          onChange={(e) => onChange(Number(e.target.value))}
-        />
-      )}
-    </label>
-  );
+        )}
+        {error ? (
+          <span role="alert" className="settings-field-error">
+            {error}
+          </span>
+        ) : null}
+      </label>
+    );
+  };
+
+  // JSON 模式下把所有 machine 相关的语义校验错误一并呈现，避免切换到 JSON 后报错无处展示。
+  const jsonModeErrors = Object.entries(fieldErrors)
+    .filter(([key]) => isMachineFieldKey(key))
+    .map(([, msg]) => msg);
+  if (!m && jsonModeErrors.length === 0) {
+    jsonModeErrors.push(zh ? '格式无效，请检查成长档位与奖池。' : 'Invalid levels or prize pool.');
+  }
 
   return (
     <form
+      noValidate
       className="panel rewards-config-panel rewards-v43-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (m && dirty && !pending && (json || odds.length > 0)) save();
+        if (!pending && canSubmit) save();
       }}
     >
-      {/* 56px 固定卡头：标题 + 规则 InfoTip | 内嵌未保存提示簇 + 表单/JSON 双模切换 */}
+      {/* 56px 固定卡头：标题 + 规则 InfoTip | 当前版本徽章 + 版本历史入口 + 表单/JSON 双模切换 */}
       <div className="rewards-card-header">
         <div className="rewards-card-header-left">
           <h2 className="rewards-card-title">{zh ? '治理与奖励规则' : 'Governance & reward rules'}</h2>
           <InfoTip wide text={governanceTip} label={zh ? '治理规则说明' : 'Governance rules'} />
+          <span className="rewards-version-badge" title={zh ? '当前配置版本号' : 'Current version'}>
+            v{currentVersion}
+          </span>
         </div>
         <div className="rewards-card-header-right">
-          <div className="rewards-unsaved-slot" data-dirty={dirty ? 'true' : 'false'}>
-            {dirty ? (
-              <div className="rewards-unsaved-cluster" role="status">
-                <span className="rewards-unsaved-dot" aria-hidden="true" />
-                <span className="rewards-unsaved-text">{zh ? '未保存更改' : 'Unsaved changes'}</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="rewards-unsaved-reset"
-                  leadingIcon={<RotateCcw size={12} aria-hidden="true" />}
-                  disabled={pending}
-                  onClick={reset}
-                >
-                  {zh ? '重置' : 'Reset'}
-                </Button>
-              </div>
-            ) : null}
-          </div>
+          {onOpenHistory ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              leadingIcon={<History size={13} aria-hidden="true" />}
+              disabled={pending}
+              onClick={onOpenHistory}
+            >
+              {zh ? '版本历史' : 'Version history'}
+            </Button>
+          ) : null}
           <SegmentedTabs
             size="xs"
             value={effectiveMode}
@@ -245,6 +368,81 @@ export function DonationSettingsForm({
           />
         </div>
       </div>
+
+      {/* 409 VERSION_CONFLICT 冲突差异核对横幅：保留本地草稿并展示线上最新基线差异 */}
+      {conflict ? (
+        <div
+          ref={conflictPanelRef}
+          className="rewards-conflict-wrap"
+          role="alert"
+          data-settings-conflict="true"
+        >
+          <div className="settings-conflict-panel">
+            <div className="settings-conflict-head">
+              <div>
+                <h3 className="settings-conflict-title">
+                  <AlertTriangle size={15} aria-hidden="true" />
+                  <span>
+                    {zh
+                      ? `保存冲突：配置已被其他会话更新至 v${conflict.currentVersion}`
+                      : `Save conflict: settings were updated to v${conflict.currentVersion} elsewhere`}
+                  </span>
+                </h3>
+                <p className="settings-conflict-desc">
+                  {zh
+                    ? '您的本地草稿已完整保留且未覆盖线上更改。请核对以下差异后选择「采用最新基线继续编辑」或「重新加载最新配置」。'
+                    : 'Your local draft is preserved without overwriting live changes. Review the differences below and either rebase your draft onto the latest version or reload live values.'}
+                </p>
+              </div>
+              <div className="settings-conflict-actions">
+                {onReloadLatest ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={<RefreshCw size={13} aria-hidden="true" />}
+                    onClick={onReloadLatest}
+                  >
+                    {zh ? '重新加载最新配置' : 'Reload latest'}
+                  </Button>
+                ) : null}
+                {onRebaseLatest ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={onRebaseLatest}
+                  >
+                    {zh
+                      ? `保留草稿并基于 v${conflict.currentVersion} 重试`
+                      : `Keep draft & rebase to v${conflict.currentVersion}`}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            {conflict.diffs.length > 0 ? (
+              <div className="settings-conflict-diffs">
+                {conflict.diffs.map((diff) => (
+                  <div key={diff.field} className="settings-conflict-diff-row">
+                    <span className="settings-conflict-diff-field">
+                      {formatDonateFieldLabel(diff.field, zh)}
+                    </span>
+                    <span className="settings-conflict-diff-col">
+                      <small>{zh ? `线上最新 (v${conflict.currentVersion})` : `Live (v${conflict.currentVersion})`}</small>
+                      <code>{formatDiffDisplayValue(diff.latestValue)}</code>
+                    </span>
+                    <span className="settings-conflict-diff-col">
+                      <small>{zh ? '当前本地草稿' : 'Local draft'}</small>
+                      <code>{formatDiffDisplayValue(diff.draftValue)}</code>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       <fieldset className="rewards-config-body" disabled={pending}>
         {/* 第一区块：治理模板与 5 项核心期限参数（严格保持前 5 个 input[type="number"] 顺序） */}
@@ -298,8 +496,17 @@ export function DonationSettingsForm({
             <div className="rewards-json-head">
               <div className="rewards-section-title-group">
                 <h3 className="rewards-section-title">{zh ? '奖励配置 JSON' : 'Reward configuration JSON'}</h3>
-                <span className="rewards-json-status" data-invalid={!m ? 'true' : 'false'}>
-                  {m ? (zh ? '结构有效' : 'Valid JSON') : zh ? '格式无效' : 'Invalid JSON'}
+                <span
+                  className="rewards-json-status"
+                  data-invalid={!m || jsonModeErrors.length > 0 ? 'true' : 'false'}
+                >
+                  {m && jsonModeErrors.length === 0
+                    ? zh
+                      ? '结构有效'
+                      : 'Valid JSON'
+                    : zh
+                      ? '校验未通过'
+                      : 'Invalid config'}
                 </span>
               </div>
               <span className="rewards-section-hint">
@@ -310,18 +517,22 @@ export function DonationSettingsForm({
             </div>
             <textarea
               className="rewards-json-textarea"
+              data-settings-field="machine_json"
               aria-label={zh ? '奖励配置 JSON' : 'Reward configuration JSON'}
-              aria-invalid={!m}
+              aria-invalid={!m || jsonModeErrors.length > 0}
               value={value.machine_json}
               onChange={(e) => {
+                clearMachineDraftsAndErrors();
                 const nextJson = e.target.value;
                 change((current) => ({ ...current, machine_json: nextJson }));
               }}
             />
-            {!m ? (
-              <span role="alert" className="rewards-json-error">
-                {zh ? '格式无效，请检查成长档位与奖池。' : 'Invalid levels or prize pool.'}
-              </span>
+            {jsonModeErrors.length > 0 ? (
+              <div role="alert" className="rewards-json-error" data-json-errors="true">
+                {jsonModeErrors.map((msg, idx) => (
+                  <div key={idx}>{msg}</div>
+                ))}
+              </div>
             ) : null}
           </section>
         ) : (
@@ -342,7 +553,8 @@ export function DonationSettingsForm({
                   (n) => patch({ base_cents: n }),
                   0,
                   zh ? '分' : '¢',
-                  formatYuanFromCents(m.base_cents)
+                  'base_cents' in rawNumericDrafts ? '—' : formatYuanFromCents(m.base_cents),
+                  { safeMachineJSON: true }
                 )}
                 {renderNumberField(
                   'base_api_calls',
@@ -350,7 +562,9 @@ export function DonationSettingsForm({
                   m.base_api_calls,
                   (n) => patch({ base_api_calls: n }),
                   0,
-                  zh ? '次' : 'req'
+                  zh ? '次' : 'req',
+                  undefined,
+                  { safeMachineJSON: true }
                 )}
                 {renderNumberField(
                   'base_draws',
@@ -358,7 +572,9 @@ export function DonationSettingsForm({
                   m.base_draws,
                   (n) => patch({ base_draws: n }),
                   0,
-                  zh ? '抽' : '×'
+                  zh ? '抽' : '×',
+                  undefined,
+                  { safeMachineJSON: true }
                 )}
               </div>
             </section>
@@ -409,55 +625,86 @@ export function DonationSettingsForm({
                         i === j ? { ...level, ...v } : level
                       ),
                     }));
+                  const nameKey = `level-${i}-name`;
+                  const daysKey = `level-${i}-days`;
+                  const factorKey = `level-${i}-factor_bps`;
+                  const nameErr = fieldErrors[nameKey];
+                  const daysErr = fieldErrors[daysKey];
+                  const factorErr = fieldErrors[factorKey];
                   return (
                     <div key={i} className="rewards-level-grid rewards-level-row">
                       <label className="rewards-inline-cell">
                         <span className="rewards-mobile-label">{zh ? '档位名称' : 'Level'}</span>
                         <Input
                           controlSize="sm"
-                          required
+                          data-settings-field={nameKey}
+                          aria-invalid={Boolean(nameErr)}
                           placeholder={zh ? '如 bronze' : 'e.g. bronze'}
                           value={l.name}
-                          onChange={(e) => edit({ name: e.target.value })}
+                          onChange={(e) => {
+                            onClearFieldError?.(nameKey);
+                            edit({ name: e.target.value });
+                          }}
                         />
+                        {nameErr ? (
+                          <span role="alert" className="settings-field-error">
+                            {nameErr}
+                          </span>
+                        ) : null}
                       </label>
                       <label className="rewards-inline-cell">
                         <span className="rewards-mobile-label">{zh ? '成长天数' : 'Growth days'}</span>
-                        <span className="rewards-unit-field">
+                        <span className={`rewards-unit-field ${daysErr ? 'is-invalid' : ''}`}>
                           <Input
                             controlSize="sm"
                             className="rewards-number-input"
+                            data-settings-field={daysKey}
+                            aria-invalid={Boolean(daysErr)}
                             type="number"
                             step={1}
                             min={0}
-                            required
-                            value={l.days}
-                            onChange={(e) => edit({ days: Number(e.target.value) })}
+                            value={daysKey in rawNumericDrafts ? rawNumericDrafts[daysKey] : l.days}
+                            onChange={(e) =>
+                              handleMachineNumberChange(daysKey, e.target.value, (n) => edit({ days: n }))
+                            }
                           />
                           <span className="rewards-unit-badge">{zh ? '天' : 'd'}</span>
                         </span>
+                        {daysErr ? (
+                          <span role="alert" className="settings-field-error">
+                            {daysErr}
+                          </span>
+                        ) : null}
                       </label>
                       <label className="rewards-inline-cell">
                         <span className="rewards-mobile-label">{zh ? '系数（基点）' : 'Basis points'}</span>
                         {/* 基点输入内嵌实时倍数换算徽章，避免管理员心算 */}
-                        <span className="rewards-unit-field rewards-factor-field">
+                        <span className={`rewards-unit-field rewards-factor-field ${factorErr ? 'is-invalid' : ''}`}>
                           <Input
                             controlSize="sm"
                             className="rewards-number-input"
+                            data-settings-field={factorKey}
+                            aria-invalid={Boolean(factorErr)}
                             type="number"
                             step={1}
                             min={1}
-                            required
-                            value={l.factor_bps}
-                            onChange={(e) => edit({ factor_bps: Number(e.target.value) })}
+                            value={factorKey in rawNumericDrafts ? rawNumericDrafts[factorKey] : l.factor_bps}
+                            onChange={(e) =>
+                              handleMachineNumberChange(factorKey, e.target.value, (n) => edit({ factor_bps: n }))
+                            }
                           />
                           <span
                             className="rewards-unit-badge rewards-multiplier-badge"
                             title={zh ? '实时换算倍率（10000 基点 = 1.00×）' : 'Live multiplier (10,000 bps = 1.00×)'}
                           >
-                            {formatFactorMultiplier(l.factor_bps)}
+                            {factorKey in rawNumericDrafts ? '—' : formatFactorMultiplier(l.factor_bps)}
                           </span>
                         </span>
+                        {factorErr ? (
+                          <span role="alert" className="settings-field-error">
+                            {factorErr}
+                          </span>
+                        ) : null}
                       </label>
                       <div className="rewards-preview-cell">
                         <span className="rewards-mobile-label">{zh ? '预览' : 'Preview'}</span>
@@ -471,11 +718,12 @@ export function DonationSettingsForm({
                         disabled={!i}
                         title={zh ? '移除档位' : 'Remove level'}
                         aria-label={zh ? `移除档位 ${l.name || i + 1}` : `Remove level ${l.name || i + 1}`}
-                        onClick={() =>
+                        onClick={() => {
+                          clearMachineDraftsAndErrors('level-');
                           patch((currentMachine) => ({
                             levels: currentMachine.levels.filter((_, j) => j !== i),
-                          }))
-                        }
+                          }));
+                        }}
                       >
                         <Trash2 size={14} aria-hidden="true" />
                       </Button>
@@ -501,6 +749,7 @@ export function DonationSettingsForm({
                   type="button"
                   variant="secondary"
                   size="sm"
+                  data-settings-field={m.prizes.length === 0 ? 'prizes' : undefined}
                   leadingIcon={<Plus size={13} aria-hidden="true" />}
                   onClick={addEmptyPrize}
                 >
@@ -550,6 +799,8 @@ export function DonationSettingsForm({
                     const entry = oddsMap.get(p.id);
                     const pct = entry && totalWeight > 0 ? Math.min(100, (entry.weight / totalWeight) * 100) : 0;
                     const enabled = !p.disabled;
+                    const weightKey = `prize-${i}-weight`;
+                    const weightErr = fieldErrors[weightKey];
                     return (
                       <div
                         key={p.id}
@@ -563,14 +814,16 @@ export function DonationSettingsForm({
                             options={kindOptions}
                             ariaLabel={zh ? `奖项 ${p.id} 类型` : `Prize ${p.id} type`}
                             disabled={pending}
-                            onChange={(nextKind) =>
+                            onChange={(nextKind) => {
+                              onClearFieldError?.('prizes');
+                              clearMachineDraftsAndErrors(`prize-${i}-`);
                               prize(i, (currentPrize) => ({
                                 id: currentPrize.id,
                                 kind: nextKind as PrizeKind,
                                 weight: currentPrize.weight,
                                 disabled: currentPrize.disabled,
-                              }))
-                            }
+                              }));
+                            }}
                           />
                         </div>
 
@@ -578,50 +831,65 @@ export function DonationSettingsForm({
                           {p.kind === 'plan' ? (
                             <div className="rewards-pool-param-pair">
                               {renderNumberField(
-                                `${p.id}-plan-id`,
+                                `prize-${i}-plan_id`,
                                 zh ? '套餐 ID' : 'Plan ID',
                                 p.plan_id ?? 0,
                                 (n) => prize(i, (currentPrize) => ({ ...currentPrize, plan_id: n })),
-                                1
+                                1,
+                                undefined,
+                                undefined,
+                                { safeMachineJSON: true }
                               )}
                               {renderNumberField(
-                                `${p.id}-plan-days`,
+                                `prize-${i}-plan_days`,
                                 zh ? '会员天数' : 'Plan days',
                                 p.plan_days ?? 0,
                                 (n) =>
                                   prize(i, (currentPrize) => ({ ...currentPrize, plan_days: n })),
-                                1
+                                1,
+                                undefined,
+                                undefined,
+                                { safeMachineJSON: true }
                               )}
                             </div>
                           ) : p.kind === 'balance' ? (
                             <div className="rewards-pool-balance-param">
                               {renderNumberField(
-                                `${p.id}-cents`,
+                                `prize-${i}-cents`,
                                 zh ? '分' : 'Cents',
                                 p.cents ?? 0,
                                 (n) => prize(i, (currentPrize) => ({ ...currentPrize, cents: n })),
-                                1
+                                1,
+                                undefined,
+                                undefined,
+                                { safeMachineJSON: true }
                               )}
                               <span className="rewards-live-conversion rewards-pool-yuan-badge">
-                                {formatYuanFromCents(p.cents ?? 0)}
+                                {`prize-${i}-cents` in rawNumericDrafts ? '—' : formatYuanFromCents(p.cents ?? 0)}
                               </span>
                             </div>
                           ) : p.kind === 'api_calls' ? (
                             renderNumberField(
-                              `${p.id}-calls`,
+                              `prize-${i}-api_calls`,
                               zh ? '次数' : 'Calls',
                               p.api_calls ?? 0,
                               (n) =>
                                 prize(i, (currentPrize) => ({ ...currentPrize, api_calls: n })),
-                              1
+                              1,
+                              undefined,
+                              undefined,
+                              { safeMachineJSON: true }
                             )
                           ) : p.kind === 'growth_boost' ? (
                             renderNumberField(
-                              `${p.id}-days`,
+                              `prize-${i}-days`,
                               zh ? '天数' : 'Days',
                               p.days ?? 0,
                               (n) => prize(i, (currentPrize) => ({ ...currentPrize, days: n })),
-                              1
+                              1,
+                              undefined,
+                              undefined,
+                              { safeMachineJSON: true }
                             )
                           ) : (
                             <span className="rewards-pool-no-param">
@@ -641,20 +909,28 @@ export function DonationSettingsForm({
                           <Input
                             controlSize="sm"
                             className="rewards-mono-input rewards-prize-weight-input"
+                            data-settings-field={weightKey}
+                            aria-invalid={Boolean(weightErr)}
                             type="number"
                             step={1}
                             min={1}
-                            required
                             aria-label={zh ? `奖项 ${p.id} 权重` : `Prize ${p.id} weight`}
-                            value={p.weight}
+                            value={weightKey in rawNumericDrafts ? rawNumericDrafts[weightKey] : p.weight}
                             onChange={(e) => {
-                              const nextWeight = Number(e.target.value);
-                              prize(i, (currentPrize) => ({
-                                ...currentPrize,
-                                weight: nextWeight,
-                              }));
+                              onClearFieldError?.('prizes');
+                              handleMachineNumberChange(weightKey, e.target.value, (nextWeight) =>
+                                prize(i, (currentPrize) => ({
+                                  ...currentPrize,
+                                  weight: nextWeight,
+                                }))
+                              );
                             }}
                           />
+                          {weightErr ? (
+                            <span role="alert" className="settings-field-error">
+                              {weightErr}
+                            </span>
+                          ) : null}
                         </label>
 
                         <div className="rewards-prob-cell">
@@ -671,10 +947,12 @@ export function DonationSettingsForm({
                             size="sm"
                             checked={enabled}
                             disabled={pending}
+                            data-settings-field={i === 0 ? 'prizes' : undefined}
                             aria-label={zh ? `启用奖项 ${p.id}` : `Enable prize ${p.id}`}
-                            onCheckedChange={(checked) =>
-                              prize(i, (currentPrize) => ({ ...currentPrize, disabled: !checked }))
-                            }
+                            onCheckedChange={(checked) => {
+                              onClearFieldError?.('prizes');
+                              prize(i, (currentPrize) => ({ ...currentPrize, disabled: !checked }));
+                            }}
                           />
                           <span className={`rewards-pool-switch-text ${enabled ? 'is-on' : ''}`}>
                             {enabled ? (zh ? '启用' : 'On') : zh ? '停用' : 'Off'}
@@ -688,11 +966,13 @@ export function DonationSettingsForm({
                           className="rewards-delete-btn"
                           title={zh ? '移除奖项' : 'Remove prize'}
                           aria-label={zh ? `移除奖项 ${p.id}` : `Remove prize ${p.id}`}
-                          onClick={() =>
+                          onClick={() => {
+                            onClearFieldError?.('prizes');
+                            clearMachineDraftsAndErrors('prize-');
                             patch((currentMachine) => ({
                               prizes: currentMachine.prizes.filter((_, j) => i !== j),
-                            }))
-                          }
+                            }));
+                          }}
                         >
                           <Trash2 size={14} aria-hidden="true" />
                         </Button>
@@ -702,13 +982,14 @@ export function DonationSettingsForm({
                 </div>
               )}
 
-              {odds.length === 0 ? (
+              {odds.length === 0 || fieldErrors.prizes ? (
                 <div role="alert" className="rewards-validation-bar">
                   <AlertCircle size={15} className="rewards-validation-icon" aria-hidden="true" />
                   <span>
-                    {zh
-                      ? '请至少启用一个权重大于 0 的奖项后再保存配置。'
-                      : 'Enable at least one prize with positive weight before saving.'}
+                    {fieldErrors.prizes ||
+                      (zh
+                        ? '请至少启用一个权重大于 0 的奖项后再保存配置。'
+                        : 'Enable at least one prize with positive weight before saving.')}
                   </span>
                 </div>
               ) : null}
@@ -716,34 +997,6 @@ export function DonationSettingsForm({
           </>
         )}
       </fieldset>
-
-      {/* 底部统一动作尾栏：左侧弱化同步状态提示，右侧主提交按钮 */}
-      <footer className="rewards-config-footer">
-        <span className="rewards-footer-status" data-state={!dirty ? 'synced' : !m || !odds.length ? 'blocked' : 'ready'}>
-          {!dirty
-            ? zh
-              ? '当前配置已同步'
-              : 'Configuration is up to date'
-            : !m || !odds.length
-              ? zh
-                ? '请先完成规则校验后再保存'
-                : 'Resolve validation notice before saving'
-              : zh
-                ? '更改就绪，保存后对新入池立即生效'
-                : 'Ready to save and apply to new donations'}
-        </span>
-        <div className="rewards-footer-actions">
-          <Button
-            type="submit"
-            variant="primary"
-            size="sm"
-            loading={pending}
-            disabled={!dirty || !m || !odds.length}
-          >
-            {zh ? '保存奖励配置' : 'Save reward settings'}
-          </Button>
-        </div>
-      </footer>
     </form>
   );
 }

@@ -881,9 +881,10 @@ func TestOAuthProviderClientSecretSealedAtRestAndLegacyCompatible(t *testing.T) 
 	headers := sessionHeaders(login)
 
 	patch := perform(router, http.MethodPatch, "/api/admin/oauth/providers/github", map[string]any{
-		"client_id":     "gh-client-id",
-		"client_secret": "gh-plain-secret-xyz",
-		"enabled":       true,
+		"expected_version": 0,
+		"client_id":        "gh-client-id",
+		"client_secret":    "gh-plain-secret-xyz",
+		"enabled":          true,
 	}, headers)
 	if patch.Code != http.StatusOK {
 		t.Fatalf("patch oauth provider = %d %s", patch.Code, patch.Body.String())

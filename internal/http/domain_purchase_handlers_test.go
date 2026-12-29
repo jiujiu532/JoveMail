@@ -478,13 +478,13 @@ func TestMailPlanesPatchDomainBuyAndTTLRange(t *testing.T) {
 		t.Fatalf("default domain ttl = %d-%d, want 0-72", planes.Data.DomainTTLMinHours, planes.Data.DomainTTLMaxHours)
 	}
 	bad := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
-		"domain_buy_min": 0, "domain_buy_max": 10,
+		"expected_version": 1, "domain_buy_min": 0, "domain_buy_max": 10,
 	}, headers)
 	if bad.Code != http.StatusBadRequest {
 		t.Fatalf("min=0 patch = %d %s, want 400", bad.Code, bad.Body.String())
 	}
 	okRange := perform(router, http.MethodPatch, "/api/admin/mail-planes", map[string]any{
-		"domain_buy_min": 2, "domain_buy_max": 8, "domain_ttl_min_hours": 1, "domain_ttl_max_hours": 12,
+		"expected_version": 1, "domain_buy_min": 2, "domain_buy_max": 8, "domain_ttl_min_hours": 1, "domain_ttl_max_hours": 12,
 	}, headers)
 	if okRange.Code != http.StatusOK {
 		t.Fatalf("valid domain range patch = %d %s", okRange.Code, okRange.Body.String())

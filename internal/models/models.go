@@ -195,6 +195,7 @@ type OAuthProviderSetting struct {
 	ClientSecret string    `gorm:"type:text" json:"-"`
 	RedirectURL  string    `gorm:"type:text" json:"redirect_url"`
 	Enabled      bool      `gorm:"index;not null" json:"enabled"`
+	Revision     int64     `gorm:"not null;default:1" json:"-"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
@@ -832,6 +833,7 @@ type DomainCheckSettings struct {
 	FailureThreshold   int        `gorm:"not null" json:"failure_threshold"`
 	RecoveryThreshold  int        `gorm:"not null" json:"recovery_threshold"`
 	GlobalProbeEnabled bool       `gorm:"not null" json:"-"` // 已停用，保留存储列，不参与巡检。
+	Revision           int64      `gorm:"not null;default:1" json:"-"`
 	LastRunAt          *time.Time `json:"last_run_at,omitempty"`
 	NextRunAt          *time.Time `gorm:"index" json:"next_run_at,omitempty"`
 	CreatedAt          time.Time  `json:"created_at"`
@@ -890,6 +892,7 @@ type SystemQuotaSettings struct {
 	EnableUserOnboarding        bool      `gorm:"not null;default:false" json:"enable_user_onboarding"`
 	StorageWarnPercent          int       `gorm:"not null;default:80" json:"storage_warn_percent"`
 	StorageWarnMessage          string    `gorm:"type:text" json:"storage_warn_message,omitempty"`
+	Revision                    int64     `gorm:"not null;default:1" json:"-"`
 	CreatedAt                   time.Time `json:"created_at"`
 	UpdatedAt                   time.Time `json:"updated_at"`
 }
@@ -912,6 +915,7 @@ type SystemMailPlaneSettings struct {
 	DomainTTLMinHours  int       `gorm:"not null;default:0" json:"domain_ttl_min_hours"`
 	DomainTTLMaxHours  int       `gorm:"not null;default:72" json:"domain_ttl_max_hours"`
 	FamilySettingsJSON string    `gorm:"type:text" json:"-"`
+	Revision           int64     `gorm:"not null;default:1" json:"-"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
 }
@@ -936,6 +940,8 @@ type LoginSettings struct {
 	EmailDeliveryTestedAt      *time.Time `json:"email_delivery_tested_at,omitempty"`
 	EmailDeliveryTestHash      string     `gorm:"size:64" json:"-"`
 	EmailDeliveryTestRecipient string     `gorm:"type:text" json:"email_delivery_test_recipient,omitempty"`
+	RegistrationRev            int64      `gorm:"not null;default:1" json:"-"`
+	SecurityRev                int64      `gorm:"not null;default:1" json:"-"`
 	CreatedAt                  time.Time  `json:"created_at"`
 	UpdatedAt                  time.Time  `json:"updated_at"`
 }

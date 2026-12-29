@@ -97,6 +97,7 @@ export function LoginSettingsPage({
   const updateProvider = useMutation({
     mutationFn: ({ provider, form }: { provider: OAuthProvider; form: OAuthForm }) =>
       patchJSON<OAuthProvider>(`/api/admin/oauth/providers/${provider.provider}`, {
+        expected_version: provider.version ?? 0,
         client_id: form.client_id.trim(),
         client_secret: form.client_secret.trim() || undefined,
         redirect_url: form.redirect_url.trim(),
@@ -209,11 +210,15 @@ export function LoginSettingsPage({
   });
 
   const saveRegistrationSettings = useMutation({
-    mutationFn: (form: RegistrationForm) =>
-      patchJSON<LoginSettings>(
-        '/api/admin/login-settings',
-        registrationPayload(form, text.loginSettings.smtpPortInvalid)
-      ),
+    mutationFn: (form: RegistrationForm) => {
+      const payload: Record<string, unknown> = {
+        ...registrationPayload(form, text.loginSettings.smtpPortInvalid)
+      };
+      if (loginSettings.data?.registration_version != null) {
+        payload.expected_registration_version = loginSettings.data.registration_version;
+      }
+      return patchJSON<LoginSettings>('/api/admin/login-settings', payload);
+    },
     onSuccess: (settings) => {
       queryClient.setQueryData<LoginSettings>(queryKeys.admin.loginSettings, settings);
       queryClient.invalidateQueries({ queryKey: queryKeys.admin.loginSettings });
@@ -286,6 +291,9 @@ export function LoginSettingsPage({
       turnstile_enabled: turnstileForm.enabled,
       turnstile_site_key: turnstileForm.site_key.trim()
     };
+    if (loginSettings.data?.security_version != null) {
+      body.expected_security_version = loginSettings.data.security_version;
+    }
     if (turnstileForm.secret_key.trim()) {
       body.turnstile_secret_key = turnstileForm.secret_key.trim();
     } else if (turnstileInitial.secret_key) {
@@ -305,8 +313,12 @@ export function LoginSettingsPage({
     const previous = passkeyEnabled;
     setPasskeyEnabled(next);
     loginSettingsFeedbackOriginRef.current = passkeyToggleButtonRef.current;
+    const passkeyPayload: Record<string, unknown> = { passkey_enabled: next };
+    if (loginSettings.data?.security_version != null) {
+      passkeyPayload.expected_security_version = loginSettings.data.security_version;
+    }
     saveLoginSettings.mutate(
-      { passkey_enabled: next },
+      passkeyPayload,
       {
         onSuccess: (settings) => {
           setPasskeyEnabled(settings.passkey_enabled);

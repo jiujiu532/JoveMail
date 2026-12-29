@@ -125,6 +125,7 @@ func TestPatchAdminQuotaSettingsUpdatesStorageWarn(t *testing.T) {
 	headers := sessionHeaders(login)
 
 	okResp := perform(router, http.MethodPatch, "/api/admin/quota-settings", map[string]any{
+		"expected_version":     1,
 		"storage_warn_percent": 90,
 		"storage_warn_message": "存储已超过 {percent}%",
 	}, headers)
@@ -145,6 +146,7 @@ func TestPatchAdminQuotaSettingsUpdatesStorageWarn(t *testing.T) {
 	}
 
 	offResp := perform(router, http.MethodPatch, "/api/admin/quota-settings", map[string]any{
+		"expected_version":     2,
 		"storage_warn_percent": 0,
 	}, headers)
 	if offResp.Code != http.StatusOK {
@@ -152,6 +154,7 @@ func TestPatchAdminQuotaSettingsUpdatesStorageWarn(t *testing.T) {
 	}
 
 	badResp := perform(router, http.MethodPatch, "/api/admin/quota-settings", map[string]any{
+		"expected_version":     3,
 		"storage_warn_percent": 101,
 	}, headers)
 	if badResp.Code != http.StatusBadRequest {

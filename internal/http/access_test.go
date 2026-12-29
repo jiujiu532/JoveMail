@@ -4887,6 +4887,7 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		&models.InboundSpoolItem{}, &models.DeliveryEvidence{},
 		&models.BatchTask{}, &models.BatchRound{}, &models.BatchTarget{}, &models.BatchCorrection{},
 		&models.DonateDomainLedger{}, &models.DonateDomainDraw{}, &models.DonateRewardGrant{}, &models.DonateRewardSettings{},
+		&models.PlanConfigHistory{}, &models.SettingsConfigHistory{},
 	); err != nil {
 		t.Fatal(err)
 	}

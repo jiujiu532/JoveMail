@@ -495,6 +495,7 @@ export type PlanDTO = {
   price_yearly_cents: number;
   quota_json: string;
   duration_days: number;
+  version?: number;
   created_at?: string;
   updated_at?: string;
 };
@@ -585,6 +586,7 @@ export type MailboxStats = {
 
 export type SystemQuotaSettings = {
   id: number;
+  version?: number;
   public_domain_mailbox_limit: number;
   user_daily_public_mailbox_limit: number;
   require_public_domain_for_quota: boolean;
@@ -601,6 +603,7 @@ export type MailPlaneFamily = {
 };
 
 export type MailPlanes = {
+  version?: number;
   domain_enabled: boolean;
   advanced_enabled: boolean;
   families: MailPlaneFamily[];
@@ -875,7 +878,7 @@ const CONTRACT_MISMATCH_EXEMPT_WRITE_PATHS = new Set([
   '/api/install/dns-check'
 ]);
 
-function isContractMismatchExemptWritePath(path: string): boolean {
+export function isContractMismatchExemptWritePath(path: string): boolean {
   const normalized = stripQueryAndHash(path).replace(/\/+$/, '');
   return CONTRACT_MISMATCH_EXEMPT_WRITE_PATHS.has(normalized);
 }

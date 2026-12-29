@@ -21,12 +21,12 @@ func TestDomainCheckRejectsRetiredProbeSetting(t *testing.T) {
 	router := testRouter(t, db)
 	headers := adminLoginHeaders(t, router)
 	const path = "/api/admin/domain-check-settings"
-	patch := perform(router, http.MethodPatch, path, map[string]any{"failure_threshold": 3}, headers)
+	patch := perform(router, http.MethodPatch, path, map[string]any{"expected_version": 1, "failure_threshold": 3}, headers)
 	if patch.Code != http.StatusOK {
 		t.Fatalf("save threshold: %d %s", patch.Code, patch.Body.String())
 	}
 	for _, value := range []any{true, false, nil} {
-		got := perform(router, http.MethodPatch, path, map[string]any{"global_probe_enabled": value, "failure_threshold": 5}, headers)
+		got := perform(router, http.MethodPatch, path, map[string]any{"expected_version": 2, "global_probe_enabled": value, "failure_threshold": 5}, headers)
 		if got.Code != http.StatusBadRequest {
 			t.Errorf("retired setting %v: status %d, want 400", value, got.Code)
 		}

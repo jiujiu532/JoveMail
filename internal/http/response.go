@@ -94,13 +94,18 @@ func fail(c *gin.Context, status int, message string) {
 }
 
 func failWithCode(c *gin.Context, status int, code, message string) {
+	failWithCodeData(c, status, code, message, nil)
+}
+
+func failWithCodeData(c *gin.Context, status int, code, message string, data any) {
 	if status >= http.StatusInternalServerError {
 		logInternalHTTPError(c, status, message)
 		message = publicServerErrorMessage(status)
+		data = nil
 	}
 	c.JSON(status, envelope{
 		Success: false,
-		Data:    nil,
+		Data:    data,
 		Error:   message,
 		Code:    code,
 		Usage:   usage(c),

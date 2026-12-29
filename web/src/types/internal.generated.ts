@@ -56,6 +56,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/billing-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取计费规则（单价、充值与次数包）
+         * @description 独立保存范围，返回 pricing_rev 映射的 version，与支付配置完全解耦。
+         */
+        get: operations["adminBillingRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 更新计费规则（单价、充值与次数包）
+         * @description 必须携带 expected_version；仅更新 5 项计费列与 pricing_rev，绝不触碰支付列或 payment_rev。
+         */
+        patch: operations["adminPatchBillingRules"];
+        trace?: never;
+    };
     "/api/admin/billing-settings": {
         parameters: {
             query?: never;
@@ -63,14 +87,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 读取计费与支付设置 */
+        /** 读取计费与支付设置（过渡兼容接口） */
         get: operations["adminBillingSettings"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** 更新计费与支付设置 */
+        /** 更新计费与支付设置（过渡兼容接口） */
         patch: operations["adminPatchBillingSettings"];
         trace?: never;
     };
@@ -151,14 +175,20 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 读取域名巡检配置 */
+        /**
+         * 读取域名巡检配置
+         * @description 返回域名巡检策略配置与并发版本号 version。
+         */
         get: operations["adminDomainCheckSettings"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** 更新域名巡检配置 */
+        /**
+         * 更新域名巡检配置
+         * @description 必须携带 expected_version；限定配置列条件更新，不覆盖后台巡检刷新的 last_run_at/next_run_at；冲突返回 409 VERSION_CONFLICT。
+         */
         patch: operations["adminPatchDomainCheckSettings"];
         trace?: never;
     };
@@ -238,10 +268,56 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 读取捐域奖励设置 */
+        /**
+         * 读取捐域奖励设置
+         * @description 返回整套捐域奖励规则及数字版本号 version（底层 revision 仅在适配层转换，不直接暴露）。
+         */
         get: operations["adminGetDonateRewardSettings"];
-        /** 更新捐域奖励设置 */
+        /**
+         * 更新捐域奖励设置并写入版本历史
+         * @description 必须携带 expected_version（正整数），支持 restored_from_version；同事务条件更新并记录 settings_config_histories(scope=donate_rewards)，冲突返回 409 VERSION_CONFLICT 与安全最新基线。
+         */
         put: operations["adminPutDonateRewardSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/donate-rewards/settings/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查询捐域奖励配置历史列表
+         * @description 返回按版本倒序排列的奖励配置历史摘要、操作者、恢复来源与脱敏字段差异。
+         */
+        get: operations["adminListDonateRewardSettingsHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/donate-rewards/settings/history/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看捐域奖励配置指定历史版本快照
+         * @description 返回可载入到草稿的安全配置快照与相对上一版本的字段差异，不直接发布上线。
+         */
+        get: operations["adminGetDonateRewardSettingsHistoryVersion"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -334,6 +410,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/login-security": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取登录安全配置（Turnstile 与 Passkey）
+         * @description 独立保存范围，返回安全配置版本号 version 与 turnstile_secret_key_set 布尔标记，不回传密钥。
+         */
+        get: operations["adminLoginSecurity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 更新登录安全配置（Turnstile 与 Passkey）
+         * @description 必须携带 expected_version；仅更新 Turnstile 与 Passkey 列，不触碰注册发信列或 registration_rev；turnstile_secret_key 留空不隐式清空。
+         */
+        patch: operations["adminPatchLoginSecurity"];
+        trace?: never;
+    };
     "/api/admin/login-settings": {
         parameters: {
             query?: never;
@@ -341,14 +441,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 读取登录注册与发信配置 */
+        /** 读取登录注册与发信配置（过渡兼容接口） */
         get: operations["adminLoginSettings"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** 更新登录注册与发信配置 */
+        /** 更新登录注册与发信配置（过渡兼容接口） */
         patch: operations["adminPatchLoginSettings"];
         trace?: never;
     };
@@ -361,7 +461,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 测试验证邮件发送 */
+        /** 测试验证邮件发送（过渡兼容接口） */
         post: operations["adminTestLoginSettingsEmail"];
         delete?: never;
         options?: never;
@@ -376,14 +476,61 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 读取邮件平面渠道配置与版本
+         * @description 返回域名邮箱、站内高级邮箱与自绑三组统一配置及并发版本号 version。
+         */
+        get: operations["adminGetMailPlanes"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** 更新邮件平面供应策略 */
+        /**
+         * 更新邮件平面渠道配置并写入版本历史
+         * @description 三组共用 expected_version 原子校验并写入 settings_config_histories(scope=mail_planes)；自绑改动不连带修改开售与租期。
+         */
         patch: operations["adminPatchMailPlanes"];
+        trace?: never;
+    };
+    "/api/admin/mail-planes/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查询邮件平面渠道配置历史列表
+         * @description 返回按版本倒序排列的渠道配置历史摘要、修改人与相邻版本字段差异。
+         */
+        get: operations["adminListMailPlanesHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/mail-planes/history/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看邮件平面渠道配置指定历史版本快照
+         * @description 返回可载入到草稿的安全快照与相对上一版本的字段差异，只读不直接发布。
+         */
+        get: operations["adminGetMailPlanesHistoryVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/admin/oauth/providers": {
@@ -393,7 +540,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 列出 OAuth 登录提供商 */
+        /**
+         * 列出 OAuth 登录提供商
+         * @description 返回每个厂商独立并发版本 version（首次未落库返回 0）与脱敏配置状态，绝不回传 client_secret 明文或密文。
+         */
         get: operations["adminListOAuthProviders"];
         put?: never;
         post?: never;
@@ -416,7 +566,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** 更新 OAuth 提供商配置 */
+        /**
+         * 更新单个 OAuth 提供商配置
+         * @description 按厂商独立校验 expected_version（首存传 0），client_secret 留空保留原值、传 clear_client_secret=true 清空。
+         */
         patch: operations["adminUpdateOAuthProvider"];
         trace?: never;
     };
@@ -491,6 +644,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/payment-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取支付通道配置
+         * @description 独立保存范围，返回 payment_rev 映射的 version 与 epay_key_set 标记，绝不回传 epay_key。
+         */
+        get: operations["adminPaymentSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 更新支付通道配置
+         * @description 必须携带 expected_version；仅更新支付列与 payment_rev，绝不触碰计费规则列；epay_key 留空不隐式清空，需传 clear_epay_key=true 清空。
+         */
+        patch: operations["adminPatchPaymentSettings"];
+        trace?: never;
+    };
     "/api/admin/plans": {
         parameters: {
             query?: never;
@@ -498,10 +675,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 查询全量套餐目录 */
+        /**
+         * 查询全量套餐目录
+         * @description 返回全量会员套餐及其配置版本号 version（对应底层 config_rev）。
+         */
         get: operations["adminListPlans"];
         put?: never;
-        /** 创建会员套餐 */
+        /**
+         * 创建会员套餐并记录初版配置历史
+         * @description 同事务创建套餐（version=1）并写入 plan_config_history 初版安全快照。
+         */
         post: operations["adminCreatePlan"];
         delete?: never;
         options?: never;
@@ -516,14 +699,61 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 读取单个会员套餐详情与配置版本
+         * @description 返回单套餐完整可编辑配置与当前 version。
+         */
+        get: operations["adminGetPlan"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** 更新会员套餐 */
+        /**
+         * 更新单个会员套餐并写入配置历史
+         * @description 必须携带 expected_version；条件递增 config_rev 并在同事务记录 plan_config_history，支持 restored_from_version 溯源。
+         */
         patch: operations["adminPatchPlan"];
+        trace?: never;
+    };
+    "/api/admin/plans/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查询单个会员套餐配置历史列表
+         * @description 返回单套餐按版本倒序排列的配置历史摘要与相邻版本字段差异。
+         */
+        get: operations["adminListPlanHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/plans/{id}/history/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看单个会员套餐指定历史版本快照
+         * @description 返回可载入到草稿的安全套餐快照与相对上一版本的字段差异，只读不直接发布。
+         */
+        get: operations["adminGetPlanHistoryVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/admin/quota-alerts": {
@@ -553,15 +783,65 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 读取全局配额与引导设置 */
+        /**
+         * 读取全局配额与引导设置
+         * @description 返回全局策略与并发版本号 version，已退役的 user_daily_public_mailbox_limit 恒为 0。
+         */
         get: operations["adminQuotaSettings"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** 更新全局配额与引导设置 */
+        /**
+         * 更新全局配额与引导设置
+         * @description 必须携带 expected_version；拒绝非零已退役公开域日限；冲突返回 409 VERSION_CONFLICT。
+         */
         patch: operations["adminPatchQuotaSettings"];
+        trace?: never;
+    };
+    "/api/admin/registration-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取注册开放与验证发信配置
+         * @description 独立保存范围，返回注册发信版本号 version 与 smtp_password_set 布尔标记，不回传明文或密文。
+         */
+        get: operations["adminRegistrationSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 更新注册开放与验证发信配置
+         * @description 必须携带 expected_version；仅更新注册与发信列，不触碰登录安全列或 security_rev；smtp_password 留空不隐式清空，需传 clear_smtp_password=true 才清空。
+         */
+        patch: operations["adminPatchRegistrationSettings"];
+        trace?: never;
+    };
+    "/api/admin/registration-settings/test-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 测试注册验证发信配置
+         * @description 仅按草稿或当前配置发送测试邮件，不发布设置，也不覆写注册/安全版本列。
+         */
+        post: operations["adminTestRegistrationSettingsEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/admin/remote-inventory": {
@@ -1177,6 +1457,181 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AdminBillingRules: {
+            /** Format: int64 */
+            api_pack_calls: number;
+            /** Format: int64 */
+            api_pack_cents: number;
+            /** Format: int64 */
+            domain_unit_cents: number;
+            /** Format: int64 */
+            outlook_unit_cents: number;
+            /** Format: int64 */
+            topup_cents: number;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        AdminBillingRulesPatchRequest: {
+            /** Format: int64 */
+            api_pack_calls?: number;
+            /** Format: int64 */
+            api_pack_cents?: number;
+            /** Format: int64 */
+            domain_unit_cents?: number;
+            /** Format: int64 */
+            expected_version: number;
+            /** Format: int64 */
+            outlook_unit_cents?: number;
+            /** Format: int64 */
+            topup_cents?: number;
+        };
+        AdminDomainCheckSettings: {
+            check_inactive: boolean;
+            /** Format: date-time */
+            created_at?: string;
+            enabled: boolean;
+            /** Format: int32 */
+            failure_threshold: number;
+            /** Format: uint64 */
+            id: number;
+            /** Format: int32 */
+            interval_minutes: number;
+            /** Format: date-time */
+            last_run_at?: string | null;
+            /** Format: int32 */
+            max_concurrency: number;
+            /** Format: date-time */
+            next_run_at?: string | null;
+            /** Format: int32 */
+            recovery_threshold: number;
+            resolver_list_json: string;
+            resolvers: string[];
+            /** Format: int32 */
+            timeout_ms: number;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        AdminDomainCheckSettingsPatchRequest: {
+            check_inactive?: boolean;
+            enabled?: boolean;
+            /** Format: int64 */
+            expected_version: number;
+            /** Format: int32 */
+            failure_threshold?: number;
+            /** Format: int32 */
+            interval_minutes?: number;
+            /** Format: int32 */
+            max_concurrency?: number;
+            /** Format: int32 */
+            recovery_threshold?: number;
+            resolver_list_json?: string;
+            resolvers?: string[];
+            /** Format: int32 */
+            timeout_ms?: number;
+        };
+        AdminLoginSecurity: {
+            passkey_enabled: boolean;
+            turnstile_enabled: boolean;
+            turnstile_secret_key_set: boolean;
+            turnstile_site_key: string;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        AdminLoginSecurityPatchRequest: {
+            clear_turnstile_secret_key?: boolean;
+            /** Format: int64 */
+            expected_version: number;
+            passkey_enabled?: boolean;
+            turnstile_enabled?: boolean;
+            turnstile_secret_key?: string;
+            turnstile_site_key?: string;
+        };
+        AdminMailPlaneFamily: {
+            bind_enabled?: boolean;
+            family: string;
+            /** Format: int32 */
+            reclaim_hours: number;
+            sell_enabled: boolean;
+        };
+        AdminMailPlaneFamilyPatch: {
+            bind_enabled?: boolean;
+            family: string;
+            /** Format: int32 */
+            reclaim_hours?: number;
+            sell_enabled?: boolean;
+        };
+        AdminMailPlaneSettings: {
+            /** Format: int32 */
+            advanced_buy_max: number;
+            /** Format: int32 */
+            advanced_buy_min: number;
+            advanced_enabled: boolean;
+            /** Format: int32 */
+            domain_buy_max: number;
+            /** Format: int32 */
+            domain_buy_min: number;
+            domain_enabled: boolean;
+            /** Format: int32 */
+            domain_ttl_max_hours: number;
+            /** Format: int32 */
+            domain_ttl_min_hours: number;
+            /** Format: int64 */
+            domain_unit_cents: number;
+            families: components["schemas"]["AdminMailPlaneFamily"][];
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        AdminMailPlaneSettingsPatchRequest: {
+            /** Format: int32 */
+            advanced_buy_max?: number;
+            /** Format: int32 */
+            advanced_buy_min?: number;
+            advanced_enabled?: boolean;
+            /** Format: int32 */
+            domain_buy_max?: number;
+            /** Format: int32 */
+            domain_buy_min?: number;
+            domain_enabled?: boolean;
+            /** Format: int32 */
+            domain_ttl_max_hours?: number;
+            /** Format: int32 */
+            domain_ttl_min_hours?: number;
+            /** Format: int64 */
+            expected_version: number;
+            families?: components["schemas"]["AdminMailPlaneFamilyPatch"][];
+            /** Format: int64 */
+            restored_from_version?: number | null;
+        };
+        AdminOAuthProvider: {
+            auth_url: string;
+            client_id?: string;
+            client_secret?: string;
+            client_secret_set: boolean;
+            configured: boolean;
+            enabled: boolean;
+            name: string;
+            provider: string;
+            redirect_url?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        AdminOAuthProviderPatchRequest: {
+            clear_client_secret?: boolean;
+            client_id?: string;
+            client_secret?: string;
+            enabled?: boolean;
+            /** Format: int64 */
+            expected_version: number;
+            redirect_url?: string;
+        };
         AdminOrderEligibleCounts: {
             /**
              * Format: int64
@@ -1241,6 +1696,27 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        AdminPaymentSettings: {
+            epay_channel: string;
+            epay_gateway_url: string;
+            epay_key_set: boolean;
+            epay_pid: string;
+            manual_claim_note: string;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        AdminPaymentSettingsPatchRequest: {
+            clear_epay_key?: boolean;
+            epay_channel?: string;
+            epay_gateway_url?: string;
+            epay_key?: string;
+            epay_pid?: string;
+            /** Format: int64 */
+            expected_version: number;
+            manual_claim_note?: string;
+        };
         /**
          * @description 管理员模块权限键；exports 不能单独授予，须配合至少一项业务权限。
          * @enum {string}
@@ -1251,6 +1727,96 @@ export interface components {
             key: components["schemas"]["AdminPermissionKey"];
             label_en: string;
             label_zh: string;
+        };
+        AdminPlan: {
+            code: string;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: int64 */
+            domain_free_monthly: number;
+            /** Format: int64 */
+            duration_days: number;
+            featured: boolean;
+            /** Format: uint64 */
+            id: number;
+            is_active: boolean;
+            listed: boolean;
+            name: string;
+            /** Format: int64 */
+            price_monthly_cents: number;
+            /** Format: int64 */
+            price_quarterly_cents: number;
+            /** Format: int64 */
+            price_yearly_cents: number;
+            quota_json: string;
+            /** Format: int64 */
+            rental_discount_bps: number;
+            /** Format: int32 */
+            sort_order: number;
+            tagline: string;
+            /** Format: int32 */
+            tier: number;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        AdminPlanCreateRequest: {
+            code: string;
+            /** Format: int64 */
+            domain_free_monthly?: number;
+            /** Format: int64 */
+            duration_days?: number;
+            featured?: boolean;
+            is_active?: boolean;
+            listed?: boolean;
+            name?: string;
+            /** Format: int64 */
+            price_monthly_cents?: number;
+            /** Format: int64 */
+            price_quarterly_cents?: number;
+            /** Format: int64 */
+            price_yearly_cents?: number;
+            quota_json?: string;
+            /** Format: int64 */
+            rental_discount_bps?: number;
+            /** Format: int32 */
+            sort_order?: number;
+            tagline?: string;
+            /** Format: int32 */
+            tier?: number;
+        };
+        AdminPlanListData: {
+            plans: components["schemas"]["AdminPlan"][];
+        };
+        AdminPlanPatchRequest: {
+            code?: string;
+            /** Format: int64 */
+            domain_free_monthly?: number;
+            /** Format: int64 */
+            duration_days?: number;
+            /** Format: int64 */
+            expected_version: number;
+            featured?: boolean;
+            is_active?: boolean;
+            listed?: boolean;
+            name?: string;
+            /** Format: int64 */
+            price_monthly_cents?: number;
+            /** Format: int64 */
+            price_quarterly_cents?: number;
+            /** Format: int64 */
+            price_yearly_cents?: number;
+            quota_json?: string;
+            /** Format: int64 */
+            rental_discount_bps?: number;
+            /** Format: int64 */
+            restored_from_version?: number | null;
+            /** Format: int32 */
+            sort_order?: number;
+            tagline?: string;
+            /** Format: int32 */
+            tier?: number;
         };
         AdminQuotaAlertItem: {
             /** Format: int64 */
@@ -1300,6 +1866,131 @@ export interface components {
             user: number;
             /** Format: int64 */
             warning: number;
+        };
+        AdminQuotaSettings: {
+            /** Format: date-time */
+            created_at?: string;
+            enable_user_onboarding: boolean;
+            /** Format: uint64 */
+            id: number;
+            /** Format: int64 */
+            public_domain_mailbox_limit: number;
+            require_public_domain_for_quota: boolean;
+            storage_warn_message?: string;
+            /** Format: int32 */
+            storage_warn_percent: number;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            user_daily_public_mailbox_limit: number;
+            /** Format: int64 */
+            version: number;
+        };
+        AdminQuotaSettingsPatchRequest: {
+            enable_user_onboarding?: boolean;
+            /** Format: int64 */
+            expected_version: number;
+            /** Format: int64 */
+            public_domain_mailbox_limit?: number;
+            require_public_domain_for_quota?: boolean;
+            storage_warn_message?: string;
+            /** Format: int32 */
+            storage_warn_percent?: number;
+            /** Format: int64 */
+            user_daily_public_mailbox_limit?: number;
+        };
+        AdminRegistrationSettings: {
+            email_delivery_ready: boolean;
+            email_delivery_test_recipient?: string;
+            /** Format: date-time */
+            email_delivery_tested_at?: string | null;
+            email_registration_enabled: boolean;
+            /** @enum {string} */
+            email_verification_mode: "internal" | "smtp";
+            internal_sender_prefix: string;
+            registration_open: boolean;
+            smtp_from_email: string;
+            smtp_from_name: string;
+            smtp_host: string;
+            smtp_password_set: boolean;
+            /** Format: int32 */
+            smtp_port: number;
+            /** @enum {string} */
+            smtp_security: "none" | "starttls" | "tls";
+            smtp_username: string;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        AdminRegistrationSettingsPatchRequest: {
+            clear_smtp_password?: boolean;
+            email_registration_enabled?: boolean;
+            /** @enum {string} */
+            email_verification_mode?: "internal" | "smtp";
+            /** Format: int64 */
+            expected_version: number;
+            internal_sender_prefix?: string;
+            registration_open?: boolean;
+            smtp_from_email?: string;
+            smtp_from_name?: string;
+            smtp_host?: string;
+            smtp_password?: string;
+            /** Format: int32 */
+            smtp_port?: number;
+            /** @enum {string} */
+            smtp_security?: "none" | "starttls" | "tls";
+            smtp_username?: string;
+        };
+        AdminRegistrationTestEmailRequest: {
+            /** Format: email */
+            recipient: string;
+            settings?: components["schemas"]["AdminRegistrationTestEmailSettingsDraft"];
+        };
+        AdminRegistrationTestEmailResponse: {
+            delivery_id?: string;
+            email_delivery_error?: string;
+            email_delivery_ready: boolean;
+            email_delivery_stage?: string;
+            email_delivery_status?: string;
+            email_delivery_test_recipient?: string;
+            /** Format: date-time */
+            email_delivery_tested_at?: string | null;
+            email_registration_enabled: boolean;
+            email_verification_mode: string;
+            internal_sender_prefix?: string;
+            registration_open: boolean;
+            sent?: boolean;
+            smtp_from_email?: string;
+            smtp_from_name?: string;
+            smtp_host?: string;
+            smtp_password_set?: boolean;
+            /** Format: int32 */
+            smtp_port?: number;
+            smtp_security?: string;
+            smtp_username?: string;
+            tested_mode: string;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        AdminRegistrationTestEmailSettingsDraft: {
+            clear_smtp_password?: boolean;
+            email_registration_enabled?: boolean;
+            /** @enum {string} */
+            email_verification_mode?: "internal" | "smtp";
+            internal_sender_prefix?: string;
+            registration_open?: boolean;
+            smtp_from_email?: string;
+            smtp_from_name?: string;
+            smtp_host?: string;
+            smtp_password?: string;
+            /** Format: int32 */
+            smtp_port?: number;
+            /** @enum {string} */
+            smtp_security?: "none" | "starttls" | "tls";
+            smtp_username?: string;
         };
         AdminUser: {
             admin_permissions: components["schemas"]["AdminPermissionKey"][];
@@ -1365,6 +2056,30 @@ export interface components {
             installed: boolean;
             user: components["schemas"]["AdminUser"];
         };
+        ConfigFieldDiff: {
+            after?: unknown;
+            before?: unknown;
+            field: string;
+        };
+        ConfigHistoryListData: {
+            items: components["schemas"]["ConfigHistorySummary"][];
+        };
+        ConfigHistorySummary: {
+            actor_email: string;
+            /** Format: uint64 */
+            actor_id: number;
+            /** Format: int32 */
+            change_count: number;
+            changes: components["schemas"]["ConfigFieldDiff"][];
+            /** Format: int64 */
+            restored_from_version?: number | null;
+            /** Format: date-time */
+            saved_at: string;
+            /** Format: int32 */
+            schema_version: number;
+            /** Format: int64 */
+            version: number;
+        };
         ConsoleContractInfo: {
             console_contract: string;
             header: string;
@@ -1372,7 +2087,9 @@ export interface components {
         ConsoleErrorEnvelope: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
-            data: unknown;
+            data: {
+                [key: string]: unknown;
+            } | null;
             error: string | null;
             success: boolean;
         };
@@ -1527,6 +2244,112 @@ export interface components {
             /** Format: int64 */
             unknown: number;
         };
+        DonateRewardHistoryDetail: {
+            actor_email: string;
+            /** Format: uint64 */
+            actor_id: number;
+            changes: components["schemas"]["ConfigFieldDiff"][];
+            /** Format: int64 */
+            previous_version?: number | null;
+            /** Format: int64 */
+            restored_from_version?: number | null;
+            /** Format: date-time */
+            saved_at: string;
+            /** Format: int32 */
+            schema_version: number;
+            snapshot: components["schemas"]["DonateRewardSafeSnapshot"];
+            /** Format: int64 */
+            version: number;
+        };
+        DonateRewardSafeSnapshot: {
+            /** Format: int32 */
+            commitment_days: number;
+            /** Format: int32 */
+            exit_limit: number;
+            machine_json: string;
+            /** Format: int32 */
+            min_stay_days: number;
+            /** Format: int32 */
+            repair_days: number;
+            /** Format: int32 */
+            violation_days: number;
+        };
+        DonateRewardSettings: {
+            /** Format: int32 */
+            commitment_days: number;
+            /** Format: int32 */
+            exit_limit: number;
+            machine_json: string;
+            /** Format: int32 */
+            min_stay_days: number;
+            /** Format: int32 */
+            repair_days: number;
+            /** Format: date-time */
+            updated_at?: string;
+            /** Format: int64 */
+            version: number;
+            /** Format: int32 */
+            violation_days: number;
+        };
+        DonateRewardSettingsUpdateRequest: {
+            /** Format: int32 */
+            commitment_days: number;
+            /** Format: int32 */
+            exit_limit: number;
+            /** Format: int64 */
+            expected_version: number;
+            machine_json: string;
+            /** Format: int32 */
+            min_stay_days: number;
+            /** Format: int32 */
+            repair_days: number;
+            /** Format: int64 */
+            restored_from_version?: number | null;
+            /** Format: int32 */
+            violation_days: number;
+        };
+        EnvelopeAdminBillingRules: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminBillingRules"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminDomainCheckSettings: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminDomainCheckSettings"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminLoginSecurity: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminLoginSecurity"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminMailPlaneSettings: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminMailPlaneSettings"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminOAuthProvider: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminOAuthProvider"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminOAuthProviderList: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminOAuthProvider"][];
+            error: string | null;
+            success: boolean;
+        };
         EnvelopeAdminOrderPage: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -1534,10 +2357,52 @@ export interface components {
             error: string | null;
             success: boolean;
         };
+        EnvelopeAdminPaymentSettings: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminPaymentSettings"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminPlan: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminPlan"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminPlanList: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminPlanListData"];
+            error: string | null;
+            success: boolean;
+        };
         EnvelopeAdminQuotaAlertPage: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
             data: components["schemas"]["AdminQuotaAlertPage"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminQuotaSettings: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminQuotaSettings"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminRegistrationSettings: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminRegistrationSettings"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminRegistrationTestEmail: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminRegistrationTestEmailResponse"];
             error: string | null;
             success: boolean;
         };
@@ -1562,10 +2427,45 @@ export interface components {
             error: string | null;
             success: boolean;
         };
+        EnvelopeConfigHistoryList: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["ConfigHistoryListData"];
+            error: string | null;
+            success: boolean;
+        };
         EnvelopeConsoleGeneric: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
             data: components["schemas"]["ConsoleGenericData"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeDonateRewardHistoryDetail: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["DonateRewardHistoryDetail"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeDonateRewardSettings: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["DonateRewardSettings"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeMailPlanesHistoryDetail: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["MailPlanesHistoryDetail"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopePlanHistoryDetail: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["PlanHistoryDetail"];
             error: string | null;
             success: boolean;
         };
@@ -1576,6 +2476,82 @@ export interface components {
             error: string | null;
             success: boolean;
         };
+        MailPlanesHistoryDetail: {
+            actor_email: string;
+            /** Format: uint64 */
+            actor_id: number;
+            changes: components["schemas"]["ConfigFieldDiff"][];
+            /** Format: int64 */
+            previous_version?: number | null;
+            /** Format: int64 */
+            restored_from_version?: number | null;
+            /** Format: date-time */
+            saved_at: string;
+            /** Format: int32 */
+            schema_version: number;
+            snapshot: components["schemas"]["MailPlanesSafeSnapshot"];
+            /** Format: int64 */
+            version: number;
+        };
+        MailPlanesSafeSnapshot: {
+            /** Format: int32 */
+            advanced_buy_max: number;
+            /** Format: int32 */
+            advanced_buy_min: number;
+            advanced_enabled: boolean;
+            /** Format: int32 */
+            domain_buy_max: number;
+            /** Format: int32 */
+            domain_buy_min: number;
+            domain_enabled: boolean;
+            /** Format: int32 */
+            domain_ttl_max_hours: number;
+            /** Format: int32 */
+            domain_ttl_min_hours: number;
+            families: components["schemas"]["AdminMailPlaneFamily"][];
+        };
+        PlanHistoryDetail: {
+            actor_email: string;
+            /** Format: uint64 */
+            actor_id: number;
+            changes: components["schemas"]["ConfigFieldDiff"][];
+            /** Format: int64 */
+            previous_version?: number | null;
+            /** Format: int64 */
+            restored_from_version?: number | null;
+            /** Format: date-time */
+            saved_at: string;
+            /** Format: int32 */
+            schema_version: number;
+            snapshot: components["schemas"]["PlanSafeSnapshot"];
+            /** Format: int64 */
+            version: number;
+        };
+        PlanSafeSnapshot: {
+            code: string;
+            /** Format: int64 */
+            domain_free_monthly: number;
+            /** Format: int64 */
+            duration_days: number;
+            featured: boolean;
+            is_active: boolean;
+            listed: boolean;
+            name: string;
+            /** Format: int64 */
+            price_monthly_cents: number;
+            /** Format: int64 */
+            price_quarterly_cents: number;
+            /** Format: int64 */
+            price_yearly_cents: number;
+            quota_json: string;
+            /** Format: int64 */
+            rental_discount_bps: number;
+            /** Format: int32 */
+            sort_order: number;
+            tagline: string;
+            /** Format: int32 */
+            tier: number;
+        };
         QuotaOverrideItem: {
             dimension: string;
             /** Format: date-time */
@@ -1583,6 +2559,14 @@ export interface components {
             /** Format: int64 */
             limit: number;
             note?: string;
+        };
+        SettingsVersionConflictData: {
+            /** Format: int64 */
+            current_version: number;
+            /** @description 服务端当前生效的安全基线快照（绝不含敏感密钥）。 */
+            latest: {
+                [key: string]: unknown;
+            };
         };
         UserAuthorizationRequest: {
             /** @description 完整目标权限集合（去重）；降级为 user 时必须为空数组。 */
@@ -1832,6 +2816,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminBillingRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminBillingRules"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminPatchBillingRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminBillingRulesPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminBillingRules"];
                 };
             };
             /** @description 请求参数错误 */
@@ -2428,7 +3546,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminDomainCheckSettings"];
                 };
             };
             /** @description 请求参数错误 */
@@ -2485,7 +3603,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminDomainCheckSettingsPatchRequest"];
+            };
+        };
         responses: {
             /** @description 成功 */
             200: {
@@ -2493,7 +3615,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminDomainCheckSettings"];
                 };
             };
             /** @description 请求参数错误 */
@@ -2901,7 +4023,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeDonateRewardSettings"];
                 };
             };
             /** @description 请求参数错误 */
@@ -2958,6 +4080,75 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DonateRewardSettingsUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeDonateRewardSettings"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListDonateRewardSettingsHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
         requestBody?: never;
         responses: {
             /** @description 成功 */
@@ -2966,7 +4157,78 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeConfigHistoryList"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetDonateRewardSettingsHistoryVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeDonateRewardHistoryDetail"];
                 };
             };
             /** @description 请求参数错误 */
@@ -3365,6 +4627,140 @@ export interface operations {
             };
         };
     };
+    adminLoginSecurity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminLoginSecurity"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminPatchLoginSecurity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminLoginSecurityPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminLoginSecurity"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
     adminLoginSettings: {
         parameters: {
             query?: never;
@@ -3560,7 +4956,7 @@ export interface operations {
             };
         };
     };
-    adminPatchMailPlanes: {
+    adminGetMailPlanes: {
         parameters: {
             query?: never;
             header?: never;
@@ -3575,7 +4971,212 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminMailPlaneSettings"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminPatchMailPlanes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminMailPlaneSettingsPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminMailPlaneSettings"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListMailPlanesHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConfigHistoryList"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetMailPlanesHistoryVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeMailPlanesHistoryDetail"];
                 };
             };
             /** @description 请求参数错误 */
@@ -3640,7 +5241,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminOAuthProviderList"];
                 };
             };
             /** @description 请求参数错误 */
@@ -3703,7 +5304,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminOAuthProviderPatchRequest"];
+            };
+        };
         responses: {
             /** @description 成功 */
             200: {
@@ -3711,7 +5316,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminOAuthProvider"];
                 };
             };
             /** @description 请求参数错误 */
@@ -4090,6 +5695,140 @@ export interface operations {
             };
         };
     };
+    adminPaymentSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminPaymentSettings"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminPatchPaymentSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPaymentSettingsPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminPaymentSettings"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
     adminListPlans: {
         parameters: {
             query?: never;
@@ -4105,7 +5844,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminPlanList"];
                 };
             };
             /** @description 请求参数错误 */
@@ -4162,6 +5901,81 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPlanCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminPlan"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
         requestBody?: never;
         responses: {
             /** @description 成功 */
@@ -4170,7 +5984,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminPlan"];
                 };
             };
             /** @description 请求参数错误 */
@@ -4233,6 +6047,81 @@ export interface operations {
             };
             cookie?: never;
         };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPlanPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminPlan"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListPlanHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
         requestBody?: never;
         responses: {
             /** @description 成功 */
@@ -4241,7 +6130,83 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeConfigHistoryList"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetPlanHistoryVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                id: string;
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopePlanHistoryDetail"];
                 };
             };
             /** @description 请求参数错误 */
@@ -4407,7 +6372,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminQuotaSettings"];
                 };
             };
             /** @description 请求参数错误 */
@@ -4464,6 +6429,75 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminQuotaSettingsPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminQuotaSettings"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminRegistrationSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
         requestBody?: never;
         responses: {
             /** @description 成功 */
@@ -4472,7 +6506,145 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminRegistrationSettings"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminPatchRegistrationSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminRegistrationSettingsPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminRegistrationSettings"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminTestRegistrationSettingsEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminRegistrationTestEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminRegistrationTestEmail"];
                 };
             };
             /** @description 请求参数错误 */

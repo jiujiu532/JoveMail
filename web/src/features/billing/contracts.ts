@@ -27,6 +27,8 @@ export type Prices = {
 };
 
 export type BillingSettings = Prices & {
+  pricing_version?: number;
+  payment_version?: number;
   epay_gateway_url: string;
   epay_pid: string;
   epay_key_set: boolean;

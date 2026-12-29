@@ -30,7 +30,7 @@ func billingHTTPTestDB(t *testing.T) *gorm.DB {
 	sqlDB.SetMaxOpenConns(1)
 	if err := database.AutoMigrate(
 		&models.User{}, &models.SessionToken{}, &models.LoginSettings{}, &models.AuditLog{},
-		&models.Plan{}, &models.Order{}, &models.CreditLedger{}, &models.SystemBillingSettings{},
+		&models.Plan{}, &models.PlanConfigHistory{}, &models.Order{}, &models.CreditLedger{}, &models.SystemBillingSettings{},
 		&models.UserPlanGrant{}, &models.WalletOperation{}, &models.APICallHold{}, &models.UserQuotaOverride{},
 	); err != nil {
 		t.Fatal(err)
@@ -640,10 +640,11 @@ func TestAdminPlansAndBillingSettingsEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	patched := perform(router, http.MethodPatch, fmt.Sprintf("/api/admin/plans/%d", plan.ID), map[string]any{
-		"is_active": false,
-		"listed":    false,
-		"tagline":   "内部测试",
-		"featured":  false,
+		"expected_version": 1,
+		"is_active":        false,
+		"listed":           false,
+		"tagline":          "内部测试",
+		"featured":         false,
 	}, adminHeaders)
 	if patched.Code != http.StatusOK {
 		t.Fatalf("patch plan = %d: %s", patched.Code, patched.Body.String())
@@ -681,6 +682,7 @@ func TestAdminPlansAndBillingSettingsEndpoints(t *testing.T) {
 
 	// 部分字段 PATCH：未携带的价格/配额字段必须保持原值，不得清零。
 	priceOnly := perform(router, http.MethodPatch, fmt.Sprintf("/api/admin/plans/%d", plan.ID), map[string]any{
+		"expected_version":    2,
 		"price_monthly_cents": 12345,
 	}, adminHeaders)
 	if priceOnly.Code != http.StatusOK {
@@ -700,6 +702,7 @@ func TestAdminPlansAndBillingSettingsEndpoints(t *testing.T) {
 		t.Fatal("is_active mutated by price-only patch, want previous value false")
 	}
 	negativePrice := perform(router, http.MethodPatch, fmt.Sprintf("/api/admin/plans/%d", plan.ID), map[string]any{
+		"expected_version":   3,
 		"price_yearly_cents": -1,
 	}, adminHeaders)
 	if negativePrice.Code != http.StatusBadRequest {
@@ -898,13 +901,15 @@ func TestAdminPlanQuotaJSONRejectedViaAPI(t *testing.T) {
 	adminHeaders := billingLogin(t, router, admin.Email)
 
 	badKey := perform(router, http.MethodPatch, fmt.Sprintf("/api/admin/plans/%d", plan.ID), map[string]any{
-		"quota_json": `{"mailboxes":10}`,
+		"expected_version": 1,
+		"quota_json":       `{"mailboxes":10}`,
 	}, adminHeaders)
 	if badKey.Code != http.StatusBadRequest {
 		t.Fatalf("patch with unknown key = %d, want 400", badKey.Code)
 	}
 	negative := perform(router, http.MethodPatch, fmt.Sprintf("/api/admin/plans/%d", plan.ID), map[string]any{
-		"quota_json": `{"domains":-2}`,
+		"expected_version": 1,
+		"quota_json":       `{"domains":-2}`,
 	}, adminHeaders)
 	if negative.Code != http.StatusBadRequest {
 		t.Fatalf("patch with negative value = %d, want 400", negative.Code)

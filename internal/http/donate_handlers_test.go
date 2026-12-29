@@ -164,7 +164,7 @@ func TestPutDonateSettingsRejectsIllegalPrize(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	payload := map[string]any{
-		"min_stay_days": 7, "commitment_days": 30, "repair_days": 7, "violation_days": 90, "exit_limit": 3, "revision": "1",
+		"min_stay_days": 7, "commitment_days": 30, "repair_days": 7, "violation_days": 90, "exit_limit": 3, "expected_version": 1,
 		"machine_json": `{"base_draws":1,"levels":[{"name":"one","days":0,"factor_bps":10000}],"prizes":[{"id":"admin","kind":"role","weight":10}]}`,
 	}
 	raw, _ := json.Marshal(payload)
