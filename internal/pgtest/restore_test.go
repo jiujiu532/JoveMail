@@ -28,6 +28,9 @@ func TestPostgresOfflineSiteRestore(t *testing.T) {
 	owner := models.User{Email: "owner@example.test", Role: models.UserRoleAdmin, Enabled: true, AdminPermissions: models.AdminPermissions{models.AdminInventory}}
 	requirePG(t, conn.Create(&root).Error)
 	requirePG(t, conn.Create(&owner).Error)
+	rootID := root.ID
+	_, _, err = db.ConfirmSiteCalendar(conn, "Asia/Shanghai", &rootID, models.SiteCalendarSourceInstall, now)
+	requirePG(t, err)
 	domain := models.Domain{Domain: "recover.test", OwnerID: &owner.ID, Mode: models.DomainModePublic, PoolOrigin: models.PoolOriginUser, PoolMembership: models.PoolMembershipSuspended, DonatedAt: &now}
 	requirePG(t, conn.Create(&domain).Error)
 	box := models.Mailbox{OwnerID: owner.ID, DomainID: domain.ID, Email: "box@recover.test", LocalPart: "box", Host: domain.Domain}
@@ -73,6 +76,10 @@ func TestPostgresOfflineSiteRestore(t *testing.T) {
 	var sourcePlans []models.Plan
 	checkState := func(c *gorm.DB, stage string) {
 		t.Helper()
+		cal, calRow, calErr := db.LoadSiteCalendar(c)
+		if calErr != nil || cal == nil || calRow == nil || cal.Name() != "Asia/Shanghai" || calRow.Source != models.SiteCalendarSourceInstall || !calRow.ConfirmedAt.Equal(now) {
+			t.Fatalf("%s: site_calendar mismatch: cal=%v row=%+v err=%v", stage, cal, calRow, calErr)
+		}
 		var got models.BatchTask
 		if err := c.First(&got, task.ID).Error; err != nil {
 			t.Fatalf("%s: read batch task: %v", stage, err)

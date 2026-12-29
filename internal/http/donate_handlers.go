@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	appdb "jovemail/internal/db"
 	"jovemail/internal/domain"
 	"jovemail/internal/domainpool"
 	"jovemail/internal/models"
@@ -181,9 +182,11 @@ func (h *Handler) donateRewardDraw(c *gin.Context) {
 		return
 	}
 	var result domainpool.DrawResult
+	cal := h.calendar()
+	now := h.now()
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		var err error
-		result, err = domainpool.DrawOnce(tx, u.ID, tx.NowFunc())
+		result, err = domainpool.DrawOnce(appdb.WithCalendar(tx, cal), u.ID, now)
 		return err
 	})
 	if err != nil {

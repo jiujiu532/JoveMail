@@ -20,7 +20,7 @@ func TestIdentityInstallCreatesOnlyOneRoot(t *testing.T) {
 		"admin_email": "admin@example.com", "admin_password": "password123",
 		"database_driver": "sqlite", "database_url": ":memory:",
 		"mail_hostname": "mail.example.com", "expected_mx": "mail.example.com",
-		"public_base_url": "http://localhost:3000",
+		"public_base_url": "http://localhost:3000", "business_timezone": "Asia/Shanghai",
 	}
 	if res := perform(router, http.MethodPost, "/api/install", input, nil); res.Code != http.StatusOK {
 		t.Fatalf("install = %d", res.Code)

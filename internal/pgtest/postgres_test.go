@@ -81,17 +81,23 @@ func TestPostgresInstallAndReopen(t *testing.T) {
 		conn := connectPostgres(t, name)
 		requirePG(t, db.AutoMigrate(conn))
 		var applied int
-		requirePG(t, conn.Raw("SELECT COUNT(DISTINCT version) FROM schema_migrations WHERE version BETWEEN 1 AND 25").Scan(&applied).Error)
-		if applied != 25 {
-			t.Fatalf("pass %d: applied %d of the first 25 migrations", pass, applied)
+		requirePG(t, conn.Raw("SELECT COUNT(DISTINCT version) FROM schema_migrations WHERE version BETWEEN 1 AND 27").Scan(&applied).Error)
+		if applied != 27 {
+			t.Fatalf("pass %d: applied %d of the first 27 migrations", pass, applied)
 		}
 		var valid bool
 		requirePG(t, conn.Raw(`SELECT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = 'idx_messages_remote_provider_key'::regclass AND indisunique AND indisvalid AND indpred IS NOT NULL)
 			AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name='inbound_spool_items' AND column_name='reserved_bytes' AND is_nullable='NO')
 			AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name='users' AND column_name='authz_revision' AND is_nullable='NO' AND data_type='bigint' AND column_default IS NOT NULL)
-			AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 25 AND name = 'user_authz_revision')`).Scan(&valid).Error)
+			AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 25 AND name = 'user_authz_revision')
+			AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 26 AND name = 'settings_versions_and_history')
+			AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 27 AND name = 'site_calendar')
+			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='plan_config_history')
+			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='settings_config_histories')
+			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='site_calendar')
+			AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='calendar_job_runs')`).Scan(&valid).Error)
 		if !valid {
-			t.Fatalf("pass %d: missing partial index, spool reservation column, or user authz_revision bigint column/default", pass)
+			t.Fatalf("pass %d: missing partial index, spool reservation column, user authz_revision, 000026 history tables, or 000027 site_calendar tables", pass)
 		}
 		pool, err := conn.DB()
 		requirePG(t, err)

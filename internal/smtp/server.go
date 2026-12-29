@@ -11,6 +11,7 @@ import (
 	"jovemail/internal/config"
 	"jovemail/internal/domain"
 	"jovemail/internal/events"
+	"jovemail/internal/localday"
 	"jovemail/internal/ratelimit"
 
 	gosmtp "github.com/emersion/go-smtp"
@@ -19,12 +20,14 @@ import (
 )
 
 type Service struct {
-	Config    config.Config
-	DB        *gorm.DB
-	Resolver  domain.Resolver
-	Hub       *events.Hub
-	Ready     *atomic.Bool // 只表示本进程的 SMTP 监听状态。
-	MailStore interface {
+	Config           config.Config
+	DB               *gorm.DB
+	Resolver         domain.Resolver
+	Hub              *events.Hub
+	Calendar         *localday.Calendar
+	CalendarProvider func() *localday.Calendar
+	Ready            *atomic.Bool // 只表示本进程的 SMTP 监听状态。
+	MailStore        interface {
 		StoreEML(messageID string, raw []byte) (string, error)
 	}
 }

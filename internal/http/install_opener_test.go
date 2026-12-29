@@ -28,8 +28,9 @@ func TestInstallSameDatabaseInitializesBillingOpener(t *testing.T) {
 		},
 	}
 	response := perform(NewRouter(h), http.MethodPost, "/api/install", map[string]string{
-		"admin_email":    "owner@example.test",
-		"admin_password": rand.Text(),
+		"admin_email":       "owner@example.test",
+		"admin_password":    rand.Text(),
+		"business_timezone": "Asia/Shanghai",
 	}, nil)
 	if response.Code != http.StatusOK {
 		t.Fatalf("install status = %d, want 200", response.Code)

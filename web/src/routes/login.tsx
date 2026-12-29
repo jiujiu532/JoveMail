@@ -65,7 +65,7 @@ export function AuthRouteView({ mode }: { mode: 'login' | 'register' }) {
         initialMode={mode}
         onDone={() => {
           pendingRedirectRef.current = safeRedirect ?? '/app/dashboard';
-          void runtime.refreshAuth();
+          void Promise.all([runtime.refreshAuth(), runtime.refreshInstall()]);
         }}
       />
     </PublicRouteSuspense>

@@ -104,12 +104,14 @@ func (h *Handler) purchaseAdvancedCatalog(c *gin.Context) {
 		return
 	}
 	var assignments []models.RemotePoolAssignment
+	cal := h.calendar()
+	now := h.now()
 	txErr := h.DB.Transaction(func(tx *gorm.DB) error {
 		order := billing.RentalOrder{
 			UserID: user.ID, Family: input.Family, Count: input.Count, RequestID: input.RequestID,
 			ExpectedCents: input.ExpectedCents, ExpectedHours: input.ExpectedHours, LeaseForNewOrder: input.rentalLease,
 		}
-		rows, err := billing.RentInventory(tx, order, func(lease time.Duration) ([]models.RemotePoolAssignment, error) {
+		rows, err := billing.RentInventoryAt(appdb.WithCalendar(tx, cal), order, now, func(lease time.Duration) ([]models.RemotePoolAssignment, error) {
 			return remotepool.NewService(tx).AssignManyFor(user.ID, input.Family, input.Count, lease)
 		})
 		if err != nil {

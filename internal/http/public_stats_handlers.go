@@ -7,6 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	appdb "jovemail/internal/db"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 )
 
@@ -25,24 +27,36 @@ func (h *Handler) publicStats(c *gin.Context) {
 }
 
 func (h *Handler) lookupPublicStatsCache() (gin.H, bool) {
+	now := h.now()
 	h.publicStatsMu.Lock()
 	defer h.publicStatsMu.Unlock()
-	if h.publicStatsCached == nil || time.Since(h.publicStatsCachedAt) >= publicStatsTTL {
+	if h.publicStatsCached == nil || now.Before(h.publicStatsCachedAt) || now.Sub(h.publicStatsCachedAt) >= publicStatsTTL {
 		return nil, false
 	}
 	return h.publicStatsCached, true
 }
 
 func (h *Handler) storePublicStatsCache(data gin.H) {
+	now := h.now()
 	h.publicStatsMu.Lock()
 	h.publicStatsCached = data
-	h.publicStatsCachedAt = time.Now()
+	h.publicStatsCachedAt = now
 	h.publicStatsMu.Unlock()
 }
 
 func (h *Handler) computePublicStats() gin.H {
-	now := time.Now()
-	today := startOfDay(now)
+	now := h.now()
+	calStatus, confirmedCal, _, _ := h.siteCalendarState()
+	cal := confirmedCal
+	businessTZ := ""
+	if calStatus == "confirmed" && cal != nil {
+		businessTZ = cal.Name()
+	} else {
+		cal = h.calendar()
+	}
+	today, _ := cal.DayBounds(now)
+	todayKey := cal.DayKey(now)
+	todayCond, todayArg := appdb.TimestampAtOrAfterExpr(h.DB, "created_at", today)
 
 	var users, domains, verifiedDomains, mailboxes, apiCallsToday, publicDomains int64
 	h.DB.Model(&models.User{}).Where("enabled = ?", true).Count(&users)
@@ -50,7 +64,7 @@ func (h *Handler) computePublicStats() gin.H {
 	h.DB.Model(&models.Domain{}).Where("mx_verified = ?", true).Count(&verifiedDomains)
 	h.DB.Model(&models.Domain{}).Where("mode = ?", models.DomainModePublic).Count(&publicDomains)
 	h.DB.Model(&models.Mailbox{}).Count(&mailboxes)
-	h.DB.Model(&models.APIUsageLog{}).Where("created_at >= ?", today).Count(&apiCallsToday)
+	h.DB.Model(&models.APIUsageLog{}).Where(todayCond, todayArg).Count(&apiCallsToday)
 
 	// 第一方总量：历史走日表 SUM，今日走 live COUNT。
 	// 不复用 adminMessageCountBefore：那条路径会对历史 messages 再扫一遍全表 COUNT。
@@ -59,16 +73,17 @@ func (h *Handler) computePublicStats() gin.H {
 	if h.DB.Migrator().HasTable(&models.MessageDailyStat{}) {
 		h.DB.Model(&models.MessageDailyStat{}).
 			Select("COALESCE(SUM(message_count), 0)").
-			Where("day < ?", today.Format("2006-01-02")).
+			Where("day < ?", todayKey).
 			Scan(&messages)
 	}
 	var todayLive int64
 	h.DB.Unscoped().Model(&models.Message{}).
-		Where("remote_connection_id IS NULL AND created_at >= ?", today).
+		Where("remote_connection_id IS NULL AND "+todayCond, todayArg).
 		Count(&todayLive)
 	messages += todayLive
 
 	return gin.H{
+		"business_timezone":  businessTZ,
 		"users":              users,
 		"domains":            domains,
 		"verified_domains":   verifiedDomains,
@@ -76,33 +91,36 @@ func (h *Handler) computePublicStats() gin.H {
 		"mailboxes":          mailboxes,
 		"messages":           messages,
 		"api_calls_today":    apiCallsToday,
-		"hourly_mailboxes":   h.publicStatsHourlyMailboxes(now, today),
-		"series_7d":          h.publicStatsSeries7d(today),
+		"hourly_mailboxes":   h.publicStatsHourlyMailboxes(cal, now, today),
+		"series_7d":          h.publicStatsSeries7d(cal, today),
 		"top_public_domains": h.publicStatsTopPublicDomains(today),
 	}
 }
 
-func (h *Handler) publicStatsHourlyMailboxes(now, today time.Time) []int64 {
-	currentHour := now.Hour()
-	end := today.Add(time.Duration(currentHour+1) * time.Hour)
-	if end.After(now) {
-		end = now
-	}
-	return bucketTimesByHour(h.pluckCreatedAt(&models.Mailbox{}, "created_at >= ? AND created_at < ?", today, end), today, currentHour)
+// publicStatsHourlyMailboxes 按站点业务时区自然日与壁钟小时分桶：
+// 绝不以 today + (hour+1)*time.Hour 构造上界，避免在 23h 春跳日越界到次日或 25h 秋拨日漏掉末尾 1 小时；
+// 使用闭区间 [today, now] 避免在 PostgreSQL 微秒精度列上因 +1ns 截断漏计当前时刻记录。
+func (h *Handler) publicStatsHourlyMailboxes(cal *localday.Calendar, now, today time.Time) []int64 {
+	nowLocal := now.In(cal.Location())
+	currentHour := nowLocal.Hour()
+	cond, args := appdb.TimestampInclusiveEndRangeExpr(h.DB, "created_at", today, now)
+	return bucketTimesByHour(h.pluckCreatedAt(&models.Mailbox{}, cond, args...), cal, cal.DayKey(now), currentHour)
 }
 
-func (h *Handler) publicStatsSeries7d(today time.Time) gin.H {
+func (h *Handler) publicStatsSeries7d(cal *localday.Calendar, today time.Time) gin.H {
 	days := make([]string, 7)
-	earliest := today.AddDate(0, 0, -6)
-	end := today.AddDate(0, 0, 1)
+	earliest := cal.AddDayStarts(today, -6)
+	end := cal.AddDayStarts(today, 1)
 	for i := 0; i < 7; i++ {
-		days[i] = earliest.AddDate(0, 0, i).Format("2006-01-02")
+		days[i] = cal.DayKey(cal.AddDayStarts(earliest, i))
 	}
+	rangeCond, rangeArgs := appdb.TimestampRangeExpr(h.DB, "created_at", earliest, end)
+	userArgs := append([]any{true}, rangeArgs...)
 	return gin.H{
 		"days":      days,
-		"mailboxes": bucketTimesByLocalDay(h.pluckCreatedAt(&models.Mailbox{}, "created_at >= ? AND created_at < ?", earliest, end), earliest, 7),
-		"api_calls": bucketTimesByLocalDay(h.pluckCreatedAt(&models.APIUsageLog{}, "created_at >= ? AND created_at < ?", earliest, end), earliest, 7),
-		"users":     bucketTimesByLocalDay(h.pluckCreatedAt(&models.User{}, "enabled = ? AND created_at >= ? AND created_at < ?", true, earliest, end), earliest, 7),
+		"mailboxes": bucketTimesByCalendarDay(h.pluckCreatedAt(&models.Mailbox{}, rangeCond, rangeArgs...), cal, earliest, 7),
+		"api_calls": bucketTimesByCalendarDay(h.pluckCreatedAt(&models.APIUsageLog{}, rangeCond, rangeArgs...), cal, earliest, 7),
+		"users":     bucketTimesByCalendarDay(h.pluckCreatedAt(&models.User{}, "enabled = ? AND "+rangeCond, userArgs...), cal, earliest, 7),
 	}
 }
 
@@ -113,8 +131,9 @@ func (h *Handler) publicStatsTopPublicDomains(today time.Time) []gin.H {
 		Today  int64
 	}
 	var rows []scored
+	todayCond, todayArg := appdb.TimestampAtOrAfterExpr(h.DB, "mailboxes.created_at", today)
 	h.DB.Model(&models.Mailbox{}).
-		Select("domains.domain AS domain, COUNT(*) AS total, SUM(CASE WHEN mailboxes.created_at >= ? THEN 1 ELSE 0 END) AS today", today).
+		Select("domains.domain AS domain, COUNT(*) AS total, SUM(CASE WHEN "+todayCond+" THEN 1 ELSE 0 END) AS today", todayArg).
 		Joins("JOIN domains ON domains.id = mailboxes.domain_id").
 		Where("domains.mode = ?", models.DomainModePublic).
 		Group("domains.id, domains.domain").
@@ -145,18 +164,16 @@ func (h *Handler) pluckCreatedAt(model any, query string, args ...any) []time.Ti
 	return times
 }
 
-func bucketTimesByHour(times []time.Time, today time.Time, currentHour int) []int64 {
+func bucketTimesByHour(times []time.Time, cal *localday.Calendar, todayKey string, currentHour int) []int64 {
 	hourly := make([]int64, 24)
-	loc := today.Location()
-	year, month, day := today.Date()
+	loc := cal.Location()
 	for _, t := range times {
 		local := t.In(loc)
-		y, m, d := local.Date()
-		if y != year || m != month || d != day {
+		if local.Format("2006-01-02") != todayKey {
 			continue
 		}
 		hour := local.Hour()
-		if hour > currentHour {
+		if hour < 0 || hour >= 24 || hour > currentHour {
 			continue
 		}
 		hourly[hour]++
@@ -164,15 +181,14 @@ func bucketTimesByHour(times []time.Time, today time.Time, currentHour int) []in
 	return hourly
 }
 
-func bucketTimesByLocalDay(times []time.Time, earliest time.Time, days int) []int64 {
+func bucketTimesByCalendarDay(times []time.Time, cal *localday.Calendar, earliest time.Time, days int) []int64 {
 	out := make([]int64, days)
 	index := make(map[string]int, days)
 	for i := 0; i < days; i++ {
-		index[earliest.AddDate(0, 0, i).Format("2006-01-02")] = i
+		index[cal.DayKey(cal.AddDayStarts(earliest, i))] = i
 	}
-	loc := earliest.Location()
 	for _, t := range times {
-		if i, ok := index[t.In(loc).Format("2006-01-02")]; ok {
+		if i, ok := index[cal.DayKey(t)]; ok {
 			out[i]++
 		}
 	}

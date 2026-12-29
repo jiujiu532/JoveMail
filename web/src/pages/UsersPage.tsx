@@ -16,6 +16,7 @@ import { ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, InfoTi
 import type { DataTableColumn } from '../components/shared';
 import { Switch } from '../components/ui';
 import { AdminPermissionsDialog } from '../features/admin/components/AdminPermissionsDialog';
+import { SiteTimezoneReadonlyCard } from '../features/admin/components/SiteTimezoneReadonlyCard';
 import { isSiteRoot } from '../features/admin/permissions';
 import { CreateUserDialog } from './CreateUserDialog';
 import { EditUserDialog } from './EditUserDialog';
@@ -430,6 +431,13 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
               <p className="field-error quota-settings-error" role="alert">{quotaValidationError}</p>
             )}
           </fieldset>}
+          {quotaSettings.data && (
+            <SiteTimezoneReadonlyCard
+              businessTimezone={quotaSettings.data.business_timezone}
+              calendarSource={quotaSettings.data.calendar_source}
+              confirmedAt={quotaSettings.data.calendar_confirmed_at}
+            />
+          )}
         </section>}
 
         <section

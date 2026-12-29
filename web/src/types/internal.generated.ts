@@ -784,8 +784,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 读取全局配额与引导设置
-         * @description 返回全局策略与并发版本号 version，已退役的 user_daily_public_mailbox_limit 恒为 0。
+         * 读取全局配额与引导设置（含只读站点业务时区）
+         * @description 返回全局策略、并发版本号 version 及组合后的只读 business_timezone / calendar_source / calendar_confirmed_at 字段，已退役的 user_daily_public_mailbox_limit 恒为 0。
          */
         get: operations["adminQuotaSettings"];
         put?: never;
@@ -794,8 +794,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 更新全局配额与引导设置
-         * @description 必须携带 expected_version；拒绝非零已退役公开域日限；冲突返回 409 VERSION_CONFLICT。
+         * 更新全局配额与引导设置（拒绝任意时区字段写入）
+         * @description 必须携带 expected_version；拒绝非零已退役公开域日限与任意时区/未知字段（400 零写入）；版本冲突返回 409 VERSION_CONFLICT。
          */
         patch: operations["adminPatchQuotaSettings"];
         trace?: never;
@@ -1044,6 +1044,26 @@ export interface paths {
         put?: never;
         /** 撤销分享链接 */
         post: operations["adminRevokeShareLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/site-calendar/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 旧站升级一次性确认站点业务时区（站长专属）
+         * @description 仅在旧站升级且 site_calendar 尚未确认时允许站长一次性写入合法规范 IANA 时区；已确认后再次调用一律返回 409。
+         */
+        post: operations["adminConfirmSiteCalendar"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1868,6 +1888,11 @@ export interface components {
             warning: number;
         };
         AdminQuotaSettings: {
+            /** @description 站点业务时区（只读，禁止通过全局配额设置接口修改）。 */
+            readonly business_timezone: string;
+            /** Format: date-time */
+            calendar_confirmed_at?: string | null;
+            readonly calendar_source?: string;
             /** Format: date-time */
             created_at?: string;
             enable_user_onboarding: boolean;
@@ -2053,6 +2078,9 @@ export interface components {
             total_pages: number;
         };
         AuthMeData: {
+            business_timezone?: string;
+            /** @enum {string} */
+            calendar_status?: "uninstalled" | "confirmed" | "needs_confirmation" | "invalid";
             installed: boolean;
             user: components["schemas"]["AdminUser"];
         };
@@ -2469,6 +2497,13 @@ export interface components {
             error: string | null;
             success: boolean;
         };
+        EnvelopeSiteCalendarConfirm: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["SiteCalendarConfirmData"];
+            error: string | null;
+            success: boolean;
+        };
         EnvelopeVersionCheck: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -2567,6 +2602,20 @@ export interface components {
             latest: {
                 [key: string]: unknown;
             };
+        };
+        SiteCalendarConfirmData: {
+            business_timezone: string;
+            /** @enum {string} */
+            calendar_status: "confirmed";
+            /** Format: date-time */
+            confirmed_at: string;
+            rules_build: string;
+            /** @enum {string} */
+            source: "install" | "upgrade_auto" | "upgrade_confirm" | "cli";
+        };
+        SiteCalendarConfirmRequest: {
+            /** @description 合法规范 IANA 时区标识，例如 Asia/Shanghai、America/New_York 或 UTC；拒绝 Local、缩写与纯偏移。 */
+            business_timezone: string;
         };
         UserAuthorizationRequest: {
             /** @description 完整目标权限集合（去重）；降级为 user 时必须为空数组。 */
@@ -7614,6 +7663,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminConfirmSiteCalendar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteCalendarConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeSiteCalendarConfirm"];
                 };
             };
             /** @description 请求参数错误 */

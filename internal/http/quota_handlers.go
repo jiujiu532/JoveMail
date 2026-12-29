@@ -21,7 +21,7 @@ func (h *Handler) quotaUsage(c *gin.Context) {
 		fail(c, http.StatusForbidden, "api key must be bound to an active user")
 		return
 	}
-	items, err := quota.UsageSnapshot(h.DB, ownerID)
+	items, err := quota.UsageSnapshotWithCalendar(h.DB, h.calendar(), ownerID, h.now())
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return

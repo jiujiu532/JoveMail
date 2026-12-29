@@ -36,6 +36,10 @@ func t07SettingsRouter(t *testing.T, db *gorm.DB) (*Handler, http.Handler, map[s
 		t.Fatal(err)
 	}
 	createInstalledAdmin(t, db)
+	cal, _, err := appdb.LoadSiteCalendar(db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := &Handler{
 		Config: config.Config{
 			DevMode:             false,
@@ -47,14 +51,15 @@ func t07SettingsRouter(t *testing.T, db *gorm.DB) (*Handler, http.Handler, map[s
 			FrontendDist:        t.TempDir(),
 		},
 		DB:          db,
-		APIKeys:     auth.APIKeyService{DB: db},
+		APIKeys:     auth.APIKeyService{DB: db, Calendar: cal},
 		Sessions:    auth.NewSessionService("t07-session-secret-0123456789", db),
 		Secrets:     ciph,
-		RateLimiter: ratelimit.New(),
+		RateLimiter: ratelimit.NewWithOptions(ratelimit.Options{}),
 	}
+	h.SetCalendar(cal)
 	rawRouter := NewRouter(h)
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.RateLimiter = ratelimit.New()
+		h.RateLimiter = ratelimit.NewWithOptions(ratelimit.Options{})
 		rawRouter.ServeHTTP(w, r)
 	})
 	headers := adminLoginHeaders(t, router)
@@ -979,8 +984,9 @@ func TestT07GeneratedInternalClientAgainstRealHandler(t *testing.T) {
 	}
 
 	db := httpTestDB(t)
-	_, router, headers := t07SettingsRouter(t, db)
-	srv := httptest.NewServer(router)
+	h, _, headers := t07SettingsRouter(t, db)
+	// httptest.NewServer 并发服务请求，直接挂载 NewRouter(h) 避免重置 h.RateLimiter 引发 -race 竞争。
+	srv := httptest.NewServer(NewRouter(h))
 	defer srv.Close()
 
 	cmd := exec.CommandContext(

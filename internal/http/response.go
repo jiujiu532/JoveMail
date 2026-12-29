@@ -193,7 +193,8 @@ func usage(c *gin.Context) map[string]string {
 		return nil
 	}
 	key, _ := value.(*models.APIKey)
-	values := auth.UsageFor(key)
+	cal, now := siteCalendarFromContext(c)
+	values := auth.UsageForWithCalendar(key, cal, now)
 	if len(values) == 0 {
 		return nil
 	}

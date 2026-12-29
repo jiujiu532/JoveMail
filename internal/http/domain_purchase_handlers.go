@@ -155,12 +155,14 @@ func (h *Handler) purchaseDomainCatalog(c *gin.Context) {
 		return target.Domain.ID, nil
 	}
 	var items []domainPurchaseItemDTO
+	cal := h.calendar()
+	now := h.now()
 	txErr := h.DB.Transaction(func(tx *gorm.DB) error {
-		ids, err := billing.BuyDomain(tx, order, func() ([]uint, error) {
+		ids, err := billing.BuyDomainWithCalendar(tx, cal, order, now, func() ([]uint, error) {
 			// 新单通过站点与账号限制后才换算期限、按实际交付量扩容。
 			var expiresAt *time.Time
 			if input.TTLHours > 0 {
-				t := time.Now().UTC().Add(time.Duration(input.TTLHours) * time.Hour)
+				t := now.UTC().Add(time.Duration(input.TTLHours) * time.Hour)
 				expiresAt = &t
 			}
 			var ids []uint

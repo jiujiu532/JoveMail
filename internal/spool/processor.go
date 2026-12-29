@@ -11,6 +11,7 @@ import (
 	appdb "jovemail/internal/db"
 	"jovemail/internal/events"
 	"jovemail/internal/extractor"
+	"jovemail/internal/localday"
 	mailparser "jovemail/internal/mail"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
@@ -30,6 +31,7 @@ type Processor struct {
 	DB        *gorm.DB
 	Store     MailStore
 	Hub       *events.Hub
+	Calendar  *localday.Calendar
 	Retention time.Duration
 	// EnqueueWebhook if set is called after message create inside transaction.
 	EnqueueWebhook func(tx *gorm.DB, msg models.Message) error
@@ -254,7 +256,11 @@ func (p *Processor) materialize(db *gorm.DB, item *models.InboundSpoolItem) erro
 		if err := models.RecordDeliveryEvidence(evidence, msg); err != nil {
 			return err
 		}
-		if err := appdb.IncrementMessageDailyStat(tx, msg.CreatedAt, 1); err != nil {
+		cal, calErr := appdb.ResolveSiteCalendarOrLegacy(tx, p.Calendar)
+		if calErr != nil {
+			return calErr
+		}
+		if err := appdb.IncrementMessageDailyStat(tx, cal, msg.CreatedAt, 1); err != nil {
 			return err
 		}
 		if err := createAttachments(tx, msg.ID, parsed.Attachments, storageKeys); err != nil {

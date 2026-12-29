@@ -4,7 +4,9 @@ import (
 	"errors"
 	"time"
 
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
+	"jovemail/internal/sitecal"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -55,13 +57,11 @@ func (terms membershipTerms) add(id uint, until *time.Time, now time.Time) {
 	}
 }
 
-// SQLite 存储的时间文本可能混用 UTC 与站点偏移，需先转为同一时间轴比较。
+// SQLite 存储的时间文本可能混用 UTC 与站点偏移，需按跨方言精确 UTC 时间轴比较。
 // 列名只使用下方固定的模型字段。
-func activeUntil(db *gorm.DB, column string) string {
-	if db.Name() == "sqlite" {
-		return "(" + column + " IS NULL OR julianday(" + column + ") > julianday(?))"
-	}
-	return "(" + column + " IS NULL OR " + column + " > ?)"
+func activeUntilExpr(db *gorm.DB, column string, now time.Time) (string, any) {
+	cond, arg := sitecal.TimestampAfterExpr(db, column, now)
+	return "(" + column + " IS NULL OR " + cond + ")", arg
 }
 
 func activeTermsForUsers(db *gorm.DB, users []models.User, now time.Time) (map[uint]membershipTerms, error) {
@@ -78,8 +78,9 @@ func activeTermsForUsers(db *gorm.DB, users []models.User, now time.Time) (map[u
 		return terms, nil
 	}
 	if db.Migrator().HasTable(&models.UserPlanGrant{}) {
+		cond, arg := activeUntilExpr(db, "expires_at", now)
 		var grants []models.UserPlanGrant
-		if err := db.Where("user_id IN ? AND "+activeUntil(db, "expires_at"), ids, now).Find(&grants).Error; err != nil {
+		if err := db.Where("user_id IN ? AND "+cond, ids, arg).Find(&grants).Error; err != nil {
 			return nil, err
 		}
 		for _, g := range grants {
@@ -87,8 +88,9 @@ func activeTermsForUsers(db *gorm.DB, users []models.User, now time.Time) (map[u
 		}
 	}
 	if db.Migrator().HasTable(&models.DonateRewardGrant{}) {
+		cond, arg := activeUntilExpr(db, "expires_at", now)
 		var grants []models.DonateRewardGrant
-		if err := db.Where("user_id IN ? AND kind = ? AND "+activeUntil(db, "expires_at"), ids, models.DonateRewardKindPlan, now).Find(&grants).Error; err != nil {
+		if err := db.Where("user_id IN ? AND kind = ? AND "+cond, ids, models.DonateRewardKindPlan, arg).Find(&grants).Error; err != nil {
 			return nil, err
 		}
 		for _, g := range grants {
@@ -205,23 +207,35 @@ func (plans MembershipCatalog) FilterUsersAt(db *gorm.DB, id uint, now time.Time
 		}
 	}
 	// COALESCE 防止未指派时 NOT(NULL OR false) 排除本应回落的用户。
-	active := `COALESCE(users.plan_id,0) IN ? AND ` + activeUntil(db, "users.plan_expires_at") + `
- OR EXISTS (SELECT 1 FROM user_plan_grants g WHERE g.user_id=users.id AND g.plan_id IN ? AND ` + activeUntil(db, "g.expires_at") + `)
- OR EXISTS (SELECT 1 FROM donate_reward_grants r WHERE r.user_id=users.id AND r.kind=? AND r.plan_id IN ? AND ` + activeUntil(db, "r.expires_at") + `)`
+	userCond, userArg := activeUntilExpr(db, "users.plan_expires_at", now)
+	grantCond, grantArg := activeUntilExpr(db, "g.expires_at", now)
+	donateCond, donateArg := activeUntilExpr(db, "r.expires_at", now)
+	active := `COALESCE(users.plan_id,0) IN ? AND ` + userCond + `
+ OR EXISTS (SELECT 1 FROM user_plan_grants g WHERE g.user_id=users.id AND g.plan_id IN ? AND ` + grantCond + `)
+ OR EXISTS (SELECT 1 FROM donate_reward_grants r WHERE r.user_id=users.id AND r.kind=? AND r.plan_id IN ? AND ` + donateCond + `)`
 	if target.Code != models.PlanCodeFree {
 		ids := []uint{id}
-		db = db.Where("("+active+")", ids, now, ids, now, models.DonateRewardKindPlan, ids, now)
+		db = db.Where("("+active+")", ids, userArg, ids, grantArg, models.DonateRewardKindPlan, ids, donateArg)
 	}
 	if len(higher) > 0 {
-		db = db.Where("NOT ("+active+")", higher, now, higher, now, models.DonateRewardKindPlan, higher, now)
+		db = db.Where("NOT ("+active+")", higher, userArg, higher, grantArg, models.DonateRewardKindPlan, higher, donateArg)
 	}
 	return db
 }
 
 // ExtendMembership 共用一份同档时钟。调用方在同一事务内保证本次授予编号唯一。
 func ExtendMembership(tx *gorm.DB, userID, planID uint, days int64, cdkID *uint, now time.Time) (*time.Time, error) {
+	return ExtendMembershipWithCalendar(tx, nil, userID, planID, days, cdkID, now)
+}
+
+// ExtendMembershipWithCalendar 在站点业务时区内按自然日历天续期会员，跨迁机不偏移。
+func ExtendMembershipWithCalendar(tx *gorm.DB, cal *localday.Calendar, userID, planID uint, days int64, cdkID *uint, now time.Time) (*time.Time, error) {
 	if planID == 0 || days < 0 || days > 365000 {
 		return nil, errors.New("invalid membership duration or plan")
+	}
+	resolved, err := resolveCalendar(tx, cal)
+	if err != nil {
+		return nil, err
 	}
 	user, err := BilledUser(tx, userID)
 	if err != nil {
@@ -245,7 +259,7 @@ func ExtendMembership(tx *gorm.DB, userID, planID uint, days int64, cdkID *uint,
 		if prev != nil {
 			base = *prev
 		}
-		next := base.AddDate(0, 0, int(days))
+		next := resolved.AddCalendarDays(base, int(days))
 		if next.Year() > 9999 {
 			return nil, errors.New("membership expiry out of range")
 		}

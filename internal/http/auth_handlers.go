@@ -23,6 +23,7 @@ import (
 	"jovemail/internal/config"
 	appdb "jovemail/internal/db"
 	appdomain "jovemail/internal/domain"
+	"jovemail/internal/localday"
 	"jovemail/internal/mailer"
 	"jovemail/internal/models"
 	"jovemail/internal/secret"
@@ -42,15 +43,27 @@ const (
 
 func (h *Handler) installStatus(c *gin.Context) {
 	installed := h.isInstalled()
+	calStatus, cal, _, _ := h.siteCalendarState()
 
 	// Stats are public; always query so the landing page shows real numbers.
+	// 仅在站点业务时区已确认后才计算今日调用量，未确认态绝不按宿主 time.Local 误算。
 	var apiUsageToday, registeredUsers, hostedDomains int64
-	h.DB.Model(&models.APIUsageLog{}).Where("created_at >= ?", startOfDay(time.Now())).Count(&apiUsageToday)
+	if calStatus == "confirmed" && cal != nil {
+		todayStart, _ := cal.DayBounds(h.now())
+		cond, arg := appdb.TimestampAtOrAfterExpr(h.DB, "created_at", todayStart)
+		h.DB.Model(&models.APIUsageLog{}).Where(cond, arg).Count(&apiUsageToday)
+	}
 	h.DB.Model(&models.User{}).Count(&registeredUsers)
 	h.DB.Model(&models.Domain{}).Count(&hostedDomains)
 
+	businessTimezone := ""
+	if calStatus == "confirmed" && cal != nil {
+		businessTimezone = cal.Name()
+	}
 	resp := gin.H{
 		"installed":            installed,
+		"calendar_status":      calStatus,
+		"business_timezone":    businessTimezone,
 		"site_api_calls_today": apiUsageToday,
 		"registered_users":     registeredUsers,
 		"hosted_domains":       hostedDomains,
@@ -63,9 +76,11 @@ func (h *Handler) installStatus(c *gin.Context) {
 		"public_base_url": h.Config.PublicBaseURL,
 	}
 
-	// 仅在未安装阶段或站长会话下暴露内部部署与数据库配置详情。
+	// 仅在未安装阶段或站长会话下暴露内部部署、建议宿主时区与数据库配置详情。
 	user := currentUser(c)
 	if !installed || user.IsSiteRoot() {
+		suggestedTZ, _ := localday.SuggestHostTimezone()
+		resp["suggested_timezone"] = suggestedTZ
 		resp["config"].(gin.H)["http_addr"] = h.Config.HTTPAddr
 		resp["config"].(gin.H)["smtp_addr"] = h.Config.SMTPAddr
 		resp["config"].(gin.H)["database_driver"] = h.Config.DatabaseDriver
@@ -140,6 +155,9 @@ func (h *Handler) install(c *gin.Context) {
 		Email: adminEmail, Nickname: oauthNickname("", adminEmail), PasswordHash: hash,
 		EmailVerified: true, Role: models.UserRoleAdmin, Enabled: true, IsRoot: true,
 	}
+	var confirmedCal *localday.Calendar
+	var confirmedCalRow *models.SiteCalendar
+	installAt := h.now()
 	err = targetDB.Transaction(func(tx *gorm.DB) error {
 		var count int64
 		if err := tx.Model(&models.User{}).Count(&count).Error; err != nil {
@@ -148,13 +166,26 @@ func (h *Handler) install(c *gin.Context) {
 		if count != 0 {
 			return httpStatusError{Status: http.StatusConflict, Message: "installation requires an empty user table"}
 		}
-		// 唯一部分索引裁定跨进程竞争，写配置失败则回滚首个账号。
+		// 唯一部分索引裁定跨进程竞争，写配置失败则回滚首个账号与站点日历。
 		if err := tx.Create(&root).Error; err != nil {
 			if isUniqueConstraintError(err) {
 				return httpStatusError{Status: http.StatusConflict, Message: "already installed"}
 			}
 			return err
 		}
+		rootID := root.ID
+		cal, calRow, calErr := appdb.ConfirmSiteCalendar(tx, input.BusinessTimezone, &rootID, models.SiteCalendarSourceInstall, installAt)
+		if calErr != nil {
+			if errors.Is(calErr, appdb.ErrSiteCalendarAlreadyConfirmed) {
+				return httpStatusError{Status: http.StatusConflict, Message: "already installed"}
+			}
+			if errors.Is(calErr, localday.ErrInvalidTimezone) {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "valid canonical IANA business_timezone is required"}
+			}
+			return calErr
+		}
+		confirmedCal = cal
+		confirmedCalRow = calRow
 		return writeEnvFile(h.Config.EnvPath, buildEnvFileContent(input))
 	})
 	if err != nil {
@@ -181,9 +212,19 @@ func (h *Handler) install(c *gin.Context) {
 				}
 			}
 		}
+		if err := h.activateConfirmedCalendar(confirmedCal, confirmedCalRow); err != nil {
+			fail(c, http.StatusInternalServerError, "site installed but failed to activate business calendar")
+			return
+		}
+	}
+	businessTZ := ""
+	if confirmedCal != nil {
+		businessTZ = confirmedCal.Name()
 	}
 	response := gin.H{
 		"installed":          true,
+		"calendar_status":    "confirmed",
+		"business_timezone":  businessTZ,
 		"restart_required":   restartRequired,
 		"env_written":        true,
 		"env_error":          "",
@@ -755,8 +796,13 @@ func (h *Handler) logout(c *gin.Context) {
 }
 
 func (h *Handler) me(c *gin.Context) {
+	calStatus, cal, _, _ := h.siteCalendarState()
+	businessTZ := ""
+	if calStatus == "confirmed" && cal != nil {
+		businessTZ = cal.Name()
+	}
 	if !h.isInstalled() {
-		ok(c, gin.H{"installed": false, "user": nil})
+		ok(c, gin.H{"installed": false, "user": nil, "calendar_status": calStatus, "business_timezone": businessTZ})
 		return
 	}
 	user := currentUser(c)
@@ -764,7 +810,12 @@ func (h *Handler) me(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, "login required")
 		return
 	}
-	ok(c, gin.H{"installed": true, "user": h.userWithMembership(*user)})
+	ok(c, gin.H{
+		"installed":         true,
+		"user":              h.userWithMembership(*user),
+		"calendar_status":   calStatus,
+		"business_timezone": businessTZ,
+	})
 }
 
 func (h *Handler) loginSettings(c *gin.Context) {
@@ -849,6 +900,7 @@ type installInput struct {
 	InboxTokenSecret    string `json:"inbox_token_secret"`
 	SessionSecret       string `json:"session_secret"`
 	SecretEncryptionKey string `json:"secret_encryption_key"`
+	BusinessTimezone    string `json:"business_timezone"`
 	DevMode             bool   `json:"dev_mode"`
 }
 
@@ -977,6 +1029,9 @@ func (i installInput) validate() error {
 	}
 	if strings.TrimSpace(i.PublicBaseURL) == "" || strings.TrimSpace(i.MailHostname) == "" || strings.TrimSpace(i.ExpectedMX) == "" {
 		return fmt.Errorf("public base url, mail hostname and expected mx are required")
+	}
+	if _, err := localday.ParseTimezone(i.BusinessTimezone); err != nil {
+		return fmt.Errorf("valid canonical IANA business_timezone is required (for example Asia/Shanghai or UTC)")
 	}
 	return nil
 }

@@ -290,6 +290,8 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.SettingsConfigHistory{},
 		&models.FeedbackTicket{},
 		&models.FeedbackMessage{},
+		&models.SiteCalendar{},
+		&models.CalendarJobRun{},
 	); err != nil {
 		return err
 	}
@@ -326,12 +328,8 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := BackfillMessageOwnership(db); err != nil {
 		return err
 	}
-	if err := BackfillMessageDailyStats(db); err != nil {
-		return err
-	}
-	if err := BackfillMailboxCounters(db); err != nil {
-		return err
-	}
+	// 依赖站点业务日历的回填（BackfillMessageDailyStats / BackfillMailboxCounters）已拆出 AutoMigrate，
+	// 由启动流在确认并加载 site_calendar 后调用 RunCalendarBackfills 执行，避免异机迁机重启按新宿主 time.Local 写错桶。
 	if err := BackfillDomainFirstVerifiedAt(db); err != nil {
 		return err
 	}
@@ -692,7 +690,18 @@ func BackfillDomainFirstVerifiedAt(db *gorm.DB) error {
 		Update("first_verified_at", gorm.Expr("COALESCE(last_healthy_at, updated_at, created_at)")).Error
 }
 
-func BackfillMailboxCounters(db *gorm.DB) error {
+func BackfillMailboxCounters(db *gorm.DB, cal *localday.Calendar) error {
+	return BackfillMailboxCountersAt(db, cal, time.Now())
+}
+
+// BackfillMailboxCountersAt 按给定站点业务日历与时点回填域/用户邮箱计数及今日公共邮箱桶。
+func BackfillMailboxCountersAt(db *gorm.DB, cal *localday.Calendar, now time.Time) error {
+	if cal == nil {
+		return ErrSiteCalendarNotConfigured
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := backfillDomainMailboxCounters(tx); err != nil {
 			return err
@@ -700,7 +709,7 @@ func BackfillMailboxCounters(db *gorm.DB) error {
 		if err := backfillUserMailboxCounters(tx); err != nil {
 			return err
 		}
-		return backfillUserPublicMailboxToday(tx, time.Now())
+		return backfillUserPublicMailboxToday(tx, cal, now)
 	})
 }
 
@@ -761,15 +770,18 @@ func backfillUserMailboxCounters(db *gorm.DB) error {
 	return nil
 }
 
-func backfillUserPublicMailboxToday(db *gorm.DB, now time.Time) error {
-	// 日键与 startOfLocalDay / IncrementMessageDailyStat 统一使用本地日历日。
-	today := now.Local().Format("2006-01-02")
-	start := startOfLocalDay(now)
+func backfillUserPublicMailboxToday(db *gorm.DB, cal *localday.Calendar, now time.Time) error {
+	if cal == nil {
+		return ErrSiteCalendarNotConfigured
+	}
+	today := cal.DayKey(now)
+	start, _ := cal.DayBounds(now)
+	cond, arg := TimestampAtOrAfterExpr(db, "mailboxes.created_at", start)
 	var rows []mailboxCountRow
 	if err := db.Table("mailboxes").
 		Select("mailboxes.owner_id AS id, COUNT(*) AS count").
 		Joins("JOIN domains ON domains.id = mailboxes.domain_id").
-		Where("domains.mode = ? AND mailboxes.created_at >= ?", models.DomainModePublic, start).
+		Where("domains.mode = ? AND "+cond, models.DomainModePublic, arg).
 		Group("mailboxes.owner_id").
 		Scan(&rows).Error; err != nil {
 		return err
@@ -794,11 +806,14 @@ func startOfLocalDay(t time.Time) time.Time {
 	return localday.StartOf(t)
 }
 
-func IncrementMessageDailyStat(tx *gorm.DB, at time.Time, amount int64) error {
+func IncrementMessageDailyStat(tx *gorm.DB, cal *localday.Calendar, at time.Time, amount int64) error {
 	if amount <= 0 {
 		return nil
 	}
-	now := time.Now()
+	if cal == nil {
+		return ErrSiteCalendarNotConfigured
+	}
+	now := time.Now().UTC()
 	return tx.Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "day"}},
 		DoUpdates: clause.Assignments(map[string]interface{}{
@@ -806,14 +821,17 @@ func IncrementMessageDailyStat(tx *gorm.DB, at time.Time, amount int64) error {
 			"updated_at":    now,
 		}),
 	}).Create(&models.MessageDailyStat{
-		Day:          at.Local().Format("2006-01-02"),
+		Day:          cal.DayKey(at),
 		MessageCount: amount,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}).Error
 }
 
-func BackfillMessageDailyStats(db *gorm.DB) error {
+func BackfillMessageDailyStats(db *gorm.DB, cal *localday.Calendar) error {
+	if cal == nil {
+		return ErrSiteCalendarNotConfigured
+	}
 	ok, err := hasTableColumns(db, "messages", "created_at")
 	if err != nil || !ok {
 		return err
@@ -851,13 +869,13 @@ func BackfillMessageDailyStats(db *gorm.DB) error {
 		if createdAt.IsZero() {
 			continue
 		}
-		counts[createdAt.Local().Format("2006-01-02")]++
+		counts[cal.DayKey(createdAt)]++
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
 
-	now := time.Now()
+	now := time.Now().UTC()
 	for day, count := range counts {
 		if err := db.Clauses(clause.OnConflict{
 			Columns: []clause.Column{{Name: "day"}},

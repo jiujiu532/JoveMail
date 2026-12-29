@@ -10,8 +10,10 @@ import (
 	"jovemail/internal/domain"
 	"jovemail/internal/domainpool"
 	"jovemail/internal/events"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/scheduler"
+	"jovemail/internal/sitecal"
 
 	"gorm.io/gorm"
 )
@@ -23,9 +25,37 @@ type MXCheckJob struct {
 }
 
 func StartMXCheck(ctx context.Context, db *gorm.DB, checker domain.DNSChecker, hub *events.Hub) {
+	cal, _, err := sitecal.LoadSiteCalendar(db)
+	if err != nil {
+		slog.Warn("mx check daily scheduler skipped: site calendar not ready", "error", err)
+		return
+	}
+	StartMXCheckWithCalendar(ctx, db, checker, hub, cal)
+}
+
+// StartMXCheckWithCalendar 按已确认的站点业务日历每日 03:00 触发域名到期检查，
+// 并以 calendar_job_runs (job_kind, scope, period_key) 唯一约束防止 DST 重复小时或多实例重跑。
+func StartMXCheckWithCalendar(ctx context.Context, db *gorm.DB, checker domain.DNSChecker, hub *events.Hub, cal *localday.Calendar) {
+	if cal == nil {
+		return
+	}
 	job := &MXCheckJob{DB: db, Checker: checker, Hub: hub}
-	go scheduler.DailyAt(ctx, "mx-check-daily", 3, 0, true, func(taskCtx context.Context) {
-		job.run(taskCtx)
+	claimFn := func(taskCtx context.Context, periodKey string, now time.Time) (func(string), bool, error) {
+		run, claimed, err := sitecal.ClaimCalendarJobRun(db.WithContext(taskCtx), "mx-check-daily", "site", periodKey, now)
+		if err != nil || !claimed {
+			return nil, claimed, err
+		}
+		return func(status string) {
+			// 优雅停机（SIGTERM）时 taskCtx 可能已取消，必须使用独立超时上下文落库终态，防止记录卡死在 running。
+			finishCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if finErr := sitecal.FinishCalendarJobRun(db.WithContext(finishCtx), run.ID, status, time.Now()); finErr != nil {
+				slog.Warn("finish mx-check-daily calendar run failed", "run_id", run.ID, "error", finErr)
+			}
+		}, true, nil
+	}
+	go scheduler.DailyAtWithCalendarErr(ctx, "mx-check-daily", cal, localday.RealClock{}, 3, 0, true, claimFn, func(taskCtx context.Context) error {
+		return job.run(taskCtx)
 	})
 }
 
@@ -126,17 +156,17 @@ func createMXRetryExpiredNotification(db *gorm.DB, d models.Domain, message stri
 	}
 }
 
-func (j *MXCheckJob) run(ctx context.Context) {
+func (j *MXCheckJob) run(ctx context.Context) error {
 	slog.Info("mx check job starting")
 	var domains []models.Domain
 	if err := j.DB.Where("active = ?", true).Order("domain asc").Find(&domains).Error; err != nil {
 		slog.Error("mx check job failed to list domains", "error", err)
-		return
+		return err
 	}
 	for _, d := range domains {
 		select {
 		case <-ctx.Done():
-			return
+			return ctx.Err()
 		default:
 		}
 		// 日检只负责域名到期提醒，MX 和状态迁移由常规巡检统一处理。
@@ -153,11 +183,12 @@ func (j *MXCheckJob) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return
+			return ctx.Err()
 		case <-timer.C:
 		}
 	}
 	slog.Info("mx check job finished", "domains", len(domains))
+	return ctx.Err()
 }
 
 func (j *MXCheckJob) handleResult(d models.Domain, result domain.CheckResult) {

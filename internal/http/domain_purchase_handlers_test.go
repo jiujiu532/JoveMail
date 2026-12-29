@@ -11,6 +11,7 @@ import (
 	"jovemail/internal/billing"
 	"jovemail/internal/config"
 	appdb "jovemail/internal/db"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -39,6 +40,11 @@ func domainPurchaseTestHandler(t *testing.T, db *gorm.DB) (*Handler, http.Handle
 		DB:       db,
 		Sessions: auth.NewSessionService("test-session", db),
 		APIKeys:  auth.APIKeyService{DB: db},
+	}
+	if cal, _, err := appdb.LoadSiteCalendar(db); err == nil && cal != nil {
+		handler.SetCalendar(cal)
+	} else {
+		handler.SetCalendar(localday.SystemLocal())
 	}
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()

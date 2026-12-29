@@ -18,6 +18,7 @@ import (
 	"jovemail/internal/domain"
 	"jovemail/internal/emaildelivery"
 	"jovemail/internal/events"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/ratelimit"
 
@@ -57,6 +58,7 @@ func t06TestRouter(t *testing.T, db *gorm.DB) (*Handler, http.Handler) {
 	}
 	h.EmailWorker = emaildelivery.NewWorker(db, noopMailer{})
 	h.EmailWorker.OnSuccess = EmailDeliverySuccessCallback(cfg)
+	h.SetCalendar(localday.SystemLocal())
 	router := NewRouter(h)
 	// 多页遍历测试会连续触发 10+ 次请求，每次请求前重置限流桶避免命中默认 burst=5。
 	return h, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1002,8 +1004,9 @@ func TestT06AdminQuotaAlerts501SamplesSortFilterAndCompatGuards(t *testing.T) {
 	normalUser := t06SeedUserWithPerms(t, db, "normal-alerts@example.test", models.UserRoleUser, false, nil)
 
 	quotaSeedPlan(t, db, models.PlanCodeFree, `{"domain_mailbox_daily":10}`)
-	today := time.Now().Local().Format("2006-01-02")
-	baseUsedAt := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	todayStart, _ := localday.SystemLocal().DayBounds(time.Now())
+	today := localday.SystemLocal().DayKey(todayStart)
+	baseUsedAt := todayStart
 
 	// 造 501 条实时额度告警：260 条 user + 241 条 api_key，涵盖 critical/warning、不同占比、含 nil 的 last_used_at，以及末页唯一目标。
 	hash, err := auth.HashSecret("password123")
@@ -1059,6 +1062,10 @@ func TestT06AdminQuotaAlerts501SamplesSortFilterAndCompatGuards(t *testing.T) {
 		if i%7 != 0 {
 			ts := baseUsedAt.Add(time.Duration(300+i) * time.Minute)
 			lastUsed = &ts
+		} else if i != 0 {
+			// T08 跨日归零修复后，last_used_at 为空的 API Key 不计入当日日额度告警，改由总配额维持相同占比与 nil 时间样本。
+			totalLimit = 100
+			totalUsed = usedToday
 		}
 		ownerID := users[i%len(users)].ID
 		name := fmt.Sprintf("quota-key-%03d", i+1)
@@ -1077,8 +1084,10 @@ func TestT06AdminQuotaAlerts501SamplesSortFilterAndCompatGuards(t *testing.T) {
 			totalUsed = 95
 		case 240:
 			name = "zzz-tail-key-needle"
-			usedToday = 80
-			totalUsed = 160
+			dailyLimit = 0
+			usedToday = 0
+			totalLimit = 100
+			totalUsed = 80
 			lastUsed = nil
 			ownerID = normalUser.ID
 		}

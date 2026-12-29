@@ -7,6 +7,7 @@ import (
 
 	"jovemail/internal/localday"
 	"jovemail/internal/models"
+	"jovemail/internal/sitecal"
 
 	"gorm.io/gorm"
 )
@@ -20,13 +21,25 @@ type resolutionContext struct {
 // Resolve 计算用户全部维度的有效配额视图（含 Used 统计）。
 // Root 豁免由调用方判断，普通管理员依照有效额度执行。
 func Resolve(db *gorm.DB, userID uint) ([]Effective, error) {
-	ctx, err := loadResolutionContext(db, userID, time.Now())
+	return ResolveWithCalendar(db, nil, userID, time.Now())
+}
+
+// ResolveWithCalendar 以单次采样 asOf 与显式站点业务日历计算全部维度配额，杜绝跨午夜分裂。
+func ResolveWithCalendar(db *gorm.DB, cal *localday.Calendar, userID uint, asOf time.Time) ([]Effective, error) {
+	if asOf.IsZero() {
+		asOf = time.Now()
+	}
+	resolved, err := resolveCalendar(db, cal)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err := loadResolutionContext(db, userID, asOf)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Effective, 0, len(AllDimensions()))
 	for _, dim := range AllDimensions() {
-		eff, err := effectiveFor(db, ctx, dim)
+		eff, err := effectiveFor(db, resolved, ctx, dim, asOf)
 		if err != nil {
 			return nil, err
 		}
@@ -37,14 +50,26 @@ func Resolve(db *gorm.DB, userID uint) ([]Effective, error) {
 
 // ResolveDimension 计算单个维度的有效配额视图（Used 按维度来源取数）。
 func ResolveDimension(db *gorm.DB, userID uint, dim Dimension) (Effective, error) {
+	return ResolveDimensionWithCalendar(db, nil, userID, dim, time.Now())
+}
+
+// ResolveDimensionWithCalendar 以单次采样 asOf 与显式站点业务日历计算单个维度配额。
+func ResolveDimensionWithCalendar(db *gorm.DB, cal *localday.Calendar, userID uint, dim Dimension, asOf time.Time) (Effective, error) {
 	if !IsValid(dim) {
 		return Effective{}, fmt.Errorf("quota: unknown dimension %q", dim)
 	}
-	ctx, err := loadResolutionContext(db, userID, time.Now())
+	if asOf.IsZero() {
+		asOf = time.Now()
+	}
+	resolved, err := resolveCalendar(db, cal)
 	if err != nil {
 		return Effective{}, err
 	}
-	return effectiveFor(db, ctx, dim)
+	ctx, err := loadResolutionContext(db, userID, asOf)
+	if err != nil {
+		return Effective{}, err
+	}
+	return effectiveFor(db, resolved, ctx, dim, asOf)
 }
 
 func loadResolutionContext(db *gorm.DB, userID uint, now time.Time) (*resolutionContext, error) {
@@ -130,8 +155,9 @@ func applyUnexpiredAddonGrants(db *gorm.DB, userID uint, now time.Time, base map
 	if !db.Migrator().HasTable(&models.UserAddonGrant{}) {
 		return nil
 	}
+	cond, arg := sitecal.TimestampAfterExpr(db, "expires_at", now)
 	var grants []models.UserAddonGrant
-	if err := db.Where("user_id = ? AND expires_at > ?", userID, now).Find(&grants).Error; err != nil {
+	if err := db.Where("user_id = ? AND "+cond, userID, arg).Find(&grants).Error; err != nil {
 		return fmt.Errorf("quota: load addon grants for user %d: %w", userID, err)
 	}
 	for _, grant := range grants {
@@ -148,8 +174,9 @@ func applyUnexpiredDonateQuotaDeltas(db *gorm.DB, userID uint, now time.Time, ba
 	if !db.Migrator().HasTable(&models.DonateRewardGrant{}) {
 		return nil
 	}
+	cond, arg := sitecal.TimestampAfterExpr(db, "expires_at", now)
 	var grants []models.DonateRewardGrant
-	if err := db.Where("user_id = ? AND kind = ? AND (expires_at IS NULL OR expires_at > ?)", userID, models.DonateRewardKindQuotaDelta, now).Find(&grants).Error; err != nil {
+	if err := db.Where("user_id = ? AND kind = ? AND (expires_at IS NULL OR "+cond+")", userID, models.DonateRewardKindQuotaDelta, arg).Find(&grants).Error; err != nil {
 		return fmt.Errorf("quota: load donate quota grants for user %d: %w", userID, err)
 	}
 	for _, grant := range grants {
@@ -191,13 +218,12 @@ func dimensionLimit(ctx *resolutionContext, dim Dimension) int64 {
 	}
 }
 
-func effectiveFor(db *gorm.DB, ctx *resolutionContext, dim Dimension) (Effective, error) {
-	now := time.Now()
+func effectiveFor(db *gorm.DB, cal *localday.Calendar, ctx *resolutionContext, dim Dimension, asOf time.Time) (Effective, error) {
 	limit := dimensionLimit(ctx, dim)
 	if dim == DimStorageBytes && limit > 0 {
 		limit += extraStorageBytes(db, ctx.user.ID)
 	}
-	used, err := usedFor(db, ctx, dim, now)
+	used, err := usedFor(db, cal, ctx, dim, asOf)
 	if err != nil {
 		return Effective{}, err
 	}
@@ -206,20 +232,20 @@ func effectiveFor(db *gorm.DB, ctx *resolutionContext, dim Dimension) (Effective
 		Limit:     limit,
 		Used:      used,
 		Remaining: remainingFor(limit, used),
-		ResetAt:   resetAtFor(dim, now),
+		ResetAt:   resetAtFor(cal, dim, asOf),
 	}, nil
 }
 
-func usedFor(db *gorm.DB, ctx *resolutionContext, dim Dimension, now time.Time) (int64, error) {
+func usedFor(db *gorm.DB, cal *localday.Calendar, ctx *resolutionContext, dim Dimension, now time.Time) (int64, error) {
 	user := ctx.user
 	switch dim {
 	case DimAPICallDaily:
-		if user.LastUsedAt == nil || !localday.Same(*user.LastUsedAt, now) {
+		if user.LastUsedAt == nil || !cal.SameDay(*user.LastUsedAt, now) {
 			return 0, nil
 		}
 		return user.UsedToday, nil
 	case DimAPICallMonthly:
-		if user.MonthKey != MonthKey(now) {
+		if user.MonthKey != cal.MonthKey(now) {
 			return 0, nil
 		}
 		return user.MonthUsed, nil
@@ -236,14 +262,14 @@ func usedFor(db *gorm.DB, ctx *resolutionContext, dim Dimension, now time.Time) 
 		}
 		return count + user.QuotaForfeitDomains, nil
 	case DimDomainMailboxDaily:
-		return UsedDomainMailboxDaily(user, now), nil
+		return UsedDomainMailboxDailyWithCalendar(cal, user, now), nil
 	case DimAdvancedLeaseTotal:
 		if !db.Migrator().HasTable(&models.RemotePoolAssignment{}) {
 			return 0, nil
 		}
 		return CountActiveUnexpiredLeases(db, user.ID, now)
 	case DimAdvancedLeaseDaily:
-		return UsedAdvancedLeaseDaily(user, now), nil
+		return UsedAdvancedLeaseDailyWithCalendar(cal, user, now), nil
 	case DimDomainRPS:
 		return UsedDomainRPS(user, now), nil
 	case DimAdvancedRPS:
@@ -265,9 +291,11 @@ func usedFor(db *gorm.DB, ctx *resolutionContext, dim Dimension, now time.Time) 
 	case DimRemoteConnections:
 		return countOwner(db, &models.RemoteConnection{}, user.ID)
 	case DimWebhookDeliveriesDaily:
+		dayStart, _ := cal.DayBounds(now)
+		cond, arg := sitecal.TimestampAtOrAfterExpr(db, "created_at", dayStart)
 		var count int64
 		if err := db.Model(&models.WebhookDelivery{}).
-			Where("owner_id = ? AND created_at >= ?", user.ID, localday.StartOf(now)).
+			Where("owner_id = ? AND "+cond, user.ID, arg).
 			Count(&count).Error; err != nil {
 			return 0, fmt.Errorf("quota: count webhook deliveries: %w", err)
 		}

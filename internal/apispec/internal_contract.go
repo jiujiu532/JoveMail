@@ -280,7 +280,7 @@ func InternalContractRoutes() []InternalRouteSpec {
 		adminRoute("adminListSiteDomains", http.MethodGet, "/api/admin/site-domains", "admin_domain", models.AdminDomains, "查询站点公开域池成员"),
 		adminRoute("adminKickSiteDomain", http.MethodPost, "/api/admin/site-domains/{id}/kick", "admin_domain", models.AdminDomains, "将域名移出站点公开池"),
 
-		// OAuth / Registration / Security / Login / Quota Settings（12 条 root）
+		// OAuth / Registration / Security / Login / Quota Settings & Site Calendar（13 条 root）
 		{
 			ID:             "adminListOAuthProviders",
 			Method:         http.MethodGet,
@@ -383,8 +383,8 @@ func InternalContractRoutes() []InternalRouteSpec {
 			Path:           "/api/admin/quota-settings",
 			Domain:         "admin_governance",
 			Tag:            TagConsoleAdmin,
-			Summary:        "读取全局配额与引导设置",
-			Description:    "返回全局策略与并发版本号 version，已退役的 user_daily_public_mailbox_limit 恒为 0。",
+			Summary:        "读取全局配额与引导设置（含只读站点业务时区）",
+			Description:    "返回全局策略、并发版本号 version 及组合后的只读 business_timezone / calendar_source / calendar_confirmed_at 字段，已退役的 user_daily_public_mailbox_limit 恒为 0。",
 			AdminScope:     "root",
 			ResponseSchema: "EnvelopeAdminQuotaSettings",
 			SuccessStatus:  http.StatusOK,
@@ -395,12 +395,26 @@ func InternalContractRoutes() []InternalRouteSpec {
 			Path:                   "/api/admin/quota-settings",
 			Domain:                 "admin_governance",
 			Tag:                    TagConsoleAdmin,
-			Summary:                "更新全局配额与引导设置",
-			Description:            "必须携带 expected_version；拒绝非零已退役公开域日限；冲突返回 409 VERSION_CONFLICT。",
+			Summary:                "更新全局配额与引导设置（拒绝任意时区字段写入）",
+			Description:            "必须携带 expected_version；拒绝非零已退役公开域日限与任意时区/未知字段（400 零写入）；版本冲突返回 409 VERSION_CONFLICT。",
 			AdminScope:             "root",
 			RequireConsoleContract: true,
 			RequestSchema:          "AdminQuotaSettingsPatchRequest",
 			ResponseSchema:         "EnvelopeAdminQuotaSettings",
+			SuccessStatus:          http.StatusOK,
+		},
+		{
+			ID:                     "adminConfirmSiteCalendar",
+			Method:                 http.MethodPost,
+			Path:                   "/api/admin/site-calendar/confirm",
+			Domain:                 "admin_governance",
+			Tag:                    TagConsoleAdmin,
+			Summary:                "旧站升级一次性确认站点业务时区（站长专属）",
+			Description:            "仅在旧站升级且 site_calendar 尚未确认时允许站长一次性写入合法规范 IANA 时区；已确认后再次调用一律返回 409。",
+			AdminScope:             "root",
+			RequireConsoleContract: true,
+			RequestSchema:          "SiteCalendarConfirmRequest",
+			ResponseSchema:         "EnvelopeSiteCalendarConfirm",
 			SuccessStatus:          http.StatusOK,
 		},
 
@@ -1369,7 +1383,7 @@ func internalContractSchemas() map[string]Schema {
 			"enabled":             boolSchema(),
 		}),
 		"AdminQuotaSettings": objectSchema(
-			[]string{"id", "version", "public_domain_mailbox_limit", "user_daily_public_mailbox_limit", "require_public_domain_for_quota", "enable_user_onboarding", "storage_warn_percent"},
+			[]string{"id", "version", "public_domain_mailbox_limit", "user_daily_public_mailbox_limit", "require_public_domain_for_quota", "enable_user_onboarding", "storage_warn_percent", "business_timezone"},
 			map[string]any{
 				"id":                              integerSchema("uint64"),
 				"version":                         Schema{"type": "integer", "format": "int64", "minimum": 1},
@@ -1379,6 +1393,9 @@ func internalContractSchemas() map[string]Schema {
 				"enable_user_onboarding":          boolSchema(),
 				"storage_warn_percent":            integerSchema("int32"),
 				"storage_warn_message":            stringSchema(""),
+				"business_timezone":               Schema{"type": "string", "readOnly": true, "description": "站点业务时区（只读，禁止通过全局配额设置接口修改）。"},
+				"calendar_source":                 Schema{"type": "string", "readOnly": true},
+				"calendar_confirmed_at":           nullable(stringSchema("date-time")),
 				"created_at":                      stringSchema("date-time"),
 				"updated_at":                      stringSchema("date-time"),
 			},
@@ -1599,10 +1616,26 @@ func internalContractSchemas() map[string]Schema {
 		),
 		"EnvelopeAdminQuotaAlertPage": internalEnvelope(schemaRef("AdminQuotaAlertPage")),
 		"AuthMeData": objectSchema([]string{"installed", "user"}, map[string]any{
-			"installed": boolSchema(),
-			"user":      nullable(schemaRef("AdminUser")),
+			"installed":         boolSchema(),
+			"user":              nullable(schemaRef("AdminUser")),
+			"calendar_status":   Schema{"type": "string", "enum": []string{"uninstalled", "confirmed", "needs_confirmation", "invalid"}},
+			"business_timezone": stringSchema(""),
 		}),
 		"EnvelopeAuthMe": internalEnvelope(schemaRef("AuthMeData")),
+		"SiteCalendarConfirmRequest": objectSchema([]string{"business_timezone"}, map[string]any{
+			"business_timezone": Schema{
+				"type":        "string",
+				"description": "合法规范 IANA 时区标识，例如 Asia/Shanghai、America/New_York 或 UTC；拒绝 Local、缩写与纯偏移。",
+			},
+		}),
+		"SiteCalendarConfirmData": objectSchema([]string{"calendar_status", "business_timezone", "source", "confirmed_at", "rules_build"}, map[string]any{
+			"calendar_status":   Schema{"type": "string", "enum": []string{"confirmed"}},
+			"business_timezone": stringSchema(""),
+			"source":            Schema{"type": "string", "enum": []string{models.SiteCalendarSourceInstall, models.SiteCalendarSourceUpgradeAuto, models.SiteCalendarSourceUpgradeConfirm, models.SiteCalendarSourceCLI}},
+			"confirmed_at":      stringSchema("date-time"),
+			"rules_build":       stringSchema(""),
+		}),
+		"EnvelopeSiteCalendarConfirm": internalEnvelope(schemaRef("SiteCalendarConfirmData")),
 		"VersionCheckData": objectSchema([]string{"currentVersion", "latestVersion", "updateAvailable", "releaseURL"}, map[string]any{
 			"currentVersion":  stringSchema(""),
 			"latestVersion":   stringSchema(""),

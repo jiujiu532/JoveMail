@@ -21,6 +21,7 @@ import (
 	"jovemail/internal/domain"
 	"jovemail/internal/emaildelivery"
 	"jovemail/internal/events"
+	"jovemail/internal/localday"
 	"jovemail/internal/mailer"
 	"jovemail/internal/models"
 	"jovemail/internal/webhook"
@@ -296,11 +297,11 @@ func TestAPIKeyQueryParamDisabledByDefault(t *testing.T) {
 
 func TestAPIKeyQueryParamCanBeEnabledForMigration(t *testing.T) {
 	db := httpTestDB(t)
+	owner := quotaEnforcementUser(t, db, "query@example.test", nil, models.UserRoleUser)
 	router := testRouterWithConfig(t, db, func(cfg *config.Config) {
 		cfg.AllowAPIKeyQueryParam = true
 	})
 	service := auth.APIKeyService{DB: db}
-	owner := quotaEnforcementUser(t, db, "query@example.test", nil, models.UserRoleUser)
 	_, plain, err := service.CreateFor(&owner.ID, "query-param", 20, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -2513,7 +2514,7 @@ func TestAdminDomainHealthPaginatesAndAggregatesCurrentPage(t *testing.T) {
 }
 
 func TestDomainHealthOrderCastsRankParameters(t *testing.T) {
-	order := domainHealthOrder(time.Now())
+	order := domainHealthOrder(nil, time.Now())
 	expr, ok := order.Expression.(clause.Expr)
 	if !ok {
 		t.Fatalf("domainHealthOrder expression = %T, want clause.Expr", order.Expression)
@@ -4260,13 +4261,14 @@ func TestInstallLoginAndAdminGate(t *testing.T) {
 		t.Fatalf("status = %d: %s", status.Code, status.Body.String())
 	}
 	install := perform(router, http.MethodPost, "/api/install", map[string]any{
-		"admin_email":     "admin@example.com",
-		"admin_password":  "password123",
-		"database_driver": "sqlite",
-		"database_url":    ":memory:",
-		"public_base_url": "http://localhost:3000",
-		"mail_hostname":   "mail.example.com",
-		"expected_mx":     "mail.example.com",
+		"admin_email":       "admin@example.com",
+		"admin_password":    "password123",
+		"database_driver":   "sqlite",
+		"database_url":      ":memory:",
+		"public_base_url":   "http://localhost:3000",
+		"mail_hostname":     "mail.example.com",
+		"expected_mx":       "mail.example.com",
+		"business_timezone": "Asia/Shanghai",
 	}, nil)
 	if install.Code != http.StatusOK {
 		t.Fatalf("install = %d: %s", install.Code, install.Body.String())
@@ -4506,17 +4508,18 @@ func TestInstallPreservesRuntimeConfigWhenLocked(t *testing.T) {
 	})
 
 	install := perform(router, http.MethodPost, "/api/install", map[string]any{
-		"admin_email":     "admin@example.com",
-		"admin_password":  "password123",
-		"database_driver": "sqlite",
-		"database_url":    "postgres://***:***@postgres:5432/jovemail?sslmode=disable",
-		"public_base_url": "https://changed.example.com",
-		"mail_hostname":   "changed.example.com",
-		"expected_mx":     "changed.example.com",
-		"http_addr":       ":8080",
-		"smtp_addr":       ":25",
-		"dev_mode":        true,
-		"public_indexing": "docs",
+		"admin_email":       "admin@example.com",
+		"admin_password":    "password123",
+		"database_driver":   "sqlite",
+		"database_url":      "postgres://***:***@postgres:5432/jovemail?sslmode=disable",
+		"public_base_url":   "https://changed.example.com",
+		"mail_hostname":     "changed.example.com",
+		"expected_mx":       "changed.example.com",
+		"http_addr":         ":8080",
+		"smtp_addr":         ":25",
+		"dev_mode":          true,
+		"public_indexing":   "docs",
+		"business_timezone": "Asia/Shanghai",
 	}, nil)
 	if install.Code != http.StatusOK {
 		t.Fatalf("install = %d: %s", install.Code, install.Body.String())
@@ -4630,13 +4633,14 @@ func TestInstallFailsWithoutReturningEnvContentWhenEnvWriteFails(t *testing.T) {
 	})
 
 	install := perform(router, http.MethodPost, "/api/install", map[string]any{
-		"admin_email":     "admin@example.com",
-		"admin_password":  "password123",
-		"database_driver": "sqlite",
-		"database_url":    ":memory:",
-		"public_base_url": "http://localhost:3000",
-		"mail_hostname":   "mail.example.com",
-		"expected_mx":     "mail.example.com",
+		"admin_email":       "admin@example.com",
+		"admin_password":    "password123",
+		"database_driver":   "sqlite",
+		"database_url":      ":memory:",
+		"public_base_url":   "http://localhost:3000",
+		"mail_hostname":     "mail.example.com",
+		"expected_mx":       "mail.example.com",
+		"business_timezone": "Asia/Shanghai",
 	}, nil)
 	if install.Code != http.StatusInternalServerError {
 		t.Fatalf("install = %d, want %d: %s", install.Code, http.StatusInternalServerError, install.Body.String())
@@ -4671,6 +4675,7 @@ func TestInstallDoesNotReturnEnvContentWhenEnvWriteSucceeds(t *testing.T) {
 		"expected_mx":        "mail.example.com",
 		"inbox_token_secret": "inbox-secret-value",
 		"session_secret":     "session-secret-value",
+		"business_timezone":  "Asia/Shanghai",
 	}, nil)
 	if install.Code != http.StatusOK {
 		t.Fatalf("install = %d: %s", install.Code, install.Body.String())
@@ -4842,6 +4847,16 @@ func testRouterWithConfigAndMailer(t *testing.T, db *gorm.DB, configure func(*co
 		Hub:        events.NewHub(),
 		Mailer:     sender,
 	}
+	// 既有 HTTP 测试常跳过 /api/install 直接写入 User，若库中尚无 site_calendar 则仅在旧测试夹具中绑定 SystemLocal；
+	// 若库中已有 site_calendar（或空站测安装），则遵循真实 site_calendar 状态。
+	if cal, _, err := jovedb.LoadSiteCalendar(db); err == nil && cal != nil {
+		handler.SetCalendar(cal)
+	} else if errors.Is(err, jovedb.ErrSiteCalendarNotConfigured) {
+		var userCount int64
+		if db.Model(&models.User{}).Count(&userCount).Error == nil && userCount > 0 {
+			handler.SetCalendar(localday.SystemLocal())
+		}
+	}
 	handler.EmailWorker = emaildelivery.NewWorker(db, sender)
 	handler.EmailWorker.OnSuccess = EmailDeliverySuccessCallback(cfg)
 	return NewRouter(handler)
@@ -4888,6 +4903,7 @@ func httpTestDB(t *testing.T) *gorm.DB {
 		&models.BatchTask{}, &models.BatchRound{}, &models.BatchTarget{}, &models.BatchCorrection{},
 		&models.DonateDomainLedger{}, &models.DonateDomainDraw{}, &models.DonateRewardGrant{}, &models.DonateRewardSettings{},
 		&models.PlanConfigHistory{}, &models.SettingsConfigHistory{},
+		&models.SiteCalendar{}, &models.CalendarJobRun{},
 	); err != nil {
 		t.Fatal(err)
 	}

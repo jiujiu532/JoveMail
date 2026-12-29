@@ -144,8 +144,9 @@ func GrantReward(tx *gorm.DB, userID uint, ref string, cents, calls int64, planI
 		return false, err
 	}
 	op.Cents, op.Calls = cents, calls
+	now := time.Now()
 	if planID != 0 {
-		if _, err := quota.ExtendMembership(tx, userID, planID, days, nil, time.Now()); err != nil {
+		if _, err := quota.ExtendMembership(tx, userID, planID, days, nil, now); err != nil {
 			return false, err
 		}
 	}

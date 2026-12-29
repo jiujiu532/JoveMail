@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"jovemail/internal/auth"
+	appdb "jovemail/internal/db"
 	httpapi "jovemail/internal/http"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/ratelimit"
 
@@ -300,7 +302,10 @@ func TestPostgresAdminOrdersServerQueriesAndExplain(t *testing.T) {
 		}
 	}
 
-	h := &httpapi.Handler{DB: db, Sessions: auth.NewSessionService("", db), APIKeys: auth.APIKeyService{DB: db}}
+	cal, calRow, calErr := appdb.ConfirmSiteCalendar(db, "UTC", nil, models.SiteCalendarSourceInstall, time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC))
+	requirePG(t, calErr)
+	h := &httpapi.Handler{DB: db, Sessions: auth.NewSessionService("", db), APIKeys: auth.APIKeyService{DB: db, Calendar: cal}}
+	h.SetCalendarWithRecord(cal, calRow)
 	token, err := h.Sessions.Create(root.ID, root.Role, time.Hour)
 	requirePG(t, err)
 	router := httpapi.NewRouter(h)
@@ -526,7 +531,10 @@ func TestPostgresAdminQuotaAlertsServerQueries(t *testing.T) {
 	requirePG(t, db.Create(&root).Error)
 	requirePG(t, db.Model(&models.Plan{}).Where("code = ?", models.PlanCodeFree).Update("quota_json", `{"domain_mailbox_daily":10}`).Error)
 
-	today := time.Now().Local().Format("2006-01-02")
+	fixedNow := time.Date(2026, 5, 1, 18, 0, 0, 0, time.UTC)
+	cal, calRow, calErr := appdb.ConfirmSiteCalendar(db, "UTC", nil, models.SiteCalendarSourceInstall, fixedNow)
+	requirePG(t, calErr)
+	today := cal.DayKey(fixedNow)
 	baseUsedAt := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 
 	users := make([]models.User, 0, 60)
@@ -581,6 +589,10 @@ func TestPostgresAdminQuotaAlertsServerQueries(t *testing.T) {
 		if i%5 != 0 {
 			ts := baseUsedAt.Add(time.Duration(100+i) * time.Minute)
 			lastUsed = &ts
+		} else if i != 0 {
+			// T08 跨日归零修复后，last_used_at 为空的 API Key 不计入当日日额度告警，改由总配额维持相同占比与 nil 时间样本。
+			totalLimit = 100
+			totalUsed = used
 		}
 		ownerID := users[i%len(users)].ID
 		keys = append(keys, models.APIKey{
@@ -598,7 +610,13 @@ func TestPostgresAdminQuotaAlertsServerQueries(t *testing.T) {
 	}
 	requirePG(t, db.CreateInBatches(&keys, 50).Error)
 
-	h := &httpapi.Handler{DB: db, Sessions: auth.NewSessionService("", db), APIKeys: auth.APIKeyService{DB: db}}
+	h := &httpapi.Handler{
+		DB:       db,
+		Sessions: auth.NewSessionService("", db),
+		APIKeys:  auth.APIKeyService{DB: db, Calendar: cal, Clock: localday.NewFixedClock(fixedNow)},
+		Clock:    localday.NewFixedClock(fixedNow),
+	}
+	h.SetCalendarWithRecord(cal, calRow)
 	token, err := h.Sessions.Create(root.ID, root.Role, time.Hour)
 	requirePG(t, err)
 	router := httpapi.NewRouter(h)

@@ -7,6 +7,12 @@ import type { InstallDNSCheckResult, InstallResult, InstallStatus } from '../api
 import { postJSON } from '../api';
 import { PublicHeaderTools } from '../components/layout/PublicHeaderTools';
 import { useText } from '../locales';
+import {
+  COMMON_BUSINESS_TIMEZONES,
+  describeSiteMidnightConversion,
+  detectBrowserTimezone,
+  isValidCanonicalIANATimezone,
+} from '../lib/businessTimezone';
 import { notifySuccess } from '../lib/feedback';
 import { useAppStore } from '../store';
 import { AppLogo, CodeBlock, InfoTip, LoadingIndicator, SegmentedTabs, SelectDropdown, StatusPill } from '../components/shared';
@@ -35,6 +41,7 @@ type InstallForm = {
   http_addr: string;
   smtp_addr: string;
   frontend_dist: string;
+  business_timezone: string;
   dev_mode: boolean;
 };
 
@@ -43,9 +50,30 @@ type DNSState = {
   result: InstallDNSCheckResult;
 };
 
-type InstallFieldErrors = Partial<Record<'admin_email' | 'admin_password' | 'public_base_url' | 'smtp_addr', string>>;
+type InstallFieldErrors = Partial<Record<'admin_email' | 'admin_password' | 'public_base_url' | 'smtp_addr' | 'business_timezone', string>>;
 
 const INSTALL_FORM_KEY = 'jovemail:install-form';
+const CUSTOM_TIMEZONE_OPTION = '__custom__';
+
+type TimezoneSource = 'none' | 'browser' | 'host' | 'user';
+
+function detectInitialTimezoneSource(status?: InstallStatus): TimezoneSource {
+  try {
+    const raw = sessionStorage.getItem(INSTALL_FORM_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (typeof parsed?.business_timezone === 'string' && isValidCanonicalIANATimezone(parsed.business_timezone)) {
+        return 'user';
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  const hostTZ = status?.suggested_timezone?.trim() || '';
+  if (hostTZ && isValidCanonicalIANATimezone(hostTZ)) return 'host';
+  if (detectBrowserTimezone()) return 'browser';
+  return 'none';
+}
 
 export function InstallPage({
   status,
@@ -63,10 +91,24 @@ export function InstallPage({
   const dnsCheckButtonRef = useRef<HTMLButtonElement>(null);
   const runtimeConfigLocked = Boolean(status?.deployment?.config_locked);
   const [mailHostEdited, setMailHostEdited] = useState(false);
+  const [timezoneSource, setTimezoneSource] = useState<TimezoneSource>(() => detectInitialTimezoneSource(status));
+  const [form, setForm] = useState<InstallForm>(() => loadInstallForm(status));
+  const [customTimezoneMode, setCustomTimezoneMode] = useState<boolean>(() => {
+    const initial = form.business_timezone.trim();
+    return Boolean(initial) && !COMMON_BUSINESS_TIMEZONES.some((opt) => opt.value === initial);
+  });
   const [dnsState, setDNSState] = useState<DNSState | null>(null);
   const [installResult, setInstallResult] = useState<InstallResult | null>(null);
-  const [form, setForm] = useState<InstallForm>(() => loadInstallForm(status));
   const [fieldErrors, setFieldErrors] = useState<InstallFieldErrors>({});
+
+  // 若服务端稍后异步返回可靠的宿主建议时区，且用户尚未手动改动，则优先采用宿主建议（覆盖浏览器猜测并同步自定义模式）。
+  useEffect(() => {
+    const suggested = status?.suggested_timezone?.trim() || '';
+    if (timezoneSource === 'user' || !suggested || !isValidCanonicalIANATimezone(suggested)) return;
+    setForm((current) => (current.business_timezone === suggested ? current : { ...current, business_timezone: suggested }));
+    setTimezoneSource('host');
+    setCustomTimezoneMode(!COMMON_BUSINESS_TIMEZONES.some((opt) => opt.value === suggested));
+  }, [status?.suggested_timezone, timezoneSource]);
 
   // Persist form to sessionStorage on every change
   useEffect(() => {
@@ -81,13 +123,20 @@ export function InstallPage({
 
   const set = (changes: Partial<InstallForm>, dnsAffectsInstall = false) => {
     setForm((current) => ({ ...current, ...changes }));
-    if ('admin_email' in changes || 'admin_password' in changes || 'public_base_url' in changes || 'smtp_addr' in changes) {
+    if (
+      'admin_email' in changes ||
+      'admin_password' in changes ||
+      'public_base_url' in changes ||
+      'smtp_addr' in changes ||
+      'business_timezone' in changes
+    ) {
       setFieldErrors((current) => {
         const next = { ...current };
         if ('admin_email' in changes) delete next.admin_email;
         if ('admin_password' in changes) delete next.admin_password;
         if ('public_base_url' in changes) delete next.public_base_url;
         if ('smtp_addr' in changes) delete next.smtp_addr;
+        if ('business_timezone' in changes) delete next.business_timezone;
         return next;
       });
     }
@@ -145,13 +194,19 @@ export function InstallPage({
         toast.error(installDNSMessage(result, text));
       }
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => {
+      toast.error(error.message);
+      if (/business_timezone|timezone|iana/i.test(error.message)) {
+        setFieldErrors((current) => ({ ...current, business_timezone: error.message }));
+      }
+    }
   });
 
   const install = useMutation({
     mutationFn: () =>
       postJSON<InstallResult>('/api/install', {
         ...form,
+        business_timezone: form.business_timezone.trim(),
         database_url: databaseURL
       }),
     onSuccess: (data) => {
@@ -162,7 +217,12 @@ export function InstallPage({
       // 保留完成页（特别是 restart_required 或 !env_written 时）直到用户点击「确认并进入」按钮触发 onDone
       onCompleted?.(data);
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => {
+      toast.error(error.message);
+      if (/business_timezone|timezone|iana/i.test(error.message)) {
+        setFieldErrors((current) => ({ ...current, business_timezone: error.message }));
+      }
+    }
   });
 
   // Client-side validation
@@ -193,8 +253,19 @@ export function InstallPage({
       nextFieldErrors.smtp_addr = smtpError;
       return { message: smtpError, fieldErrors: nextFieldErrors, focusId: 'smtp-addr' };
     }
+    if (!isValidCanonicalIANATimezone(form.business_timezone)) {
+      const tzError = isZh
+        ? '请选择或输入合法的规范 IANA 站点业务时区（如 Asia/Shanghai 或 UTC），不可使用 Local、缩写或纯偏移'
+        : 'Select or enter a valid canonical IANA site business timezone (e.g. Asia/Shanghai or UTC)';
+      nextFieldErrors.business_timezone = tzError;
+      return {
+        message: tzError,
+        fieldErrors: nextFieldErrors,
+        focusId: customTimezoneMode ? 'business-timezone-custom' : 'business-timezone',
+      };
+    }
     return { message: null, fieldErrors: nextFieldErrors };
-  }, [form, isZh, runtimeConfigLocked, text]);
+  }, [customTimezoneMode, form, isZh, runtimeConfigLocked, text]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -237,6 +308,9 @@ export function InstallPage({
               <strong>{installResult.env_written ? text.install.envWrittenInfo : text.install.envManualInfo}</strong>
               <span>
                 {text.install.envTargetPathLabel}：<code>{installResult.env_path || status?.config?.env_path || '.env'}</code>
+                {installResult.business_timezone
+                  ? (isZh ? `；已锁定站点业务时区：${installResult.business_timezone}` : `; locked site business timezone: ${installResult.business_timezone}`)
+                  : ''}
                 {installResult.env_error ? `。${text.install.envWriteFailed}：${installResult.env_error}` : ''}
               </span>
             </div>
@@ -397,6 +471,113 @@ export function InstallPage({
               tip={text.install.smtpBTPanelHint}
               hint={isZh ? '默认 :2525，正式收信可将公网 TCP 25 转发至此' : 'Default :2525; forward public TCP 25 here for mail'}
             />
+          </div>
+
+          <div className="install-section-title">
+            <Clock3 size={16} />
+            {isZh ? '站点业务时区' : 'Site business timezone'}
+          </div>
+          <div className="grid gap-2.5 md:grid-cols-2 items-start">
+            <label className="install-field" htmlFor="business-timezone">
+              <span className="install-field-label">
+                <span>
+                  {isZh ? '业务日历时区（IANA）' : 'Business calendar timezone (IANA)'}
+                  <span className="install-required" aria-hidden="true">*</span>
+                </span>
+                <InfoTip
+                  wide
+                  label={isZh ? '站点业务时区说明' : 'Site business timezone note'}
+                  text={isZh
+                    ? '安装确认后将固定为站点业务时区，不可在线修改；日/月配额重置与自然日统计按此站点时区计算，控制台列表时间仍按浏览器本地显示。'
+                    : 'Locked permanently once confirmed during setup. Daily/monthly quota resets and daily stats follow this timezone while lists render in the viewer browser timezone.'}
+                />
+              </span>
+              <select
+                id="business-timezone"
+                className={!customTimezoneMode && fieldErrors.business_timezone ? 'input install-input-invalid' : 'input'}
+                value={customTimezoneMode ? CUSTOM_TIMEZONE_OPTION : form.business_timezone}
+                aria-invalid={!customTimezoneMode && fieldErrors.business_timezone ? true : undefined}
+                onChange={(event) => {
+                  setTimezoneSource('user');
+                  const next = event.target.value;
+                  if (next === CUSTOM_TIMEZONE_OPTION) {
+                    setCustomTimezoneMode(true);
+                    if (COMMON_BUSINESS_TIMEZONES.some((opt) => opt.value === form.business_timezone)) {
+                      set({ business_timezone: '' });
+                    }
+                  } else {
+                    setCustomTimezoneMode(false);
+                    set({ business_timezone: next });
+                  }
+                }}
+              >
+                <option value="">{isZh ? '请选择规范 IANA 时区…' : 'Select canonical IANA timezone…'}</option>
+                {COMMON_BUSINESS_TIMEZONES.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {isZh ? opt.labelZh : opt.labelEn}
+                  </option>
+                ))}
+                <option value={CUSTOM_TIMEZONE_OPTION}>{isZh ? '自定义其他 IANA 时区…' : 'Custom IANA timezone…'}</option>
+              </select>
+              {!customTimezoneMode && fieldErrors.business_timezone ? (
+                <span className="field-error" role="alert">{fieldErrors.business_timezone}</span>
+              ) : (
+                <span className="install-field-hint">
+                  {isZh
+                    ? '安装确认后将固定为站点业务时区，不可在线修改；列表时间仍按浏览器本地显示。'
+                    : 'Locked after setup (cannot be modified online); lists still display in browser local time.'}
+                </span>
+              )}
+            </label>
+            {customTimezoneMode && (
+              <InstallField
+                id="business-timezone-custom"
+                required
+                label={isZh ? '自定义 IANA 时区标识' : 'Custom IANA timezone'}
+                value={form.business_timezone}
+                error={fieldErrors.business_timezone}
+                onChange={(value) => {
+                  setTimezoneSource('user');
+                  set({ business_timezone: value });
+                }}
+                hint={isZh ? '例如 Asia/Shanghai、America/Havana 或 UTC（禁止 Local、CST、US/Eastern 或 +08:00）' : 'e.g. Asia/Shanghai, America/Havana, or UTC (rejects Local, CST, US/Eastern, +08:00)'}
+              />
+            )}
+            <div className={customTimezoneMode ? 'install-field md:col-span-2' : 'install-field'}>
+              <span className="install-field-label">
+                {isZh ? '时区来源与换算预览' : 'Detection & preview'}
+              </span>
+              <div className="rounded-md border border-[var(--border)] bg-[var(--soft)] px-3 py-2 text-xs text-[var(--muted)] leading-relaxed">
+                {(() => {
+                  const browserTZ = detectBrowserTimezone();
+                  const trimmedTZ = form.business_timezone.trim();
+                  const conversion = isValidCanonicalIANATimezone(trimmedTZ) && browserTZ
+                    ? describeSiteMidnightConversion(trimmedTZ, browserTZ)
+                    : null;
+                  return (
+                    <>
+                      <div>
+                        {status?.suggested_timezone
+                          ? (isZh ? `宿主建议时区：${status.suggested_timezone}` : `Host suggested: ${status.suggested_timezone}`)
+                          : (isZh ? '宿主未提供可靠 IANA 时区（系统不会猜测默认值）' : 'Host timezone unavailable (no silent fallback)')}
+                      </div>
+                      {browserTZ && (
+                        <div>
+                          {isZh ? `当前浏览器时区：${browserTZ}` : `Browser timezone: ${browserTZ}`}
+                        </div>
+                      )}
+                      {conversion && browserTZ && (
+                        <div className="mt-1 font-medium text-[var(--foreground)]" data-testid="install-timezone-preview">
+                          {isZh
+                            ? `${trimmedTZ} 00:00 重置将在 ${browserTZ} 显示为 ${conversion.displayZh}${conversion.hasDST ? '（含夏令时，随季节变化）' : ''}`
+                            : `${trimmedTZ} 00:00 reset displays as ${conversion.displayEn} in ${browserTZ}${conversion.hasDST ? ' (DST varies by season)' : ''}`}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
           </div>
 
           <SegmentedTabs
@@ -689,6 +870,9 @@ function mergeSavedInstallForm(defaults: InstallForm, saved: unknown): InstallFo
   if (typeof value.http_addr === 'string') next.http_addr = value.http_addr;
   if (typeof value.smtp_addr === 'string') next.smtp_addr = value.smtp_addr;
   if (typeof value.frontend_dist === 'string') next.frontend_dist = value.frontend_dist;
+  if (typeof value.business_timezone === 'string' && isValidCanonicalIANATimezone(value.business_timezone)) {
+    next.business_timezone = value.business_timezone.trim();
+  }
   if (typeof value.dev_mode === 'boolean') next.dev_mode = value.dev_mode;
 
   return clearInstallSecrets(next);
@@ -714,6 +898,10 @@ function buildInitialForm(status?: InstallStatus): InstallForm {
   const host = cleanHost(status?.config?.mail_hostname || hostnameFromURL(publicURL) || 'mail.example.com');
   const databaseDriver = status?.config?.database_driver || 'sqlite';
   const postgres = parsePostgresURL(status?.config?.database_url || '');
+  const hostSuggestedTZ = status?.suggested_timezone?.trim() || '';
+  const initialBusinessTZ = isValidCanonicalIANATimezone(hostSuggestedTZ)
+    ? hostSuggestedTZ
+    : detectBrowserTimezone();
   return {
     admin_email: 'admin@example.com',
     admin_password: '',
@@ -734,6 +922,7 @@ function buildInitialForm(status?: InstallStatus): InstallForm {
     http_addr: status?.config?.http_addr || ':3000',
     smtp_addr: status?.config?.smtp_addr || ':2525',
     frontend_dist: 'web/dist',
+    business_timezone: initialBusinessTZ,
     dev_mode: false
   };
 }

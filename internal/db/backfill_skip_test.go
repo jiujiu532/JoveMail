@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"jovemail/internal/config"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 )
 
@@ -33,14 +34,15 @@ func TestBackfillMessageDailyStatsSkipsWhenNonEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 插入 message：若错误地全表扫，会写入当天 day 的统计。
-	msgDay := now.Local().Format("2006-01-02")
+	cal := localday.MustParseTimezone("Asia/Shanghai")
+	msgDay := cal.DayKey(now)
 	if err := database.Create(&models.Message{
 		ID: "skip-backfill-1", Recipient: "a@b.c", RecipientDomain: "b.c", RootDomain: "b.c",
 		FromAddress: "x@y.z", Subject: "s", ExpiresAt: now.Add(time.Hour), CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := BackfillMessageDailyStats(database); err != nil {
+	if err := BackfillMessageDailyStats(database, cal); err != nil {
 		t.Fatal(err)
 	}
 	var count int64
@@ -76,14 +78,15 @@ func TestBackfillMessageDailyStatsRunsWhenEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	day := now.Local().Format("2006-01-02")
+	cal := localday.MustParseTimezone("Asia/Shanghai")
+	day := cal.DayKey(now)
 	if err := database.Create(&models.Message{
 		ID: "backfill-empty-1", Recipient: "a@b.c", RecipientDomain: "b.c", RootDomain: "b.c",
 		FromAddress: "x@y.z", Subject: "s", ExpiresAt: now.Add(time.Hour), CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := BackfillMessageDailyStats(database); err != nil {
+	if err := BackfillMessageDailyStats(database, cal); err != nil {
 		t.Fatal(err)
 	}
 	var row models.MessageDailyStat
@@ -112,7 +115,8 @@ func TestBackfillMessageDailyStatsExcludesRemoteMessages(t *testing.T) {
 	}
 
 	now := time.Now()
-	day := now.Local().Format("2006-01-02")
+	cal := localday.MustParseTimezone("Asia/Shanghai")
+	day := cal.DayKey(now)
 	owner := models.User{
 		Email:         "backfill-owner@example.test",
 		PasswordHash:  "hash",
@@ -149,7 +153,7 @@ func TestBackfillMessageDailyStatsExcludesRemoteMessages(t *testing.T) {
 		}
 	}
 
-	if err := BackfillMessageDailyStats(database); err != nil {
+	if err := BackfillMessageDailyStats(database, cal); err != nil {
 		t.Fatal(err)
 	}
 	var stat models.MessageDailyStat

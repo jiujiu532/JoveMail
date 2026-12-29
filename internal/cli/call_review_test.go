@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"jovemail/internal/config"
+	appdb "jovemail/internal/db"
 	"jovemail/internal/models"
 
 	"github.com/glebarez/sqlite"
@@ -100,7 +101,10 @@ func TestCallReviewManualSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if err := db.AutoMigrate(&models.User{}, &models.APIKey{}, &models.APICallHold{}, &models.WalletOperation{}, &models.APIUsageLog{}, &models.AuditLog{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.APIKey{}, &models.APICallHold{}, &models.WalletOperation{}, &models.APIUsageLog{}, &models.AuditLog{}, &models.SiteCalendar{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := appdb.ConfirmSiteCalendar(db, "Asia/Shanghai", nil, models.SiteCalendarSourceCLI, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	password := []byte(t.Name())

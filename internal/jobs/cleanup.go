@@ -11,6 +11,7 @@ import (
 	"jovemail/internal/config"
 	"jovemail/internal/models"
 	"jovemail/internal/scheduler"
+	"jovemail/internal/sitecal"
 	"jovemail/internal/webhook"
 
 	"gorm.io/gorm"
@@ -137,12 +138,13 @@ func RunEmailDeliveryCleanup(db *gorm.DB, now time.Time) error {
 	if !db.Migrator().HasTable(&models.EmailDelivery{}) {
 		return nil
 	}
-	redactBefore := now.Add(-24 * time.Hour)
-	deleteBefore := now.Add(-30 * 24 * time.Hour)
+	redactBefore := now.UTC().Add(-24 * time.Hour)
+	deleteBefore := now.UTC().Add(-30 * 24 * time.Hour)
 	return db.Transaction(func(tx *gorm.DB) error {
+		redactCond, redactArg := sitecal.TimestampBeforeExpr(tx, "created_at", redactBefore)
 		if err := tx.Model(&models.EmailDelivery{}).
-			Where("created_at < ? AND status IN ?",
-				redactBefore,
+			Where(redactCond+" AND status IN ?",
+				redactArg,
 				[]string{models.EmailDeliveryStatusSucceeded, models.EmailDeliveryStatusFailed},
 			).
 			Updates(map[string]any{
@@ -151,19 +153,21 @@ func RunEmailDeliveryCleanup(db *gorm.DB, now time.Time) error {
 			}).Error; err != nil {
 			return err
 		}
-		return tx.Where("created_at < ?", deleteBefore).Delete(&models.EmailDelivery{}).Error
+		deleteCond, deleteArg := sitecal.TimestampBeforeExpr(tx, "created_at", deleteBefore)
+		return tx.Where(deleteCond, deleteArg).Delete(&models.EmailDelivery{}).Error
 	})
 }
 
 func RunExpiredRegistrationCleanup(db *gorm.DB, now time.Time) error {
 	return db.Transaction(func(tx *gorm.DB) error {
+		beforeCond, beforeArg := sitecal.TimestampBeforeExpr(tx, "expires_at", now)
 		if tx.Migrator().HasTable(&models.PendingRegistration{}) {
-			if err := tx.Where("expires_at < ?", now).Delete(&models.PendingRegistration{}).Error; err != nil {
+			if err := tx.Where(beforeCond, beforeArg).Delete(&models.PendingRegistration{}).Error; err != nil {
 				return err
 			}
 		}
 		if tx.Migrator().HasTable(&models.RegistrationCaptcha{}) {
-			return tx.Where("expires_at < ?", now).Delete(&models.RegistrationCaptcha{}).Error
+			return tx.Where(beforeCond, beforeArg).Delete(&models.RegistrationCaptcha{}).Error
 		}
 		return nil
 	})
@@ -176,13 +180,10 @@ func RunExpiredMessageCleanup(db *gorm.DB, now time.Time) error {
 func RunExpiredMessageCleanupWithStore(db *gorm.DB, now time.Time, store BlobStore) error {
 	var blobKeys []string
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		// 原信的保留期限可能来自站点本地时区或邮箱的 UTC 到期时间。
+		// 原信的保留期限可能来自站点本地时区或邮箱的 UTC 到期时间，统一按跨方言精确 UTC 比较。
 		expiredMessages := tx.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL")
-		if tx.Name() == "sqlite" {
-			expiredMessages = expiredMessages.Where("julianday(expires_at) < julianday(?)", now.UTC())
-		} else {
-			expiredMessages = expiredMessages.Where("expires_at < ?", now.UTC())
-		}
+		beforeCond, beforeArg := sitecal.TimestampBeforeExpr(tx, "expires_at", now)
+		expiredMessages = expiredMessages.Where(beforeCond, beforeArg)
 		expiredMessages = expiredMessages.Session(&gorm.Session{})
 		if store != nil {
 			keys, err := collectExpiredMessageStorageKeys(tx, expiredMessages)
@@ -325,10 +326,11 @@ func RunPendingDomainCleanupWithDataProtection(db *gorm.DB, now time.Time, prote
 }
 
 func expiredPendingDomainQuery(db *gorm.DB, now time.Time) *gorm.DB {
+	beforeCond, beforeArg := sitecal.TimestampBeforeExpr(db, "pending_delete_at", now)
 	return db.Where(
-		"active = ? AND first_verified_at IS NULL AND pending_delete_at IS NOT NULL AND pending_delete_at < ?",
+		"active = ? AND first_verified_at IS NULL AND pending_delete_at IS NOT NULL AND "+beforeCond,
 		true,
-		now,
+		beforeArg,
 	)
 }
 
@@ -380,15 +382,18 @@ func domainHasBusinessData(db *gorm.DB, d models.Domain) (bool, error) {
 }
 
 func RunAuditLogCleanup(db *gorm.DB, now time.Time, securityRetentionDays, activityRetentionDays int) error {
+	// 审计保留期属于绝对持续时长，按纯 UTC 24h 整数倍计算，不受宿主时区与 DST 缩放影响。
 	if activityRetentionDays > 0 {
-		cutoff := now.AddDate(0, 0, -activityRetentionDays)
-		if err := db.Where("category = ? AND created_at < ?", "activity", cutoff).Delete(&models.AuditLog{}).Error; err != nil {
+		cutoff := now.UTC().Add(-time.Duration(activityRetentionDays) * 24 * time.Hour)
+		cond, arg := sitecal.TimestampBeforeExpr(db, "created_at", cutoff)
+		if err := db.Where("category = ? AND "+cond, "activity", arg).Delete(&models.AuditLog{}).Error; err != nil {
 			return err
 		}
 	}
 	if securityRetentionDays > 0 {
-		cutoff := now.AddDate(0, 0, -securityRetentionDays)
-		return db.Where("(category <> ? OR category = '' OR category IS NULL) AND created_at < ?", "activity", cutoff).Delete(&models.AuditLog{}).Error
+		cutoff := now.UTC().Add(-time.Duration(securityRetentionDays) * 24 * time.Hour)
+		cond, arg := sitecal.TimestampBeforeExpr(db, "created_at", cutoff)
+		return db.Where("(category <> ? OR category = '' OR category IS NULL) AND "+cond, "activity", arg).Delete(&models.AuditLog{}).Error
 	}
 	return nil
 }
@@ -398,7 +403,8 @@ func RunExpiredRemoteLiveMailClaimCleanup(db *gorm.DB, now time.Time) error {
 	if db == nil || !db.Migrator().HasTable(&models.RemoteLiveMailClaim{}) {
 		return nil
 	}
-	return db.Where("expires_at < ?", now).Delete(&models.RemoteLiveMailClaim{}).Error
+	cond, arg := sitecal.TimestampBeforeExpr(db, "expires_at", now)
+	return db.Where(cond, arg).Delete(&models.RemoteLiveMailClaim{}).Error
 }
 
 // RunInboundSpoolCleanup deletes inbound_spool_items rows that have reached a
@@ -416,12 +422,14 @@ func RunInboundSpoolCleanup(db *gorm.DB, now time.Time, retentionDays int) error
 	if !db.Migrator().HasTable(&models.InboundSpoolItem{}) {
 		return nil
 	}
-	cutoff := now.AddDate(0, 0, -retentionDays)
+	// 入站暂存清理属于绝对持续时长，按纯 UTC 24h 整数倍计算，不受宿主时区与 DST 影响。
+	cutoff := now.UTC().Add(-time.Duration(retentionDays) * 24 * time.Hour)
+	cond, arg := sitecal.TimestampBeforeExpr(db, "created_at", cutoff)
 	terminalStatuses := []string{models.SpoolStatusCompleted, models.SpoolStatusFailed}
 	for {
 		var ids []uint
 		if err := db.Model(&models.InboundSpoolItem{}).
-			Where("status IN ? AND created_at < ?", terminalStatuses, cutoff).
+			Where("status IN ? AND "+cond, terminalStatuses, arg).
 			Order("id asc").
 			Limit(inboundSpoolCleanupBatchSize).
 			Pluck("id", &ids).Error; err != nil {

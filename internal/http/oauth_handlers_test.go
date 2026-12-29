@@ -12,12 +12,24 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"jovemail/internal/auth"
 	"jovemail/internal/config"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/secret"
+
+	"gorm.io/gorm"
 )
+
+func newOAuthTestHandler(t *testing.T, db *gorm.DB) *Handler {
+	t.Helper()
+	cal := seedConfirmedSiteCalendar(t, db, "Asia/Shanghai", time.Now())
+	h := &Handler{DB: db}
+	h.SetCalendar(cal)
+	return h
+}
 
 func TestBindOAuthIdentityCreatesSingleProviderBinding(t *testing.T) {
 	db := httpTestDB(t)
@@ -45,7 +57,7 @@ func TestBindOAuthIdentityCreatesSingleProviderBinding(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	handler := &Handler{DB: db}
+	handler := newOAuthTestHandler(t, db)
 
 	boundUser, err := handler.bindOAuthIdentity(user.ID, oauthProviderGitHub, OAuthUserInfo{
 		ProviderUID: "github-1",
@@ -177,7 +189,7 @@ func TestBindOAuthIdentityRejectsIdentityBoundToAnotherUser(t *testing.T) {
 	if err := db.Create(&second).Error; err != nil {
 		t.Fatal(err)
 	}
-	handler := &Handler{DB: db}
+	handler := newOAuthTestHandler(t, db)
 
 	if _, err := handler.bindOAuthIdentity(first.ID, oauthProviderLinuxDo, OAuthUserInfo{
 		ProviderUID: "linuxdo-1",
@@ -210,7 +222,7 @@ func TestBindOAuthIdentityMarksCurrentUserEmailVerified(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	handler := &Handler{DB: db}
+	handler := newOAuthTestHandler(t, db)
 
 	boundUser, err := handler.bindOAuthIdentity(user.ID, oauthProviderGitHub, OAuthUserInfo{
 		ProviderUID: "github-bind-me",
@@ -248,7 +260,7 @@ func TestBindOAuthIdentityFillsBlankNicknameAndAvatarURL(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	handler := &Handler{DB: db}
+	handler := newOAuthTestHandler(t, db)
 
 	boundUser, err := handler.bindOAuthIdentity(user.ID, oauthProviderLinuxDo, OAuthUserInfo{
 		ProviderUID: "linuxdo-bind-nickname",
@@ -289,7 +301,7 @@ func TestLoginOAuthUserRejectsUnverifiedEmailMatch(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	handler := &Handler{DB: db}
+	handler := newOAuthTestHandler(t, db)
 
 	_, _, err = handler.loginOAuthUser(oauthProviderGitHub, OAuthUserInfo{
 		ProviderUID: "github-claimed",
@@ -322,7 +334,7 @@ func TestLoginOAuthUserRejectsNewUserWhenRegistrationClosed(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	handler := &Handler{DB: db}
+	handler := newOAuthTestHandler(t, db)
 
 	_, isNew, err := handler.loginOAuthUser(oauthProviderGitHub, OAuthUserInfo{
 		ProviderUID: "github-new-closed",
@@ -388,7 +400,7 @@ func TestLoginOAuthUserAllowsExistingIdentityWhenRegistrationClosed(t *testing.T
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	handler := &Handler{DB: db}
+	handler := newOAuthTestHandler(t, db)
 
 	loggedIn, isNew, err := handler.loginOAuthUser(oauthProviderGitHub, OAuthUserInfo{
 		ProviderUID: "github-bound",
@@ -446,7 +458,7 @@ func TestLoginOAuthUserMergesVerifiedEmailMatch(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	handler := &Handler{DB: db}
+	handler := newOAuthTestHandler(t, db)
 
 	merged, isNew, err := handler.loginOAuthUser(oauthProviderGitHub, OAuthUserInfo{
 		ProviderUID: "github-verified",
@@ -478,7 +490,7 @@ func TestLoginOAuthUserCreatesNicknameAndAvatarURL(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	handler := &Handler{DB: db}
+	handler := newOAuthTestHandler(t, db)
 
 	user, isNew, err := handler.loginOAuthUser(oauthProviderGitHub, OAuthUserInfo{
 		ProviderUID: "github-new-nickname",
@@ -516,7 +528,7 @@ func TestLoginOAuthUserIgnoresUnsafeAvatarURL(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	handler := &Handler{DB: db}
+	handler := newOAuthTestHandler(t, db)
 	cases := []string{
 		"http://example.com/avatar.png",
 		"data:image/png;base64,abc",
@@ -558,7 +570,7 @@ func TestLoginOAuthUserNicknameFallbackAndNoOverwrite(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	handler := &Handler{DB: db}
+	handler := newOAuthTestHandler(t, db)
 
 	created, _, err := handler.loginOAuthUser(oauthProviderGitHub, OAuthUserInfo{
 		ProviderUID: "github-fallback",
@@ -870,6 +882,7 @@ func TestOAuthProviderClientSecretSealedAtRestAndLegacyCompatible(t *testing.T) 
 		Sessions: auth.NewSessionService("oauth-seal-session-secret-0123456789", db),
 		Secrets:  ciph,
 	}
+	handler.SetCalendar(localday.SystemLocal())
 	router := NewRouter(handler)
 	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{
 		"email":    admin.Email,

@@ -20,6 +20,7 @@ import (
 	"jovemail/internal/batchreview"
 	"jovemail/internal/config"
 	"jovemail/internal/events"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 	"jovemail/internal/ratelimit"
@@ -27,8 +28,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// expectedAdminRouteScopes 是独立于 routeContracts 的管理/DNS/version-check 路由权限基准表（共 98 条：
-// 89 /api/admin/* + 8 /api/dns-* + 1 GET /api/version/check）。
+// expectedAdminRouteScopes 是独立于 routeContracts 的管理/DNS/version-check 路由权限基准表（共 99 条：
+// 90 /api/admin/* + 8 /api/dns-* + 1 GET /api/version/check）。
 // 用于打破 routeContracts 自证循环，确保每次路由权限改动均须显式对齐。
 var expectedAdminRouteScopes = map[routeContractKey]string{
 	// Root 专属版本更新检查（1 条）
@@ -71,7 +72,7 @@ var expectedAdminRouteScopes = map[routeContractKey]string{
 	{method: http.MethodGet, path: "/api/admin/site-domains"}:            models.AdminDomains,
 	{method: http.MethodPost, path: "/api/admin/site-domains/{id}/kick"}: models.AdminDomains,
 
-	// OAuth / Registration / Security / Login / Quota Settings（12 条 root）
+	// OAuth / Registration / Security / Login / Quota Settings & Site Calendar（13 条 root）
 	{method: http.MethodGet, path: "/api/admin/oauth/providers"}:                   "root",
 	{method: http.MethodPatch, path: "/api/admin/oauth/providers/{provider}"}:      "root",
 	{method: http.MethodGet, path: "/api/admin/registration-settings"}:             "root",
@@ -84,6 +85,7 @@ var expectedAdminRouteScopes = map[routeContractKey]string{
 	{method: http.MethodPost, path: "/api/admin/login-settings/test-email"}:        "root",
 	{method: http.MethodGet, path: "/api/admin/quota-settings"}:                    "root",
 	{method: http.MethodPatch, path: "/api/admin/quota-settings"}:                  "root",
+	{method: http.MethodPost, path: "/api/admin/site-calendar/confirm"}:            "root",
 
 	// Supply（4 条：含管理读与白名单配置历史）
 	{method: http.MethodGet, path: "/api/admin/mail-planes"}:                   models.AdminSupply,
@@ -241,15 +243,15 @@ func TestRouteRegistryMatchesGinBidirectionally(t *testing.T) {
 		t.Fatalf("Gin /api/* routes missing from routeContracts:\n%s", strings.Join(missing, "\n"))
 	}
 
-	// 核对 89 个 /api/admin/* + 8 个 /api/dns-* = 97 组，另加 GET /api/version/check = 98 条。
-	if adminPrefixCount != 89 || dnsPrefixCount != 8 || versionCheckCount != 1 {
-		t.Fatalf("admin route counts = admin:%d dns:%d version_check:%d, want 89/8/1", adminPrefixCount, dnsPrefixCount, versionCheckCount)
+	// 核对 90 个 /api/admin/* + 8 个 /api/dns-* = 98 组，另加 GET /api/version/check = 99 条。
+	if adminPrefixCount != 90 || dnsPrefixCount != 8 || versionCheckCount != 1 {
+		t.Fatalf("admin route counts = admin:%d dns:%d version_check:%d, want 90/8/1", adminPrefixCount, dnsPrefixCount, versionCheckCount)
 	}
-	if modulePermCount != 71 || rootOnlyCount != 27 {
-		t.Fatalf("admin scope counts = module:%d root:%d, want 71/27", modulePermCount, rootOnlyCount)
+	if modulePermCount != 71 || rootOnlyCount != 28 {
+		t.Fatalf("admin scope counts = module:%d root:%d, want 71/28", modulePermCount, rootOnlyCount)
 	}
-	if len(expectedAdminRouteScopes) != 98 {
-		t.Fatalf("expectedAdminRouteScopes len = %d, want 98", len(expectedAdminRouteScopes))
+	if len(expectedAdminRouteScopes) != 99 {
+		t.Fatalf("expectedAdminRouteScopes len = %d, want 99", len(expectedAdminRouteScopes))
 	}
 
 	// 独立基准表 expectedAdminRouteScopes ↔ routeContracts 双向一致性核对（打破自证循环）。
@@ -268,7 +270,7 @@ func TestRouteRegistryMatchesGinBidirectionally(t *testing.T) {
 		}
 	}
 
-	// 以独立基准表驱动全量 98 条管理/DNS/version-check 路由的 canManageRoute 矩阵核查。
+	// 以独立基准表驱动全量 99 条管理/DNS/version-check 路由的 canManageRoute 矩阵核查。
 	root := &models.User{ID: 1, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	ordinary := &models.User{ID: 2, Role: models.UserRoleUser, Enabled: true}
 	disabledRoot := &models.User{ID: 3, Role: models.UserRoleAdmin, IsRoot: true, Enabled: false}
@@ -315,7 +317,7 @@ func TestRouteRegistryMatchesGinBidirectionally(t *testing.T) {
 	}
 }
 
-// TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests 经由真实 NewRouter 全量探测全部 98 条管理/DNS/version-check 路由，
+// TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests 经由真实 NewRouter 全量探测全部 99 条管理/DNS/version-check 路由，
 // 验证匿名、普通用户、以及仅有 exports 权限的管理员访问时一律返回 404（绝不暴露 200/400/409/500）。
 func TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests(t *testing.T) {
 	db := httpTestDB(t)
@@ -374,7 +376,7 @@ func TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests(t *testing.T) {
 	})
 
 	for _, principal := range principals {
-		// 重置测试限流器避免 98 条全量探测触发 IP 级限流干扰 404 断言。
+		// 重置测试限流器避免 99 条全量探测触发 IP 级限流干扰 404 断言。
 		h.RateLimiter = ratelimit.New()
 		for _, key := range keys {
 			target := concretePath(key.path)
@@ -1426,6 +1428,7 @@ func TestOptionalAPIKeyConsumesRouteContractsAndIgnoresNonKeyPlanes(t *testing.T
 		APIKeys:  svc,
 		Sessions: auth.NewSessionService("test-session", db),
 	}
+	h.SetCalendar(localday.SystemLocal())
 	router := NewRouter(h)
 
 	// 2a. 5 组会话专属路由仅携带有效 X-API-Key（无会话）必须返回 401 而非 403，且不消耗额度。

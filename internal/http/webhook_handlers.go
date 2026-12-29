@@ -296,7 +296,7 @@ func (h *Handler) testWebhook(c *gin.Context) {
 		fail(c, http.StatusConflict, webhook.ErrEndpointDisabled.Error())
 		return
 	}
-	delivery, err := webhook.EnqueueTestDelivery(h.DB, *endpoint, time.Now())
+	delivery, err := webhook.EnqueueTestDelivery(h.dbWithCalendar(), *endpoint, h.now())
 	var exhausted *quota.ErrQuotaExhausted
 	if errors.As(err, &exhausted) {
 		failQuota(c, exhausted)

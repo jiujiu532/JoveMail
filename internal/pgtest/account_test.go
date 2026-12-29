@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"jovemail/internal/billing"
+	appdb "jovemail/internal/db"
 	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
@@ -173,6 +174,9 @@ func waitForBoth(ctx context.Context, db *gorm.DB, blocker int, pids [2]int) err
 
 func TestPostgresConcurrentPlanRenewals(t *testing.T) {
 	db := openPostgres(t)
+	// 显式写入 UTC site_calendar，确保会员自然日历天续期在任何 DST 宿主环境上与 base.AddDate(0, 0, 60) 精确对齐。
+	_, _, calErr := appdb.ConfirmSiteCalendar(db, "UTC", nil, models.SiteCalendarSourceInstall, time.Now().UTC())
+	requirePG(t, calErr)
 	var plan models.Plan
 	requirePG(t, db.First(&plan, "code = ?", models.PlanCodePlus).Error)
 	base := time.Now().UTC().Truncate(time.Second).AddDate(0, 0, 10)

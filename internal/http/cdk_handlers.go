@@ -53,7 +53,7 @@ func (h *Handler) redeemCDK(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "code is required")
 		return
 	}
-	row, err := cdk.Redeem(h.DB, user.ID, code)
+	row, err := cdk.Redeem(h.dbWithCalendar(), user.ID, code)
 	if err != nil {
 		failCDKRedeem(c, err)
 		return

@@ -14,6 +14,7 @@ import (
 	"jovemail/internal/auth"
 	"jovemail/internal/billing"
 	"jovemail/internal/config"
+	appdb "jovemail/internal/db"
 	"jovemail/internal/models"
 
 	"github.com/glebarez/sqlite"
@@ -122,6 +123,14 @@ func (r Runner) runCallReview(ctx context.Context, cfg ResolvedConfig, args []st
 }
 
 func (req callReview) run(database *gorm.DB, password []byte, r Runner, cfg ResolvedConfig) (int, error) {
+	// 核对与补结算强依赖站点业务时区归桶；未确认或损坏时必须 fail-closed 拒绝执行，绝不猜测或回退 time.Local。
+	cal, _, calErr := appdb.LoadSiteCalendar(database)
+	if calErr != nil {
+		if errors.Is(calErr, appdb.ErrSiteCalendarNotConfigured) {
+			return ExitConfig, &ExitError{Code: ExitConfig, Message: "site business calendar is not configured; confirm timezone with 'jovemail calendar confirm --timezone <IANA>' first"}
+		}
+		return ExitServer, &ExitError{Code: ExitServer, Message: "site business calendar is invalid or unreadable; restore valid timezone rules before call-review"}
+	}
 	var actor models.User
 	err := database.Select("id", "role", "is_root", "enabled", "password_hash").First(&actor, req.rootID).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -149,7 +158,7 @@ func (req callReview) run(database *gorm.DB, password []byte, r Runner, cfg Reso
 		return ExitOK, writeLocalResult(r.Stdout, cfg, "call-review list", pending, nil, "", nil)
 	}
 	accepted := req.result == "accepted"
-	err = billing.ReviewInterruptedCall(database, req.userID, req.rootID, req.holdID, req.before, &accepted, req.evidence)
+	err = billing.ReviewInterruptedCallWithCalendar(database, cal, req.userID, req.rootID, req.holdID, req.before, &accepted, req.evidence)
 	switch {
 	case err == nil:
 		return ExitOK, writeLocalResult(r.Stdout, cfg, "call-review resolve", map[string]string{"result": req.result}, nil, "", nil)

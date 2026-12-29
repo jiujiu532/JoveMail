@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"jovemail/internal/config"
 	migrationFiles "jovemail/internal/db/migrations"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 
 	"gorm.io/driver/postgres"
@@ -491,8 +493,10 @@ func TestAutoMigrateBackfillsMessageDailyStats(t *testing.T) {
 	if err := database.AutoMigrate(&models.Message{}); err != nil {
 		t.Fatal(err)
 	}
-	today := time.Date(2026, 6, 8, 12, 0, 0, 0, time.Local)
-	oldDay := today.AddDate(0, 0, -2)
+	cal := localday.MustParseTimezone("Asia/Shanghai")
+	// UTC 16:30 属于北京时间次日 00:30，用于验证仅在加载站点业务日历后按上海日历回填。
+	today := time.Date(2026, 6, 8, 16, 30, 0, 0, time.UTC)
+	oldDay := time.Date(2026, 6, 6, 12, 0, 0, 0, time.UTC)
 	messages := []models.Message{
 		legacyMessage("message-daily-1", "a@example.test", "example.test", "example.test"),
 		legacyMessage("message-daily-2", "b@example.test", "example.test", "example.test"),
@@ -508,14 +512,77 @@ func TestAutoMigrateBackfillsMessageDailyStats(t *testing.T) {
 	if err := AutoMigrate(database); err != nil {
 		t.Fatal(err)
 	}
+	// 验证 SQLite 000027 经双次 AutoMigrate 不重建表，CHECK 约束与唯一索引完整保留。
+	if err := AutoMigrate(database); err != nil {
+		t.Fatalf("second AutoMigrate failed: %v", err)
+	}
+	var tableSQL string
+	if err := database.Raw(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'site_calendar'`).Scan(&tableSQL).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tableSQL, "CHECK (id = 1)") || !strings.Contains(tableSQL, "upgrade_confirm") {
+		t.Fatalf("site_calendar CHECK constraints lost after AutoMigrate: %s", tableSQL)
+	}
+	// 实测 id=2、空白时区名与非法 source 均被 SQLite CHECK 拒绝。
+	if err := database.Exec(`INSERT INTO site_calendar (id, timezone_name, confirmed_at, source, rules_build) VALUES (2, 'UTC', '2026-01-01T00:00:00Z', 'install', '')`).Error; err == nil {
+		t.Fatalf("expected CHECK (id = 1) to reject id=2")
+	}
+	if err := database.Exec(`INSERT INTO site_calendar (id, timezone_name, confirmed_at, source, rules_build) VALUES (1, '   ', '2026-01-01T00:00:00Z', 'install', '')`).Error; err == nil {
+		t.Fatalf("expected CHECK (length(trim(timezone_name)) > 0) to reject blank timezone")
+	}
+	if err := database.Exec(`INSERT INTO site_calendar (id, timezone_name, confirmed_at, source, rules_build) VALUES (1, 'UTC', '2026-01-01T00:00:00Z', 'illegal_source', '')`).Error; err == nil {
+		t.Fatalf("expected CHECK (source IN ...) to reject illegal_source")
+	}
+	// 实测 calendar_job_runs 唯一索引与失败/失联租约原子接管，同时绝不重跑 succeeded 记录。
+	t0 := time.Date(2026, 6, 9, 3, 0, 0, 0, time.UTC)
+	run1, claimed1, err := ClaimCalendarJobRunWithLease(database, "mx-check-daily", "site", "2026-06-09", t0, time.Hour)
+	if err != nil || !claimed1 || run1 == nil {
+		t.Fatalf("first claim = (%v, %v, %v), want claimed", run1, claimed1, err)
+	}
+	// 租约未过期时二次领取返回 false。
+	if _, claimedAgain, err := ClaimCalendarJobRunWithLease(database, "mx-check-daily", "site", "2026-06-09", t0.Add(30*time.Minute), time.Hour); err != nil || claimedAgain {
+		t.Fatalf("active lease claim = (%v, %v), want false", claimedAgain, err)
+	}
+	// 超过失联租约阈值（>1h）后原子接管成功。
+	run2, claimed2, err := ClaimCalendarJobRunWithLease(database, "mx-check-daily", "site", "2026-06-09", t0.Add(2*time.Hour), time.Hour)
+	if err != nil || !claimed2 || run2 == nil || run2.ID != run1.ID {
+		t.Fatalf("stale lease takeover = (%v, %v, %v), want takeover on id=%d", run2, claimed2, err, run1.ID)
+	}
+	// 标记 failed 后立刻允许重领；标记 succeeded 后绝不允许再次领取。
+	if err := FinishCalendarJobRun(database, run2.ID, models.CalendarJobStatusFailed, t0.Add(2*time.Hour+time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	run3, claimed3, err := ClaimCalendarJobRunWithLease(database, "mx-check-daily", "site", "2026-06-09", t0.Add(2*time.Hour+2*time.Minute), time.Hour)
+	if err != nil || !claimed3 || run3 == nil {
+		t.Fatalf("failed run re-claim = (%v, %v, %v), want claimed", run3, claimed3, err)
+	}
+	if err := FinishCalendarJobRun(database, run3.ID, models.CalendarJobStatusSucceeded, t0.Add(2*time.Hour+3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, claimedAfterSuccess, err := ClaimCalendarJobRunWithLease(database, "mx-check-daily", "site", "2026-06-09", t0.Add(10*time.Hour), time.Hour); err != nil || claimedAfterSuccess {
+		t.Fatalf("succeeded run re-claim = (%v, %v), want false", claimedAfterSuccess, err)
+	}
+
+	// AutoMigrate 本身不得在 site_calendar 确认前按宿主 time.Local 提前生成日桶。
+	var preCount int64
+	if err := database.Model(&models.MessageDailyStat{}).Count(&preCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if preCount != 0 {
+		t.Fatalf("AutoMigrate prematurely backfilled %d daily stats before site_calendar load", preCount)
+	}
+
+	if err := RunCalendarBackfills(database, cal, today); err != nil {
+		t.Fatal(err)
+	}
 
 	var stats []models.MessageDailyStat
 	if err := database.Order("day asc").Find(&stats).Error; err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]int64{
-		oldDay.Local().Format("2006-01-02"): 2,
-		today.Local().Format("2006-01-02"):  1,
+		"2026-06-06": 2,
+		"2026-06-09": 1, // UTC 2026-06-08 16:30 == 上海 2026-06-09 00:30
 	}
 	if len(stats) != len(want) {
 		t.Fatalf("message daily stats = %+v, want %d days", stats, len(want))
@@ -527,22 +594,56 @@ func TestAutoMigrateBackfillsMessageDailyStats(t *testing.T) {
 	}
 }
 
+// TestLoadSiteCalendarDoesNotPollutePinnedConnection 回归验证：
+// 在 db.Connection 提供的 clone=0 固定连接上调用 LoadSiteCalendar / ResolveOrLegacy（site_calendar 尚无记录）
+// 不得污染 conn.Error 或 conn.Statement，否则后续 conn.Transaction 会继承 ErrRecordNotFound 并泄漏未回滚事务。
+func TestLoadSiteCalendarDoesNotPollutePinnedConnection(t *testing.T) {
+	database := openSQLiteTestDB(t)
+	if err := AutoMigrate(database); err != nil {
+		t.Fatal(err)
+	}
+	err := database.Connection(func(conn *gorm.DB) error {
+		if _, _, loadErr := LoadSiteCalendar(conn); !errors.Is(loadErr, ErrSiteCalendarNotConfigured) {
+			return loadErr
+		}
+		if conn.Error != nil {
+			t.Fatalf("LoadSiteCalendar polluted pinned conn.Error = %v", conn.Error)
+		}
+		txExecuted := false
+		if txErr := conn.Transaction(func(tx *gorm.DB) error {
+			txExecuted = true
+			var count int64
+			return tx.Model(&models.User{}).Count(&count).Error
+		}); txErr != nil {
+			t.Fatalf("conn.Transaction after LoadSiteCalendar failed: %v", txErr)
+		}
+		if !txExecuted {
+			t.Fatal("conn.Transaction callback was never executed")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestIncrementMessageDailyStatAccumulates(t *testing.T) {
 	database := openSQLiteTestDB(t)
 	if err := database.AutoMigrate(&models.MessageDailyStat{}); err != nil {
 		t.Fatal(err)
 	}
 	// 固定同日本地时刻，避免 wall-clock 23:xx +1h 跨日导致断言不稳定。
-	now := time.Date(2026, 6, 9, 12, 0, 0, 0, time.Local)
-	if err := IncrementMessageDailyStat(database, now, 1); err != nil {
+	cal := localday.MustParseTimezone("Asia/Shanghai")
+	now := time.Date(2026, 6, 9, 12, 0, 0, 0, cal.Location())
+	if err := IncrementMessageDailyStat(database, cal, now, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := IncrementMessageDailyStat(database, now.Add(time.Hour), 2); err != nil {
+	if err := IncrementMessageDailyStat(database, cal, now.Add(time.Hour), 2); err != nil {
 		t.Fatal(err)
 	}
 
 	var stat models.MessageDailyStat
-	if err := database.First(&stat, "day = ?", now.Local().Format("2006-01-02")).Error; err != nil {
+	if err := database.First(&stat, "day = ?", cal.DayKey(now)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if stat.MessageCount != 3 {
@@ -555,18 +656,19 @@ func TestIncrementMessageDailyStatSplitsAcrossLocalDays(t *testing.T) {
 	if err := database.AutoMigrate(&models.MessageDailyStat{}); err != nil {
 		t.Fatal(err)
 	}
-	// 本地 23:30 → +1h 到次日 00:30，应分入两个日桶。
-	day1At := time.Date(2026, 6, 9, 23, 30, 0, 0, time.Local)
+	// 站点时区 23:30 → +1h 到次日 00:30，应分入两个日桶。
+	cal := localday.MustParseTimezone("Asia/Shanghai")
+	day1At := time.Date(2026, 6, 9, 23, 30, 0, 0, cal.Location())
 	day2At := day1At.Add(time.Hour)
-	if err := IncrementMessageDailyStat(database, day1At, 1); err != nil {
+	if err := IncrementMessageDailyStat(database, cal, day1At, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := IncrementMessageDailyStat(database, day2At, 2); err != nil {
+	if err := IncrementMessageDailyStat(database, cal, day2At, 2); err != nil {
 		t.Fatal(err)
 	}
 
-	day1 := day1At.Local().Format("2006-01-02")
-	day2 := day2At.Local().Format("2006-01-02")
+	day1 := cal.DayKey(day1At)
+	day2 := cal.DayKey(day2At)
 	if day1 == day2 {
 		t.Fatalf("fixture did not cross local day: %s", day1)
 	}
@@ -633,11 +735,12 @@ func TestBackfillUserPublicMailboxTodayUsesLocalDayKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 固定非本地时区入参；日键与 created_at 窗口均按本地日对齐。
+	// 固定非站点时区入参；日键与 created_at 窗口均按站点业务日历对齐。
+	cal := localday.MustParseTimezone("Asia/Shanghai")
 	source := time.FixedZone("UTC-5", -5*60*60)
 	nowRemote := time.Date(2026, 7, 21, 20, 0, 0, 0, source)
-	localDayStart := startOfLocalDay(nowRemote)
-	localDayKey := nowRemote.Local().Format("2006-01-02")
+	siteDayStart, _ := cal.DayBounds(nowRemote)
+	siteDayKey := cal.DayKey(nowRemote)
 	remoteDayKey := nowRemote.Format("2006-01-02")
 	mailbox := models.Mailbox{
 		OwnerID:   user.ID,
@@ -645,13 +748,13 @@ func TestBackfillUserPublicMailboxTodayUsesLocalDayKey(t *testing.T) {
 		LocalPart: "today-utc",
 		Host:      "public-utc.test",
 		DomainID:  publicDomain.ID,
-		CreatedAt: localDayStart.Add(2 * time.Hour),
+		CreatedAt: siteDayStart.Add(2 * time.Hour),
 	}
 	if err := database.Create(&mailbox).Error; err != nil {
 		t.Fatal(err)
 	}
 
-	if err := backfillUserPublicMailboxToday(database, nowRemote); err != nil {
+	if err := backfillUserPublicMailboxToday(database, cal, nowRemote); err != nil {
 		t.Fatal(err)
 	}
 
@@ -659,9 +762,9 @@ func TestBackfillUserPublicMailboxTodayUsesLocalDayKey(t *testing.T) {
 	if err := database.First(&refreshed, user.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if refreshed.PublicMailboxDate != localDayKey {
-		t.Fatalf("public_mailbox_date = %q, want local day %q (source format would be %q)",
-			refreshed.PublicMailboxDate, localDayKey, remoteDayKey)
+	if refreshed.PublicMailboxDate != siteDayKey {
+		t.Fatalf("public_mailbox_date = %q, want site day %q (source format would be %q)",
+			refreshed.PublicMailboxDate, siteDayKey, remoteDayKey)
 	}
 	if refreshed.PublicMailboxToday != 1 {
 		t.Fatalf("public_mailbox_today = %d, want 1", refreshed.PublicMailboxToday)
@@ -800,7 +903,8 @@ func TestBackfillMailboxCountersUsesExistingMailboxes(t *testing.T) {
 	if err := database.Create(&privateDomain).Error; err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
+	cal := localday.MustParseTimezone("Asia/Shanghai")
+	now := time.Date(2026, 6, 9, 12, 0, 0, 0, cal.Location())
 	old := now.AddDate(0, 0, -1)
 	mailboxes := []models.Mailbox{
 		{OwnerID: user.ID, Email: "today@public.test", LocalPart: "today", Host: "public.test", DomainID: publicDomain.ID, CreatedAt: now},
@@ -811,7 +915,7 @@ func TestBackfillMailboxCountersUsesExistingMailboxes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := BackfillMailboxCounters(database); err != nil {
+	if err := BackfillMailboxCountersAt(database, cal, now); err != nil {
 		t.Fatal(err)
 	}
 	var refreshedUser models.User
@@ -821,8 +925,8 @@ func TestBackfillMailboxCountersUsesExistingMailboxes(t *testing.T) {
 	if refreshedUser.PublicMailboxCreated != 2 || refreshedUser.PrivateMailboxCreated != 1 {
 		t.Fatalf("user counters public/private = %d/%d, want 2/1", refreshedUser.PublicMailboxCreated, refreshedUser.PrivateMailboxCreated)
 	}
-	if refreshedUser.PublicMailboxDate != now.Format("2006-01-02") || refreshedUser.PublicMailboxToday != 1 {
-		t.Fatalf("today counter date/count = %q/%d, want today/1", refreshedUser.PublicMailboxDate, refreshedUser.PublicMailboxToday)
+	if refreshedUser.PublicMailboxDate != cal.DayKey(now) || refreshedUser.PublicMailboxToday != 1 {
+		t.Fatalf("today counter date/count = %q/%d, want %s/1", refreshedUser.PublicMailboxDate, refreshedUser.PublicMailboxToday, cal.DayKey(now))
 	}
 	var refreshedPublic models.Domain
 	if err := database.First(&refreshedPublic, publicDomain.ID).Error; err != nil {

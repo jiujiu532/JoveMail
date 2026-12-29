@@ -12,8 +12,10 @@ import (
 
 	"jovemail/internal/auth"
 	"jovemail/internal/billing"
+	appdb "jovemail/internal/db"
 	"jovemail/internal/domainpool"
 	httpapi "jovemail/internal/http"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 
 	"gorm.io/gorm"
@@ -64,7 +66,10 @@ func TestPostgresDomainCatalogBatch(t *testing.T) {
 					inserted = append(inserted, tx.RowsAffected)
 				}
 			}))
-			h := &httpapi.Handler{DB: db, Sessions: auth.NewSessionService("", db), APIKeys: auth.APIKeyService{DB: db}}
+			cal, calRow, calErr := appdb.ConfirmSiteCalendar(db, "UTC", nil, models.SiteCalendarSourceInstall, time.Now().UTC())
+			requirePG(t, calErr)
+			h := &httpapi.Handler{DB: db, Sessions: auth.NewSessionService("", db), APIKeys: auth.APIKeyService{DB: db, Calendar: cal}, Clock: localday.RealClock{}}
+			h.SetCalendarWithRecord(cal, calRow)
 			token, err := h.Sessions.Create(buyer.ID, buyer.Role, time.Hour)
 			requirePG(t, err)
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/domain-catalog/purchase", strings.NewReader(`{

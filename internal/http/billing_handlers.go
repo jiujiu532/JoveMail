@@ -99,7 +99,7 @@ func (h *Handler) createBillingCheckout(c *gin.Context) {
 			walletFailure(c, billing.ErrInvalidAmount)
 			return
 		}
-		order, err := billing.PurchasePlan(h.DB, user.ID, plan.ID, duration, input.RequestID, input.ExpectedCents)
+		order, err := billing.PurchasePlan(h.dbWithCalendar(), user.ID, plan.ID, duration, input.RequestID, input.ExpectedCents)
 		if err != nil {
 			walletFailure(c, err)
 			return
@@ -298,13 +298,13 @@ func (h *Handler) getBillingBalance(c *gin.Context) {
 		walletFailure(c, err)
 		return
 	}
-	now := time.Now()
+	now := h.now()
 	plan, expiry, err := quotaPkg.MembershipAt(h.DB, user, now)
 	if err != nil {
 		walletFailure(c, err)
 		return
 	}
-	remaining, reset, err := billing.DomainAllowance(h.DB, user, now)
+	remaining, reset, err := billing.DomainAllowanceWithCalendar(h.DB, h.calendar(), user, now)
 	if err != nil {
 		walletFailure(c, err)
 		return
@@ -407,7 +407,7 @@ func (h *Handler) epayPaymentCallback(c *gin.Context) {
 		c.String(http.StatusBadRequest, "fail")
 		return
 	}
-	_, status, err := billing.FulfillOrder(h.DB, result.OrderNo, result.ProviderTradeNo)
+	_, status, err := billing.FulfillOrder(h.dbWithCalendar(), result.OrderNo, result.ProviderTradeNo)
 	if err != nil {
 		c.String(http.StatusInternalServerError, "fail")
 		return
@@ -1108,7 +1108,7 @@ func (h *Handler) adminApproveOrderManually(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_, status, err := billing.ApproveManualOrder(h.DB, order.ID, "MANUAL-"+order.OrderNo)
+	_, status, err := billing.ApproveManualOrder(h.dbWithCalendar(), order.ID, "MANUAL-"+order.OrderNo)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return

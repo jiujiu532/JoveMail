@@ -367,7 +367,22 @@ func (s *Session) deliverSync(parsed mailparser.ParsedMessage, occupied map[uint
 			if err := models.RecordDeliveryEvidence(tx, msg); err != nil {
 				return err
 			}
-			if err := appdb.IncrementMessageDailyStat(tx, msg.CreatedAt, 1); err != nil {
+			explicitCal := s.service.Calendar
+			if explicitCal == nil && s.service.CalendarProvider != nil {
+				explicitCal = s.service.CalendarProvider()
+				if explicitCal == nil {
+					return &gosmtp.SMTPError{
+						Code:         451,
+						EnhancedCode: gosmtp.EnhancedCode{4, 3, 0},
+						Message:      "Site business calendar is not confirmed yet; please retry later",
+					}
+				}
+			}
+			cal, calErr := appdb.ResolveSiteCalendarOrLegacy(tx, explicitCal)
+			if calErr != nil {
+				return calErr
+			}
+			if err := appdb.IncrementMessageDailyStat(tx, cal, msg.CreatedAt, 1); err != nil {
 				return err
 			}
 			if err := createMessageAttachments(tx, msg.ID, parsed.Attachments); err != nil {
@@ -376,7 +391,7 @@ func (s *Session) deliverSync(parsed mailparser.ParsedMessage, occupied map[uint
 			if err := runExtractors(tx, msg); err != nil {
 				slog.Warn("extractor evaluate failed", "message_id", msg.ID, "error", err)
 			}
-			if err := webhook.EnqueueMessage(tx, s.service.Config, msg); err != nil {
+			if err := webhook.EnqueueMessage(appdb.WithCalendar(tx, cal), s.service.Config, msg); err != nil {
 				return err
 			}
 			notices = append(notices, delivery{

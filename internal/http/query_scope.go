@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	appdb "jovemail/internal/db"
 	"jovemail/internal/models"
 
 	"gorm.io/gorm"
@@ -268,44 +269,11 @@ func parseConsolePositiveInt64(raw string) (int64, bool) {
 }
 
 func isPostgresDialector(tx *gorm.DB) bool {
-	return tx != nil && tx.Dialector != nil && tx.Name() == "postgres"
+	return appdb.IsPostgres(tx)
 }
 
-// sqliteCanonicalUTCTimestampExpr 将 SQLite 文本时间戳（可能混存 +08:00、-05:00、+00:00、Z 与不同小数位）
-// 转为定长 30 字符 UTC 纳秒串 YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ。
-//
-// 之所以不直接使用 SQLite 的 julianday() 或 unixepoch(..., 'subsec')：
-// SQLite 内部日期解析器（date.c computeJD）按毫秒四舍五入（s*1000.0 + 0.5），
-// 会把 12:00:00.999999Z 错进位成 12:00:01.000Z，且浮点数存在精度损失。
-// 本表达式先剥离小数部分再用 strftime('%Y-%m-%dT%H:%M:%S', ...) 精确换算整秒 UTC，
-// 再把原始小数位右补零到 9 位拼接，既无浮点误差，又严格保留亚秒与跨时区全序。
 func sqliteCanonicalUTCTimestampExpr(column string) string {
-	tail := fmt.Sprintf("substr(%s, 21)", column)
-	tzExpr := fmt.Sprintf(
-		"trim(CASE WHEN instr(%s, '+') > 0 THEN substr(%s, instr(%s, '+')) "+
-			"WHEN instr(%s, '-') > 0 THEN substr(%s, instr(%s, '-')) "+
-			"WHEN instr(upper(%s), 'Z') > 0 THEN 'Z' "+
-			"ELSE '' END)",
-		tail, tail, tail,
-		tail, tail, tail,
-		tail,
-	)
-	fracExpr := fmt.Sprintf(
-		"trim(CASE WHEN instr(%s, '+') > 0 THEN substr(%s, 1, instr(%s, '+') - 1) "+
-			"WHEN instr(%s, '-') > 0 THEN substr(%s, 1, instr(%s, '-') - 1) "+
-			"WHEN instr(upper(%s), 'Z') > 0 THEN substr(%s, 1, instr(upper(%s), 'Z') - 1) "+
-			"ELSE %s END)",
-		tail, tail, tail,
-		tail, tail, tail,
-		tail, tail, tail,
-		tail,
-	)
-	return fmt.Sprintf(
-		"(CASE WHEN %s IS NULL THEN NULL "+
-			"WHEN substr(%s, 20, 1) = '.' THEN strftime('%%Y-%%m-%%dT%%H:%%M:%%S', substr(%s, 1, 19) || (%s)) || '.' || substr((%s) || '000000000', 1, 9) || 'Z' "+
-			"ELSE strftime('%%Y-%%m-%%dT%%H:%%M:%%S', substr(%s, 1, 19) || trim(substr(%s, 20))) || '.000000000Z' END)",
-		column, column, column, tzExpr, fracExpr, column, column,
-	)
+	return appdb.SQLiteCanonicalUTCTimestampExpr(column)
 }
 
 // consoleTimestampOrderExpr 返回跨方言精确时间排序表达式：

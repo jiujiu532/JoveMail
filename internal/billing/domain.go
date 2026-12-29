@@ -6,8 +6,10 @@ import (
 	"math"
 	"time"
 
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
+	"jovemail/internal/sitecal"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -53,8 +55,19 @@ type DomainQuote struct {
 }
 
 func DomainAllowance(db *gorm.DB, user *models.User, now time.Time) (int64, time.Time, error) {
-	start := now.Local()
-	reset := time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, time.Local)
+	return DomainAllowanceWithCalendar(db, nil, user, now)
+}
+
+// DomainAllowanceWithCalendar 按站点业务日历计算当月免费域名邮箱抵扣余量与次月重置时刻。
+func DomainAllowanceWithCalendar(db *gorm.DB, cal *localday.Calendar, user *models.User, now time.Time) (int64, time.Time, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	resolved, err := sitecal.ResolveOrLegacy(db, cal)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	_, reset := resolved.MonthBounds(now)
 	p, _, err := quota.MembershipAt(db, user, now)
 	if err != nil {
 		return 0, reset, err
@@ -75,17 +88,29 @@ func DomainAllowance(db *gorm.DB, user *models.User, now time.Time) (int64, time
 		return 0, reset, nil
 	}
 	var used int64
-	err = db.Model(&models.WalletOperation{}).Where("user_id = ? AND kind = ? AND month_key = ? AND status = ?", user.ID, kindDomain, quota.MonthKey(now), statusDelivered).Select("COALESCE(SUM(covered),0)").Scan(&used).Error
+	err = db.Model(&models.WalletOperation{}).Where("user_id = ? AND kind = ? AND month_key = ? AND status = ?", user.ID, kindDomain, resolved.MonthKey(now), statusDelivered).Select("COALESCE(SUM(covered),0)").Scan(&used).Error
 	return max(0, limit-used), reset, err
 }
 
 func QuoteDomain(db *gorm.DB, order DomainOrder, now time.Time) (DomainQuote, error) {
+	return QuoteDomainWithCalendar(db, nil, order, now)
+}
+
+// QuoteDomainWithCalendar 使用显式站点业务日历报价域名邮箱购买。
+func QuoteDomainWithCalendar(db *gorm.DB, cal *localday.Calendar, order DomainOrder, now time.Time) (DomainQuote, error) {
 	q := DomainQuote{Mode: order.Mode, Count: order.Count, TTLHours: order.TTLHours, HoldingRemaining: -1, DailyRemaining: -1}
 	if q.Mode == "" {
 		q.Mode = PaymentPlan
 	}
 	if order.Count < 1 || order.UserID == 0 || order.DomainID == 0 || (q.Mode != PaymentPlan && q.Mode != PaymentBalance && q.Mode != PaymentCombined) {
 		return q, ErrInvalidAmount
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	resolved, err := sitecal.ResolveOrLegacy(db, cal)
+	if err != nil {
+		return q, err
 	}
 	var user models.User
 	if err := db.First(&user, order.UserID).Error; err != nil {
@@ -102,7 +127,7 @@ func QuoteDomain(db *gorm.DB, order DomainOrder, now time.Time) (DomainQuote, er
 	if !domain.Active || domain.PoolMembership == models.PoolMembershipSuspended || (!q.Public && (domain.OwnerID == nil || *domain.OwnerID != user.ID)) {
 		return q, gorm.ErrRecordNotFound
 	}
-	left, err := quota.CheckPurchase(db, &user, quota.PlaneDomain, order.Count, now)
+	left, err := quota.CheckPurchaseWithCalendar(db, resolved, &user, quota.PlaneDomain, order.Count, now)
 	if err != nil {
 		return q, err
 	}
@@ -121,7 +146,7 @@ func QuoteDomain(db *gorm.DB, order DomainOrder, now time.Time) (DomainQuote, er
 	if q.UnitCents == 0 {
 		return q, nil
 	}
-	q.FreeRemaining, q.ResetAt, err = DomainAllowance(db, &user, now)
+	q.FreeRemaining, q.ResetAt, err = DomainAllowanceWithCalendar(db, resolved, &user, now)
 	if err != nil {
 		return q, err
 	}
@@ -142,6 +167,18 @@ func QuoteDomain(db *gorm.DB, order DomainOrder, now time.Time) (DomainQuote, er
 // BuyDomain 在建箱事务内串行复算持有、日限、抵扣与余额，交付失败全额回滚。
 // 重试仅返回原实体 ID，由调用方核实仍可访问。复用旧箱不调用本函数。
 func BuyDomain(tx *gorm.DB, order DomainOrder, deliver func() ([]uint, error)) ([]uint, error) {
+	return BuyDomainWithCalendar(tx, nil, order, time.Now(), deliver)
+}
+
+// BuyDomainWithCalendar 使用显式站点业务日历与统一采样时刻完成域名邮箱购买交付。
+func BuyDomainWithCalendar(tx *gorm.DB, cal *localday.Calendar, order DomainOrder, now time.Time, deliver func() ([]uint, error)) ([]uint, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	resolved, err := sitecal.ResolveOrLegacy(tx, cal)
+	if err != nil {
+		return nil, err
+	}
 	user, err := quota.BilledUser(tx, order.UserID)
 	if err != nil {
 		return nil, err
@@ -172,8 +209,7 @@ func BuyDomain(tx *gorm.DB, order DomainOrder, deliver func() ([]uint, error)) (
 			return nil, err
 		}
 	}
-	now := time.Now()
-	q, err := QuoteDomain(tx, order, now)
+	q, err := QuoteDomainWithCalendar(tx, resolved, order, now)
 	if err != nil {
 		return nil, err
 	}
@@ -202,12 +238,12 @@ func BuyDomain(tx *gorm.DB, order DomainOrder, deliver func() ([]uint, error)) (
 		}
 	}
 	if !quota.IsRoot(user) {
-		if err := quota.Consume(tx, user.ID, quota.DimDomainMailboxDaily, order.Count); err != nil {
+		if err := quota.ConsumeWithCalendar(tx, resolved, user.ID, quota.DimDomainMailboxDaily, order.Count, now); err != nil {
 			return nil, err
 		}
 	}
 	op.Cents, op.Quantity, op.Mode = -q.AmountCents, order.Count, q.Mode
-	op.MonthKey, op.UnitCents, op.Covered, op.PaidUnits = quota.MonthKey(now), q.UnitCents, q.Covered, q.PaidUnits
+	op.MonthKey, op.UnitCents, op.Covered, op.PaidUnits = resolved.MonthKey(now), q.UnitCents, q.Covered, q.PaidUnits
 	// 零价且无需回查的申请不额外保留订单。
 	track := order.RequestID != "" || q.Covered > 0 || q.AmountCents > 0
 	if track {

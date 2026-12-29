@@ -139,7 +139,7 @@ func (h *Handler) authenticateAPIKeyRequest(c *gin.Context, plain string) bool {
 		fail(c, http.StatusTooManyRequests, "rate limit exceeded")
 		return false
 	}
-	key, err := h.APIKeys.Authenticate(plain)
+	key, err := h.apiKeyService().Authenticate(plain)
 	if err != nil {
 		h.logAPIKeyAuthFailure(c, plain, err)
 		status := http.StatusUnauthorized

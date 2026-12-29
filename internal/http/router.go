@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -21,6 +22,7 @@ import (
 	"jovemail/internal/events"
 	"jovemail/internal/frontend"
 	"jovemail/internal/jobs"
+	"jovemail/internal/localday"
 	"jovemail/internal/mailer"
 	"jovemail/internal/ratelimit"
 	"jovemail/internal/remotesync"
@@ -73,13 +75,17 @@ type Handler struct {
 		Seal(plain string) (string, error)
 		Open(payload string) (string, error)
 	}
-	BillingOpener      *billing.RuntimeOpener
-	RemoteRefreshLocks *remotesync.RefreshCoordinator
+	BillingOpener       *billing.RuntimeOpener
+	RemoteRefreshLocks  *remotesync.RefreshCoordinator
+	Clock               localday.Clock
+	OnCalendarConfirmed func(*localday.Calendar) error
 
-	rateLimiterOnce sync.Once
-	importStartMu   sync.Mutex
-	importCancelMu  sync.Mutex
-	importCancels   map[uint]context.CancelFunc
+	siteCalendar         atomic.Pointer[cachedSiteCalendar]
+	calendarActivatingMu sync.Mutex
+	rateLimiterOnce      sync.Once
+	importStartMu        sync.Mutex
+	importCancelMu       sync.Mutex
+	importCancels        map[uint]context.CancelFunc
 	// remoteSyncRunnerHook is an optional same-package test hook to inject
 	// provider/runner failures without real network I/O.
 	remoteSyncRunnerHook func(*remotesync.Runner)
@@ -108,6 +114,7 @@ func NewRouter(h *Handler) *gin.Engine {
 		h.securityHeaders(),
 		h.cors(),
 		h.loadSession(),
+		h.requireConfirmedSiteCalendar(),
 		h.optionalAPIKey(),
 		h.requireSameOriginSessionWrite(),
 		h.requireConsoleContract(),
@@ -465,6 +472,7 @@ func (h *Handler) registerAdminGovernanceRoutes(adminGroup *gin.RouterGroup) {
 	adminGroup.PATCH("/admin/login-security", h.adminPatchLoginSecurity)
 	adminGroup.GET("/admin/login-settings", h.adminLoginSettings)
 	adminGroup.PATCH("/admin/login-settings", h.patchAdminLoginSettings)
+	adminGroup.POST("/admin/site-calendar/confirm", h.confirmAdminSiteCalendar)
 	adminGroup.POST("/admin/login-settings/test-email", h.testAdminLoginSettingsEmail)
 	adminGroup.GET("/admin/quota-settings", h.adminQuotaSettings)
 	adminGroup.PATCH("/admin/quota-settings", h.patchAdminQuotaSettings)

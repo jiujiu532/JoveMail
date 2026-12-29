@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	appdb "jovemail/internal/db"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 	"jovemail/internal/version"
@@ -73,6 +75,10 @@ func (h *Handler) stats(c *gin.Context) {
 	if !allowed {
 		return
 	}
+	now := h.now()
+	cal := h.calendar()
+	todayStart, _ := cal.DayBounds(now)
+	usageCond, usageArg := appdb.TimestampAtOrAfterExpr(h.DB, "created_at", todayStart)
 	scope := h.scopeMessages(actor)
 	domainScope := h.scopeDomains(actor)
 	var messages, domains, apiKeys, mailboxes, publicDomains, apiUsageToday int64
@@ -81,7 +87,7 @@ func (h *Handler) stats(c *gin.Context) {
 	publicMailboxCapableDomainQuery(domainScope.Session(&gorm.Session{})).Count(&publicDomains)
 	h.scopeAPIKeys(actor).Count(&apiKeys)
 	scope.Session(&gorm.Session{}).Distinct("recipient").Count(&mailboxes)
-	h.scopeAPIUsage(actor).Where("created_at >= ?", startOfDay(time.Now())).Count(&apiUsageToday)
+	h.scopeAPIUsage(actor).Where(usageCond, usageArg).Count(&apiUsageToday)
 	data := gin.H{
 		"messages":        messages,
 		"domains":         domains,
@@ -97,7 +103,7 @@ func (h *Handler) stats(c *gin.Context) {
 			fail(c, http.StatusUnauthorized, "login required")
 			return
 		}
-		held, err := quota.CountUnexpiredMailboxes(h.DB, ownerID, time.Now())
+		held, err := quota.CountUnexpiredMailboxes(h.DB, ownerID, now)
 		if err != nil {
 			fail(c, http.StatusInternalServerError, err.Error())
 			return
@@ -117,36 +123,36 @@ func (h *Handler) stats(c *gin.Context) {
 
 const maxCustomTimeseriesDays = 366
 
-func parseTimeseriesWindow(c *gin.Context, defaultDays, maxDays int) (time.Time, int, string) {
+func parseTimeseriesWindow(c *gin.Context, cal *localday.Calendar, now time.Time, defaultDays, maxDays int) (time.Time, int, string) {
 	startRaw := strings.TrimSpace(c.Query("start"))
 	endRaw := strings.TrimSpace(c.Query("end"))
-	today := startOfDay(time.Now())
+	today, _ := cal.DayBounds(now)
 
 	if startRaw != "" || endRaw != "" {
 		endDay := today
 		if endRaw != "" {
-			parsedEnd, err := time.ParseInLocation("2006-01-02", endRaw, time.Local)
+			parsedEnd, err := cal.ParseDay(endRaw)
 			if err != nil {
 				return time.Time{}, 0, "invalid end date, expected YYYY-MM-DD"
 			}
-			endDay = startOfDay(parsedEnd)
+			endDay = parsedEnd
 		}
 
-		startDay := endDay.AddDate(0, 0, -(defaultDays - 1))
+		startDay := cal.AddDayStarts(endDay, -(defaultDays - 1))
 		if startRaw != "" {
-			parsedStart, err := time.ParseInLocation("2006-01-02", startRaw, time.Local)
+			parsedStart, err := cal.ParseDay(startRaw)
 			if err != nil {
 				return time.Time{}, 0, "invalid start date, expected YYYY-MM-DD"
 			}
-			startDay = startOfDay(parsedStart)
+			startDay = parsedStart
 		}
 
 		if startDay.After(endDay) {
 			return time.Time{}, 0, "start date must not be after end date"
 		}
 
-		sy, sm, sd := startDay.Date()
-		ey, em, ed := endDay.Date()
+		sy, sm, sd := startDay.In(cal.Location()).Date()
+		ey, em, ed := endDay.In(cal.Location()).Date()
 		startUTC := time.Date(sy, sm, sd, 0, 0, 0, 0, time.UTC)
 		endUTC := time.Date(ey, em, ed, 0, 0, 0, 0, time.UTC)
 		days := int(endUTC.Sub(startUTC)/(24*time.Hour)) + 1
@@ -160,7 +166,7 @@ func parseTimeseriesWindow(c *gin.Context, defaultDays, maxDays int) (time.Time,
 	if days < 2 {
 		days = 7
 	}
-	earliest := today.AddDate(0, 0, -(days - 1))
+	earliest := cal.AddDayStarts(today, -(days - 1))
 	return earliest, days, ""
 }
 
@@ -170,7 +176,8 @@ func (h *Handler) statsTimeseries(c *gin.Context) {
 		return
 	}
 	actor := &requestActor{User: user}
-	earliest, days, errMsg := parseTimeseriesWindow(c, 30, 90)
+	cal := h.calendar()
+	earliest, days, errMsg := parseTimeseriesWindow(c, cal, h.now(), 30, 90)
 	if errMsg != "" {
 		fail(c, http.StatusBadRequest, errMsg)
 		return
@@ -184,41 +191,39 @@ func (h *Handler) statsTimeseries(c *gin.Context) {
 	))
 }
 
-func (h *Handler) statsTimeseriesData(days int, messageScope, apiScope, domainScope *gorm.DB) gin.H {
-	today := startOfDay(time.Now())
-	earliest := today.AddDate(0, 0, -(days - 1))
-	return h.statsTimeseriesDataRange(earliest, days, messageScope, apiScope, domainScope)
-}
-
 func (h *Handler) statsTimeseriesDataRange(earliest time.Time, days int, messageScope, apiScope, domainScope *gorm.DB) gin.H {
-	earliest = startOfDay(earliest)
+	cal := h.calendar()
+	earliest, _ = cal.DayBounds(earliest)
 	labels := make([]string, days)
 	messages := make([]int64, days)
 	apiCalls := make([]int64, days)
 	domains := make([]int64, days)
 
 	var totalDomainsBeforeWindow int64
-	domainScope.Session(&gorm.Session{}).Where("created_at < ?", earliest).Count(&totalDomainsBeforeWindow)
+	beforeCond, beforeArg := appdb.TimestampBeforeExpr(h.DB, "created_at", earliest)
+	domainScope.Session(&gorm.Session{}).Where(beforeCond, beforeArg).Count(&totalDomainsBeforeWindow)
 	runningDomains := totalDomainsBeforeWindow
 
 	for i := 0; i < days; i++ {
-		dayStart := earliest.AddDate(0, 0, i)
-		dayEnd := dayStart.AddDate(0, 0, 1)
-		labels[i] = dayStart.Format("2006-01-02")
+		dayStart := cal.AddDayStarts(earliest, i)
+		_, dayEnd := cal.DayBounds(dayStart)
+		labels[i] = cal.DayKey(dayStart)
+		rangeCond, rangeArgs := appdb.TimestampRangeExpr(h.DB, "created_at", dayStart, dayEnd)
 		var msgCount, apiCount, domainAdded int64
-		messageScope.Session(&gorm.Session{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&msgCount)
-		apiScope.Session(&gorm.Session{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&apiCount)
-		domainScope.Session(&gorm.Session{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&domainAdded)
+		messageScope.Session(&gorm.Session{}).Where(rangeCond, rangeArgs...).Count(&msgCount)
+		apiScope.Session(&gorm.Session{}).Where(rangeCond, rangeArgs...).Count(&apiCount)
+		domainScope.Session(&gorm.Session{}).Where(rangeCond, rangeArgs...).Count(&domainAdded)
 		runningDomains += domainAdded
 		messages[i] = msgCount
 		apiCalls[i] = apiCount
 		domains[i] = runningDomains
 	}
 	return gin.H{
-		"days":      labels,
-		"messages":  messages,
-		"domains":   domains,
-		"api_calls": apiCalls,
+		"business_timezone": cal.Name(),
+		"days":              labels,
+		"messages":          messages,
+		"domains":           domains,
+		"api_calls":         apiCalls,
 	}
 }
 
@@ -226,8 +231,9 @@ func (h *Handler) adminStats(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
 	}
-	now := time.Now()
-	today := startOfDay(now)
+	now := h.now()
+	cal := h.calendar()
+	today, _ := cal.DayBounds(now)
 	var totalMessages, mailboxes, publicMailboxes, privateMailboxes, activeDomains, failedDomains, pendingDomains, totalDomains, usageToday int64
 	var publicDomains, privateDomains, inactiveDomains, verifiedDomains, expiringDomains, expiredDomains int64
 	var users, adminUsers, regularUsers, enabledUsers, disabledUsers, apiKeys, activeAPIKeys, disabledAPIKeys, staleDomains int64
@@ -252,9 +258,14 @@ func (h *Handler) adminStats(c *gin.Context) {
 	h.DB.Model(&models.Domain{}).Where("mx_verified = ?", true).Count(&verifiedDomains)
 	h.DB.Model(&models.Domain{}).Where("active = ? AND mx_verified = ?", true, false).Count(&failedDomains)
 	h.DB.Model(&models.Domain{}).Where("active = ? AND first_verified_at IS NULL AND pending_delete_at IS NOT NULL", true).Count(&pendingDomains)
-	h.DB.Model(&models.Domain{}).Where("last_mx_check_at IS NULL OR last_mx_check_at < ?", now.Add(-24*time.Hour)).Count(&staleDomains)
-	h.DB.Model(&models.Domain{}).Where("domain_expires_at IS NOT NULL AND domain_expires_at >= ? AND domain_expires_at < ?", now, now.AddDate(0, 0, 30)).Count(&expiringDomains)
-	h.DB.Model(&models.Domain{}).Where("domain_expires_at IS NOT NULL AND domain_expires_at < ?", now).Count(&expiredDomains)
+	staleCond, staleArg := appdb.TimestampBeforeExpr(h.DB, "last_mx_check_at", now.UTC().Add(-24*time.Hour))
+	h.DB.Model(&models.Domain{}).Where("last_mx_check_at IS NULL OR "+staleCond, staleArg).Count(&staleDomains)
+	// 域名到期预警使用纯绝对 30*24h 时长，不随宿主时区或 DST 伸缩。
+	expiryHorizon := now.UTC().Add(30 * 24 * time.Hour)
+	expiringCond, expiringArgs := appdb.TimestampRangeExpr(h.DB, "domain_expires_at", now.UTC(), expiryHorizon)
+	h.DB.Model(&models.Domain{}).Where("domain_expires_at IS NOT NULL AND "+expiringCond, expiringArgs...).Count(&expiringDomains)
+	expiredCond, expiredArg := appdb.TimestampBeforeExpr(h.DB, "domain_expires_at", now.UTC())
+	h.DB.Model(&models.Domain{}).Where("domain_expires_at IS NOT NULL AND "+expiredCond, expiredArg).Count(&expiredDomains)
 	h.DB.Model(&models.User{}).Count(&users)
 	h.DB.Model(&models.User{}).Where("role = ?", models.UserRoleAdmin).Count(&adminUsers)
 	h.DB.Model(&models.User{}).Where("role = ?", models.UserRoleUser).Count(&regularUsers)
@@ -263,8 +274,10 @@ func (h *Handler) adminStats(c *gin.Context) {
 	h.DB.Model(&models.APIKey{}).Count(&apiKeys)
 	h.DB.Model(&models.APIKey{}).Where("enabled = ?", true).Count(&activeAPIKeys)
 	h.DB.Model(&models.APIKey{}).Where("enabled = ?", false).Count(&disabledAPIKeys)
-	h.DB.Model(&models.APIUsageLog{}).Where("created_at >= ?", today).Count(&usageToday)
+	usageTodayCond, usageTodayArg := appdb.TimestampAtOrAfterExpr(h.DB, "created_at", today)
+	h.DB.Model(&models.APIUsageLog{}).Where(usageTodayCond, usageTodayArg).Count(&usageToday)
 	ok(c, gin.H{
+		"business_timezone":                           cal.Name(),
 		"messages":                                    totalMessages,
 		"first_party_messages":                        totalMessages,
 		"remote_messages":                             remoteMessages,
@@ -298,9 +311,9 @@ func (h *Handler) adminStats(c *gin.Context) {
 		"api_usage_today":                             usageToday,
 		"growth": gin.H{
 			"today":        h.adminCreatedCountsSince(today),
-			"last_7_days":  h.adminCreatedCountsSince(today.AddDate(0, 0, -6)),
-			"last_30_days": h.adminCreatedCountsSince(today.AddDate(0, 0, -29)),
-			"last_90_days": h.adminCreatedCountsSince(today.AddDate(0, 0, -89)),
+			"last_7_days":  h.adminCreatedCountsSince(cal.AddDayStarts(today, -6)),
+			"last_30_days": h.adminCreatedCountsSince(cal.AddDayStarts(today, -29)),
+			"last_90_days": h.adminCreatedCountsSince(cal.AddDayStarts(today, -89)),
 		},
 		"dev_mode":                h.Config.DevMode,
 		"expected_mx":             h.Config.ExpectedMX,
@@ -312,7 +325,8 @@ func (h *Handler) adminStatsTimeseries(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
 	}
-	earliest, days, errMsg := parseTimeseriesWindow(c, 7, 90)
+	cal := h.calendar()
+	earliest, days, errMsg := parseTimeseriesWindow(c, cal, h.now(), 7, 90)
 	if errMsg != "" {
 		fail(c, http.StatusBadRequest, errMsg)
 		return
@@ -322,11 +336,12 @@ func (h *Handler) adminStatsTimeseries(c *gin.Context) {
 
 func (h *Handler) adminCreatedCountsSince(since time.Time) gin.H {
 	var mailboxes, domains, users, apiCalls, remoteMessages int64
-	h.DB.Model(&models.Mailbox{}).Where("created_at >= ?", since).Count(&mailboxes)
-	h.DB.Model(&models.Domain{}).Where("created_at >= ?", since).Count(&domains)
-	h.DB.Model(&models.User{}).Where("created_at >= ?", since).Count(&users)
-	h.DB.Model(&models.APIUsageLog{}).Where("created_at >= ?", since).Count(&apiCalls)
-	remoteMessageScope(h.DB).Where("created_at >= ?", since).Count(&remoteMessages)
+	sinceCond, sinceArg := appdb.TimestampAtOrAfterExpr(h.DB, "created_at", since)
+	h.DB.Model(&models.Mailbox{}).Where(sinceCond, sinceArg).Count(&mailboxes)
+	h.DB.Model(&models.Domain{}).Where(sinceCond, sinceArg).Count(&domains)
+	h.DB.Model(&models.User{}).Where(sinceCond, sinceArg).Count(&users)
+	h.DB.Model(&models.APIUsageLog{}).Where(sinceCond, sinceArg).Count(&apiCalls)
+	remoteMessageScope(h.DB).Where(sinceCond, sinceArg).Count(&remoteMessages)
 	return gin.H{
 		"messages":        h.adminMessageCountSince(since),
 		"remote_messages": remoteMessages,
@@ -338,13 +353,15 @@ func (h *Handler) adminCreatedCountsSince(since time.Time) gin.H {
 }
 
 func (h *Handler) adminStatsTimeseriesData(days int) gin.H {
-	today := startOfDay(time.Now())
-	earliest := today.AddDate(0, 0, -(days - 1))
+	cal := h.calendar()
+	today, _ := cal.DayBounds(h.now())
+	earliest := cal.AddDayStarts(today, -(days - 1))
 	return h.adminStatsTimeseriesDataRange(earliest, days)
 }
 
 func (h *Handler) adminStatsTimeseriesDataRange(earliest time.Time, days int) gin.H {
-	earliest = startOfDay(earliest)
+	cal := h.calendar()
+	earliest, _ = cal.DayBounds(earliest)
 	labels := make([]string, days)
 	messages := make([]int64, days)
 	messageTotals := make([]int64, days)
@@ -360,22 +377,24 @@ func (h *Handler) adminStatsTimeseriesDataRange(earliest time.Time, days int) gi
 
 	var runningMessages, runningDomains, runningMailboxes, runningUsers int64
 	runningMessages = h.adminMessageCountBefore(earliest)
-	h.DB.Model(&models.Domain{}).Where("created_at < ?", earliest).Count(&runningDomains)
-	h.DB.Model(&models.Mailbox{}).Where("created_at < ?", earliest).Count(&runningMailboxes)
-	h.DB.Model(&models.User{}).Where("created_at < ?", earliest).Count(&runningUsers)
+	beforeCond, beforeArg := appdb.TimestampBeforeExpr(h.DB, "created_at", earliest)
+	h.DB.Model(&models.Domain{}).Where(beforeCond, beforeArg).Count(&runningDomains)
+	h.DB.Model(&models.Mailbox{}).Where(beforeCond, beforeArg).Count(&runningMailboxes)
+	h.DB.Model(&models.User{}).Where(beforeCond, beforeArg).Count(&runningUsers)
 
 	for i := 0; i < days; i++ {
-		dayStart := earliest.AddDate(0, 0, i)
-		dayEnd := dayStart.AddDate(0, 0, 1)
-		labels[i] = dayStart.Format("2006-01-02")
+		dayStart := cal.AddDayStarts(earliest, i)
+		_, dayEnd := cal.DayBounds(dayStart)
+		labels[i] = cal.DayKey(dayStart)
+		rangeCond, rangeArgs := appdb.TimestampRangeExpr(h.DB, "created_at", dayStart, dayEnd)
 
 		messageAdded := messageAdds[i]
 		var remoteAdded, apiCount, domainAdded, mailboxAdded, userAdded int64
-		remoteMessageScope(h.DB).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&remoteAdded)
-		h.DB.Model(&models.APIUsageLog{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&apiCount)
-		h.DB.Model(&models.Domain{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&domainAdded)
-		h.DB.Model(&models.Mailbox{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&mailboxAdded)
-		h.DB.Model(&models.User{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&userAdded)
+		remoteMessageScope(h.DB).Where(rangeCond, rangeArgs...).Count(&remoteAdded)
+		h.DB.Model(&models.APIUsageLog{}).Where(rangeCond, rangeArgs...).Count(&apiCount)
+		h.DB.Model(&models.Domain{}).Where(rangeCond, rangeArgs...).Count(&domainAdded)
+		h.DB.Model(&models.Mailbox{}).Where(rangeCond, rangeArgs...).Count(&mailboxAdded)
+		h.DB.Model(&models.User{}).Where(rangeCond, rangeArgs...).Count(&userAdded)
 
 		runningMessages += messageAdded
 		runningDomains += domainAdded
@@ -394,6 +413,7 @@ func (h *Handler) adminStatsTimeseriesDataRange(earliest time.Time, days int) gi
 	}
 
 	return gin.H{
+		"business_timezone":   cal.Name(),
 		"days":                labels,
 		"messages":            messages,
 		"message_totals":      messageTotals,
@@ -410,10 +430,11 @@ func (h *Handler) adminStatsTimeseriesDataRange(earliest time.Time, days int) gi
 }
 
 func (h *Handler) adminMessageCountSince(since time.Time) int64 {
-	start := startOfDay(since)
-	today := startOfDay(time.Now())
+	cal := h.calendar()
+	start, _ := cal.DayBounds(since)
+	today, _ := cal.DayBounds(h.now())
 	days := 1
-	for day := start; day.Before(today); day = day.AddDate(0, 0, 1) {
+	for day := start; day.Before(today); day = cal.AddDayStarts(day, 1) {
 		days++
 	}
 	counts := h.adminMessageCountsByDay(start, days)
@@ -425,7 +446,8 @@ func (h *Handler) adminMessageCountSince(since time.Time) int64 {
 }
 
 func (h *Handler) adminMessageCountBefore(cutoff time.Time) int64 {
-	dayKey := startOfDay(cutoff).Format("2006-01-02")
+	cal := h.calendar()
+	dayKey := cal.DayKey(cutoff)
 	var statTotal int64
 	if h.DB.Migrator().HasTable(&models.MessageDailyStat{}) {
 		h.DB.Model(&models.MessageDailyStat{}).
@@ -434,7 +456,8 @@ func (h *Handler) adminMessageCountBefore(cutoff time.Time) int64 {
 			Scan(&statTotal)
 	}
 	var liveTotal int64
-	h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND created_at < ?", cutoff).Count(&liveTotal)
+	beforeCond, beforeArg := appdb.TimestampBeforeExpr(h.DB, "created_at", cutoff)
+	h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND "+beforeCond, beforeArg).Count(&liveTotal)
 	if liveTotal > statTotal {
 		return liveTotal
 	}
@@ -446,16 +469,18 @@ func (h *Handler) adminMessageCountsByDay(earliest time.Time, days int) []int64 
 	if days <= 0 {
 		return counts
 	}
+	cal := h.calendar()
+	earliest, _ = cal.DayBounds(earliest)
 	dayIndex := make(map[string]int, days)
 	for i := 0; i < days; i++ {
-		dayIndex[earliest.AddDate(0, 0, i).Format("2006-01-02")] = i
+		dayIndex[cal.DayKey(cal.AddDayStarts(earliest, i))] = i
 	}
 
 	if h.DB.Migrator().HasTable(&models.MessageDailyStat{}) {
-		latest := earliest.AddDate(0, 0, days-1).Format("2006-01-02")
+		latest := cal.DayKey(cal.AddDayStarts(earliest, days-1))
 		var rows []models.MessageDailyStat
 		if err := h.DB.Model(&models.MessageDailyStat{}).
-			Where("day >= ? AND day <= ?", earliest.Format("2006-01-02"), latest).
+			Where("day >= ? AND day <= ?", cal.DayKey(earliest), latest).
 			Find(&rows).Error; err == nil {
 			for _, row := range rows {
 				if index, ok := dayIndex[row.Day]; ok && row.MessageCount > counts[index] {
@@ -466,10 +491,11 @@ func (h *Handler) adminMessageCountsByDay(earliest time.Time, days int) []int64 
 	}
 
 	for i := 0; i < days; i++ {
-		dayStart := earliest.AddDate(0, 0, i)
-		dayEnd := dayStart.AddDate(0, 0, 1)
+		dayStart := cal.AddDayStarts(earliest, i)
+		_, dayEnd := cal.DayBounds(dayStart)
+		rangeCond, rangeArgs := appdb.TimestampRangeExpr(h.DB, "created_at", dayStart, dayEnd)
 		var liveCount int64
-		h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&liveCount)
+		h.DB.Unscoped().Model(&models.Message{}).Where("remote_connection_id IS NULL AND "+rangeCond, rangeArgs...).Count(&liveCount)
 		if liveCount > counts[i] {
 			counts[i] = liveCount
 		}

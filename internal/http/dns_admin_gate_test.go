@@ -12,6 +12,7 @@ import (
 	"jovemail/internal/billing"
 	"jovemail/internal/config"
 	appdb "jovemail/internal/db"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/secret"
 )
@@ -218,6 +219,7 @@ func TestEpayCallbackStrictlyRejectsUnsignedAndInvalidSignatures(t *testing.T) {
 		Sessions: auth.NewSessionService("strict-session-secret-0123456789", db),
 		Secrets:  ciph,
 	}
+	handler.SetCalendar(localday.SystemLocal())
 	router := NewRouter(handler)
 
 	validParams := map[string]string{
@@ -344,6 +346,7 @@ func TestDNSChangeSetSanitizesAdapterError(t *testing.T) {
 		Sessions: auth.NewSessionService("dns-sanitize-session-0123456789", db),
 		Secrets:  ciph,
 	}
+	handler.SetCalendar(localday.SystemLocal())
 	router := NewRouter(handler)
 	login := perform(router, http.MethodPost, "/api/auth/login", map[string]any{"email": admin.Email, "password": "password123"}, nil)
 	if login.Code != http.StatusOK {

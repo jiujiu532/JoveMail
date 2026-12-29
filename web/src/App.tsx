@@ -12,6 +12,7 @@ import type { MeResponse } from './types';
 import { useText } from './locales';
 import { useAppStore } from './store';
 import { ErrorBoundary } from './components/shared';
+import { SiteCalendarConfirmBanner } from './features/admin/components/SiteCalendarConfirmBanner';
 import { syncAuthzUser } from './lib/authzGeneration';
 import { notifySuccess } from './lib/feedback';
 import { resolveShareLocation } from './lib/legacyRouteAdapter';
@@ -108,37 +109,6 @@ function AppContent({ externalRouter }: { externalRouter?: AppRouter }) {
     return () => window.removeEventListener(CONTRACT_MISMATCH_EVENT, onMismatch);
   }, []);
 
-  // 动态同步版本失配横幅实际高度到 CSS 变量，避免挤压或遮挡 .sidebar / .topbar 与桌面端 100dvh 锁高容器。
-  useLayoutEffect(() => {
-    const rootStyle = document.documentElement.style;
-    const bannerEl = contractMismatch ? contractBannerRef.current : null;
-    if (!bannerEl) {
-      rootStyle.setProperty('--contract-banner-height', '0px');
-      return;
-    }
-
-    const syncBannerHeight = () => {
-      const rectHeight = bannerEl.getBoundingClientRect().height;
-      const measured = rectHeight > 0 ? rectHeight : bannerEl.offsetHeight;
-      rootStyle.setProperty('--contract-banner-height', `${Math.ceil(measured)}px`);
-    };
-
-    syncBannerHeight();
-
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(syncBannerHeight);
-      observer.observe(bannerEl);
-    }
-    window.addEventListener('resize', syncBannerHeight);
-
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', syncBannerHeight);
-      rootStyle.setProperty('--contract-banner-height', '0px');
-    };
-  }, [contractMismatch, language]);
-
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const applyTheme = () => {
@@ -203,8 +173,64 @@ function AppContent({ externalRouter }: { externalRouter?: AppRouter }) {
     me.isLoading || (!me.isError && me.data?.installed === false && installStatus.isLoading);
   const needsInstall = !bootLoading && !me.isError && me.data?.installed === false;
   const installedConfirmed = !bootLoading && !me.isError && me.data?.installed === true;
+  // 匿名/未登录或 /api/auth/me 尚未带回完整态时，结合 /api/install/status 判定已安装态，确保维护横幅可见。
+  const isInstalled = installedConfirmed || installStatus.data?.installed === true;
   const installCheckFailed = !bootLoading && me.isError;
   const user = me.isError ? null : (me.data?.user ?? null);
+
+  const calendarStatus = me.data?.calendar_status || installStatus.data?.calendar_status;
+  const needsCalendarConfirmation =
+    !isShareRoute && !bootLoading && isInstalled && calendarStatus === 'needs_confirmation';
+  const invalidCalendar =
+    !isShareRoute && !bootLoading && isInstalled && calendarStatus === 'invalid';
+  const hasTopBanner = needsCalendarConfirmation || invalidCalendar || Boolean(contractMismatch);
+
+  // 动态同步顶部全部粘性横幅（版本失配 + 站点业务时区确认/故障横幅）的合并高度，避免桌面端 100dvh 锁高容器底部裁切。
+  useLayoutEffect(() => {
+    const rootStyle = document.documentElement.style;
+    const bannerEl = hasTopBanner ? contractBannerRef.current : null;
+    if (!bannerEl) {
+      rootStyle.setProperty('--contract-banner-height', '0px');
+      return;
+    }
+
+    const measureEl = (el: HTMLElement) => {
+      const rectHeight = el.getBoundingClientRect().height;
+      return rectHeight > 0 ? rectHeight : el.offsetHeight;
+    };
+
+    const syncBannerHeight = () => {
+      const containerHeight = measureEl(bannerEl);
+      let childrenHeight = 0;
+      for (const child of Array.from(bannerEl.children)) {
+        if (child instanceof HTMLElement) {
+          childrenHeight += measureEl(child);
+        }
+      }
+      const measured = Math.max(containerHeight, childrenHeight);
+      rootStyle.setProperty('--contract-banner-height', `${Math.ceil(measured)}px`);
+    };
+
+    syncBannerHeight();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(syncBannerHeight);
+      observer.observe(bannerEl);
+      for (const child of Array.from(bannerEl.children)) {
+        if (child instanceof HTMLElement) {
+          observer.observe(child);
+        }
+      }
+    }
+    window.addEventListener('resize', syncBannerHeight);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', syncBannerHeight);
+      rootStyle.setProperty('--contract-banner-height', '0px');
+    };
+  }, [hasTopBanner, needsCalendarConfirmation, invalidCalendar, contractMismatch, language, user?.id]);
 
   // C2：在身份确认后、渲染子路由前同步写入账号 ID（确保 F5 刷新首帧即可命中 u{id} 槽，不误读 anon）
   if (!bootLoading) {
@@ -234,6 +260,17 @@ function AppContent({ externalRouter }: { externalRouter?: AppRouter }) {
   const refreshInstall = useCallback(async () => {
     await queryClient.refetchQueries({ queryKey: ['install-status'] });
   }, [queryClient]);
+
+  // 当用户从匿名态登录为 Root 或切换账号时，主动重拉 /api/install/status 以获取 Root 专属的 suggested_timezone。
+  const prevUserIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (bootLoading || isShareRoute) return;
+    const currentId = user?.id ?? null;
+    if (currentId !== null && prevUserIdRef.current !== currentId) {
+      void refreshInstall();
+    }
+    prevUserIdRef.current = currentId;
+  }, [bootLoading, isShareRoute, refreshInstall, user?.id]);
 
   const runtimeValue = useMemo(
     () => ({
@@ -266,25 +303,39 @@ function AppContent({ externalRouter }: { externalRouter?: AppRouter }) {
 
   return (
     <AppRouteRuntimeProvider value={runtimeValue}>
-      {contractMismatch && (
-        <div
-          ref={contractBannerRef}
-          role="alert"
-          data-contract-mismatch="true"
-          className="sticky top-0 z-[80] flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/40 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 shadow-sm dark:bg-amber-950/95 dark:text-amber-100"
-        >
-          <span>
-            {language === 'zh-CN'
-              ? '控制台版本与服务端不匹配，已暂停写入以保护本地草稿，请手动刷新页面后再继续提交。'
-              : 'Console version does not match the server. Writes are paused to protect local drafts; refresh the page manually to continue.'}
-          </span>
-          <button
-            type="button"
-            className="rounded border border-amber-600/40 bg-amber-100 px-3 py-1 text-xs font-medium text-amber-950 hover:bg-amber-200 dark:bg-amber-900 dark:text-amber-50 dark:hover:bg-amber-800"
-            onClick={() => window.location.reload()}
-          >
-            {language === 'zh-CN' ? '立即刷新' : 'Refresh now'}
-          </button>
+      {hasTopBanner && (
+        <div ref={contractBannerRef} className="sticky top-0 z-[80]">
+          {(needsCalendarConfirmation || invalidCalendar) && (
+            <SiteCalendarConfirmBanner
+              user={user}
+              calendarStatus={invalidCalendar ? 'invalid' : 'needs_confirmation'}
+              suggestedTimezone={installStatus.data?.suggested_timezone}
+              onConfirmed={async () => {
+                await Promise.all([refreshAuth(), refreshInstall()]);
+                await queryClient.invalidateQueries();
+              }}
+            />
+          )}
+          {contractMismatch && (
+            <div
+              role="alert"
+              data-contract-mismatch="true"
+              className="sticky top-0 z-[80] flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/40 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 shadow-sm dark:bg-amber-950/95 dark:text-amber-100"
+            >
+              <span>
+                {language === 'zh-CN'
+                  ? '控制台版本与服务端不匹配，已暂停写入以保护本地草稿，请手动刷新页面后再继续提交。'
+                  : 'Console version does not match the server. Writes are paused to protect local drafts; refresh the page manually to continue.'}
+              </span>
+              <button
+                type="button"
+                className="rounded border border-amber-600/40 bg-amber-100 px-3 py-1 text-xs font-medium text-amber-950 hover:bg-amber-200 dark:bg-amber-900 dark:text-amber-50 dark:hover:bg-amber-800"
+                onClick={() => window.location.reload()}
+              >
+                {language === 'zh-CN' ? '立即刷新' : 'Refresh now'}
+              </button>
+            </div>
+          )}
         </div>
       )}
       <RouterProvider router={router} />

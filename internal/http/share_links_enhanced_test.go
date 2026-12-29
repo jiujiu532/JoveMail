@@ -18,6 +18,7 @@ import (
 	"jovemail/internal/config"
 	"jovemail/internal/domain"
 	"jovemail/internal/events"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/secret"
 
@@ -766,6 +767,7 @@ func newProdShareTestRouter(t *testing.T, db *gorm.DB, withCipher bool) http.Han
 		}
 		handler.Secrets = ciph
 	}
+	handler.SetCalendar(localday.SystemLocal())
 	return NewRouter(handler)
 }
 

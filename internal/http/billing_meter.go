@@ -7,6 +7,7 @@ import (
 
 	"jovemail/internal/auth"
 	"jovemail/internal/billing"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 
@@ -23,7 +24,9 @@ func (h *Handler) meteredRequest(c *gin.Context) {
 		c.Abort()
 		return
 	}
-	hold, err := billing.ReserveCallWithCheck(h.DB, *key.OwnerID, key.ID, c.FullPath(), c.Request.Method, func(fresh models.APIKey) error {
+	cal := h.calendar()
+	now := h.now()
+	hold, err := billing.ReserveCallWithCalendar(h.DB, cal, *key.OwnerID, key.ID, c.FullPath(), c.Request.Method, now, func(fresh models.APIKey) error {
 		// 认证与预占之间可能发生撤权。后续资源过滤也必须使用锁内读取的范围。
 		*key = fresh
 		if !allowedKeyOperation(c, key) {
@@ -49,7 +52,7 @@ func (h *Handler) meteredRequest(c *gin.Context) {
 		c.Abort()
 		return
 	}
-	w := &meteredWriter{ResponseWriter: c.Writer, db: h.DB, hold: hold, key: key}
+	w := &meteredWriter{ResponseWriter: c.Writer, db: h.DB, cal: cal, hold: hold, key: key}
 	c.Writer = w
 	defer func() {
 		c.Writer = w.ResponseWriter
@@ -88,6 +91,7 @@ func (w *meteredWriter) interruptedRead() bool {
 type meteredWriter struct {
 	gin.ResponseWriter
 	db       *gorm.DB
+	cal      *localday.Calendar
 	hold     models.APICallHold
 	key      *models.APIKey
 	finished bool
@@ -99,10 +103,10 @@ func (w *meteredWriter) finish(ok bool) bool {
 		return !w.failed
 	}
 	w.finished = true
-	err := billing.FinishCall(w.db, w.hold, ok)
+	err := billing.FinishCallWithCalendar(w.db, w.cal, w.hold, ok)
 	if err != nil && !ok {
 		// 只重试明确未受理的释放。用独立事务按原预占幂等领取，已结算的行不会再次扣款。
-		err = billing.FinishCall(w.db, w.hold, false)
+		err = billing.FinishCallWithCalendar(w.db, w.cal, w.hold, false)
 	}
 	if err != nil {
 		w.pending()
@@ -154,7 +158,7 @@ func (w *meteredWriter) Flush() {
 // 购箱等事务内就能确定结果的写操作随业务一并结算。响应阶段重入时原预占已不存在。
 func settleAcceptedCall(tx *gorm.DB, c *gin.Context) error {
 	if w, ok := c.Writer.(*meteredWriter); ok {
-		return billing.FinishCall(tx, w.hold, true)
+		return billing.FinishCallWithCalendar(tx, w.cal, w.hold, true)
 	}
 	return nil
 }

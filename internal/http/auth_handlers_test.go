@@ -851,6 +851,10 @@ func createInstalledAdmin(t *testing.T, database *gorm.DB) {
 	if err := database.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
+	if database.Migrator().HasTable(&models.SiteCalendar{}) {
+		adminID := admin.ID
+		_, _, _ = appdb.ConfirmSiteCalendar(database, "Asia/Shanghai", &adminID, models.SiteCalendarSourceInstall, time.Now())
+	}
 }
 
 func enableEmailRegistration(t *testing.T, database *gorm.DB) {
@@ -1063,13 +1067,14 @@ func TestInstallWritesSecretEncryptionKeyToEnv(t *testing.T) {
 			cfg.SecretEncryptionKey = ""
 		})
 		resp := perform(router, http.MethodPost, "/api/install", map[string]any{
-			"admin_email":     "admin@example.com",
-			"admin_password":  "password123",
-			"database_driver": "sqlite",
-			"database_url":    ":memory:",
-			"public_base_url": "https://mail.example.com",
-			"mail_hostname":   "mail.example.com",
-			"expected_mx":     "mail.example.com",
+			"admin_email":       "admin@example.com",
+			"admin_password":    "password123",
+			"database_driver":   "sqlite",
+			"database_url":      ":memory:",
+			"public_base_url":   "https://mail.example.com",
+			"mail_hostname":     "mail.example.com",
+			"expected_mx":       "mail.example.com",
+			"business_timezone": "Asia/Shanghai",
 		}, nil)
 		if resp.Code != http.StatusOK {
 			t.Fatalf("install = %d %s", resp.Code, resp.Body.String())
@@ -1100,13 +1105,14 @@ func TestInstallWritesSecretEncryptionKeyToEnv(t *testing.T) {
 			cfg.SecretEncryptionKey = preset
 		})
 		resp := perform(router, http.MethodPost, "/api/install", map[string]any{
-			"admin_email":     "admin@example.com",
-			"admin_password":  "password123",
-			"database_driver": "sqlite",
-			"database_url":    ":memory:",
-			"public_base_url": "https://mail.example.com",
-			"mail_hostname":   "mail.example.com",
-			"expected_mx":     "mail.example.com",
+			"admin_email":       "admin@example.com",
+			"admin_password":    "password123",
+			"database_driver":   "sqlite",
+			"database_url":      ":memory:",
+			"public_base_url":   "https://mail.example.com",
+			"mail_hostname":     "mail.example.com",
+			"expected_mx":       "mail.example.com",
+			"business_timezone": "Asia/Shanghai",
 		}, nil)
 		if resp.Code != http.StatusOK {
 			t.Fatalf("install = %d %s", resp.Code, resp.Body.String())

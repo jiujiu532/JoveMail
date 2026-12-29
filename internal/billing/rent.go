@@ -23,6 +23,14 @@ type RentalOrder struct {
 
 // RentInventory 与库存分配使用同一事务。响应丢失后重试只允许取回原租约。
 func RentInventory(tx *gorm.DB, in RentalOrder, assign func(time.Duration) ([]models.RemotePoolAssignment, error)) ([]models.RemotePoolAssignment, error) {
+	return RentInventoryAt(tx, in, time.Now(), assign)
+}
+
+// RentInventoryAt 使用单次采样时刻 asOf 贯穿检查、消费与回读，彻底消除跨站点午夜分裂。
+func RentInventoryAt(tx *gorm.DB, in RentalOrder, asOf time.Time, assign func(time.Duration) ([]models.RemotePoolAssignment, error)) ([]models.RemotePoolAssignment, error) {
+	if asOf.IsZero() {
+		asOf = time.Now()
+	}
 	user, err := quota.BilledUser(tx, in.UserID)
 	if err != nil {
 		return nil, err
@@ -40,7 +48,7 @@ func RentInventory(tx *gorm.DB, in RentalOrder, assign func(time.Duration) ([]mo
 			return nil, ErrUnconfirmed
 		}
 		var rows []models.RemotePoolAssignment
-		if err := models.ScopeActivePoolAssignments(tx, time.Now()).Where("user_id = ? AND id IN ?", in.UserID, ids).Order("id").Find(&rows).Error; err != nil {
+		if err := models.ScopeActivePoolAssignments(tx, asOf).Where("user_id = ? AND id IN ?", in.UserID, ids).Order("id").Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		if len(rows) != in.Count {
@@ -58,7 +66,7 @@ func RentInventory(tx *gorm.DB, in RentalOrder, assign func(time.Duration) ([]mo
 	if in.Count < 1 || lease <= 0 || in.ExpectedCents <= 0 || in.ExpectedHours != int(lease/time.Hour) {
 		return nil, ErrPriceChanged
 	}
-	if _, err := quota.CheckPurchase(tx, user, quota.PlaneAdvancedSite, int64(in.Count), time.Now()); err != nil {
+	if _, err := quota.CheckPurchase(tx, user, quota.PlaneAdvancedSite, int64(in.Count), asOf); err != nil {
 		return nil, err
 	}
 	quote, err := QuoteRental(tx, in.UserID, in.Family, in.Count)
@@ -69,7 +77,7 @@ func RentInventory(tx *gorm.DB, in RentalOrder, assign func(time.Duration) ([]mo
 		return nil, ErrPriceChanged
 	}
 	if !quota.IsRoot(user) {
-		if err := quota.Consume(tx, in.UserID, quota.DimAdvancedLeaseDaily, int64(in.Count)); err != nil {
+		if err := quota.ConsumeWithCalendar(tx, nil, in.UserID, quota.DimAdvancedLeaseDaily, int64(in.Count), asOf); err != nil {
 			return nil, err
 		}
 	}

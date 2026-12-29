@@ -153,7 +153,9 @@ func TestPostgresConcurrentSettingsConflictRealTwoConnections(t *testing.T) {
 		EmailVerified: true,
 	}
 	requirePG(t, conn.Create(&root).Error)
-	_, err := db.EnsureBillingSettings(conn)
+	cal, calRow, err := db.ConfirmSiteCalendar(conn, "UTC", &root.ID, models.SiteCalendarSourceInstall, time.Now().UTC())
+	requirePG(t, err)
+	_, err = db.EnsureBillingSettings(conn)
 	requirePG(t, err)
 	_, err = db.EnsureLoginSettings(conn)
 	requirePG(t, err)
@@ -171,9 +173,10 @@ func TestPostgresConcurrentSettingsConflictRealTwoConnections(t *testing.T) {
 		},
 		DB:       conn,
 		Sessions: auth.NewSessionService("pg-t07-session-secret", conn),
-		APIKeys:  auth.APIKeyService{DB: conn},
+		APIKeys:  auth.APIKeyService{DB: conn, Calendar: cal},
 		Secrets:  ciph,
 	}
+	h.SetCalendarWithRecord(cal, calRow)
 	token, err := h.Sessions.Create(root.ID, root.Role, time.Hour)
 	requirePG(t, err)
 	router := httpapi.NewRouter(h)

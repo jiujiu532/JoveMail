@@ -124,7 +124,7 @@ func (h *Handler) listUsers(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "failed to load memberships")
 		return
 	}
-	items := userDTOs(users)
+	items := userDTOsWithCalendar(users, h.calendar(), now)
 	// 同页用户的会员与个人覆盖均批量回填。
 	userIDs := make([]uint, 0, len(users))
 	for _, item := range users {

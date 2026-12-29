@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"jovemail/internal/billing"
 	"jovemail/internal/models"
@@ -109,7 +108,7 @@ func (h *Handler) quoteMailboxes(c *gin.Context) {
 		}
 		return
 	}
-	q, err := billing.QuoteDomain(h.DB, in.order(user.ID, 0, target.Domain.ID), time.Now())
+	q, err := billing.QuoteDomainWithCalendar(h.DB, h.calendar(), in.order(user.ID, 0, target.Domain.ID), h.now())
 	if err != nil {
 		walletFailure(c, err)
 		return

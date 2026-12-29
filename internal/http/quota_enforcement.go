@@ -14,7 +14,7 @@ import (
 // checkQuotaDimension 返回数量型维度的超限错误；nil 表示放行。
 // 数量维度是「存量计数」语义：创建成功自然 +1，不做原子 Consume 写操作。
 func (h *Handler) checkQuotaDimension(userID uint, dim quota.Dimension) error {
-	eff, err := quota.ResolveDimension(h.DB, userID, dim)
+	eff, err := quota.ResolveDimensionWithCalendar(h.DB, h.calendar(), userID, dim, h.now())
 	if err != nil {
 		return err
 	}
@@ -42,7 +42,7 @@ func (h *Handler) quotaDimensionAllowed(c *gin.Context, userID uint, dim quota.D
 // 供「超限降级而非拒绝」的路径使用（如 generate-email 的分享附加）。
 // 解析失败按无剩余处理，fail closed。
 func (h *Handler) quotaDimensionAllowedQuiet(userID uint, dim quota.Dimension) bool {
-	eff, err := quota.ResolveDimension(h.DB, userID, dim)
+	eff, err := quota.ResolveDimensionWithCalendar(h.DB, h.calendar(), userID, dim, h.now())
 	if err != nil {
 		return false
 	}

@@ -5,6 +5,7 @@ import (
 
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
+	"jovemail/internal/sitecal"
 
 	"gorm.io/gorm"
 )
@@ -14,9 +15,10 @@ func SumUnexpiredStorageExtra(db *gorm.DB, userID uint) int64 {
 	if db == nil || userID == 0 {
 		return 0
 	}
+	afterCond, afterArg := sitecal.TimestampAfterExpr(db, "expires_at", time.Now())
 	var extra int64
 	err := db.Model(&models.UserAddonGrant{}).
-		Where("user_id = ? AND dimension = ? AND expires_at > ?", userID, string(quota.DimStorageBytes), time.Now()).
+		Where("user_id = ? AND dimension = ? AND "+afterCond, userID, string(quota.DimStorageBytes), afterArg).
 		Select("COALESCE(SUM(extra), 0)").
 		Scan(&extra).Error
 	if err != nil || extra < 0 {
@@ -30,8 +32,9 @@ func LoadUnexpiredPlanGrants(db *gorm.DB, userID uint, now time.Time) ([]models.
 	if db == nil || userID == 0 {
 		return nil, nil
 	}
+	afterCond, afterArg := sitecal.TimestampAfterExpr(db, "expires_at", now)
 	var grants []models.UserPlanGrant
-	err := db.Where("user_id = ? AND (expires_at IS NULL OR expires_at > ?)", userID, now).
+	err := db.Where("user_id = ? AND (expires_at IS NULL OR "+afterCond+")", userID, afterArg).
 		Find(&grants).Error
 	return grants, err
 }
@@ -41,8 +44,9 @@ func LoadUnexpiredAddonGrants(db *gorm.DB, userID uint, now time.Time) ([]models
 	if db == nil || userID == 0 {
 		return nil, nil
 	}
+	afterCond, afterArg := sitecal.TimestampAfterExpr(db, "expires_at", now)
 	var grants []models.UserAddonGrant
-	err := db.Where("user_id = ? AND expires_at > ?", userID, now).
+	err := db.Where("user_id = ? AND "+afterCond, userID, afterArg).
 		Find(&grants).Error
 	return grants, err
 }

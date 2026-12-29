@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 
 	"gorm.io/gorm"
@@ -32,6 +33,11 @@ type PurchaseRemaining struct {
 // CheckPurchase 用同一份有效权益检查整单并返回成交前余量。单批上限不累计。
 // Root 只豁免账号配额，站点范围、库存和价格仍由购买流程校验。
 func CheckPurchase(db *gorm.DB, user *models.User, plane string, n int64, now time.Time) (PurchaseRemaining, error) {
+	return CheckPurchaseWithCalendar(db, nil, user, plane, n, now)
+}
+
+// CheckPurchaseWithCalendar 使用显式站点业务日历检查购买前余量。
+func CheckPurchaseWithCalendar(db *gorm.DB, cal *localday.Calendar, user *models.User, plane string, n int64, now time.Time) (PurchaseRemaining, error) {
 	left := PurchaseRemaining{Holding: -1, Daily: -1}
 	if !user.Enabled {
 		return left, &ErrUserDisabled{UserID: user.ID}
@@ -48,18 +54,22 @@ func CheckPurchase(db *gorm.DB, user *models.User, plane string, n int64, now ti
 	if IsRoot(user) {
 		return left, nil
 	}
+	resolved, err := resolveCalendar(db, cal)
+	if err != nil {
+		return left, err
+	}
 	limits, err := effectiveQuotaMap(db, user, now)
 	if err != nil {
 		return left, err
 	}
 	ctx := &resolutionContext{user: user, quotaMap: limits}
 	for _, dim := range []Dimension{batch, holding, daily} {
-		used, err := usedFor(db, ctx, dim, now)
+		used, err := usedFor(db, resolved, ctx, dim, now)
 		if err != nil {
 			return left, err
 		}
 		limit := dimensionLimit(ctx, dim)
-		if err := CheckRemaining(dim, limit, used, n, resetAtFor(dim, now)); err != nil {
+		if err := CheckRemaining(dim, limit, used, n, resetAtFor(resolved, dim, now)); err != nil {
 			return left, err
 		}
 		switch dim {
@@ -96,7 +106,15 @@ func CountUnexpiredMailboxes(db *gorm.DB, userID uint, now time.Time) (int64, er
 }
 
 func UsedDomainMailboxDaily(user *models.User, now time.Time) int64 {
-	if user == nil || user.DomainMailboxDate != now.Local().Format("2006-01-02") {
+	return UsedDomainMailboxDailyWithCalendar(localday.SystemLocal(), user, now)
+}
+
+// UsedDomainMailboxDailyWithCalendar 按站点业务日历读取当日域名邮箱新建数。
+func UsedDomainMailboxDailyWithCalendar(cal *localday.Calendar, user *models.User, now time.Time) int64 {
+	if cal == nil {
+		cal = localday.SystemLocal()
+	}
+	if user == nil || user.DomainMailboxDate != cal.DayKey(now) {
 		return 0
 	}
 	return user.DomainMailboxToday
@@ -114,7 +132,15 @@ func CountActiveUnexpiredLeases(db *gorm.DB, userID uint, now time.Time) (int64,
 }
 
 func UsedAdvancedLeaseDaily(user *models.User, now time.Time) int64 {
-	if user == nil || user.AdvancedLeaseDate != now.Local().Format("2006-01-02") {
+	return UsedAdvancedLeaseDailyWithCalendar(localday.SystemLocal(), user, now)
+}
+
+// UsedAdvancedLeaseDailyWithCalendar 按站点业务日历读取当日高级租赁数。
+func UsedAdvancedLeaseDailyWithCalendar(cal *localday.Calendar, user *models.User, now time.Time) int64 {
+	if cal == nil {
+		cal = localday.SystemLocal()
+	}
+	if user == nil || user.AdvancedLeaseDate != cal.DayKey(now) {
 		return 0
 	}
 	return user.AdvancedLeaseToday

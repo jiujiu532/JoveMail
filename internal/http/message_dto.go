@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"jovemail/internal/localday"
 	"jovemail/internal/mailhtml"
 	"jovemail/internal/messagekit"
 	"jovemail/internal/models"
@@ -293,6 +294,10 @@ func webhookMessagePayloadDTO(msg models.Message, attachments []AttachmentMetada
 }
 
 func userDTO(user models.User) UserDTO {
+	return userDTOWithCalendar(user, localday.SystemLocal(), time.Now())
+}
+
+func userDTOWithCalendar(user models.User, cal *localday.Calendar, now time.Time) UserDTO {
 	authzRevision := user.AuthzRevision
 	if authzRevision < 1 {
 		authzRevision = 1
@@ -314,7 +319,7 @@ func userDTO(user models.User) UserDTO {
 		LastUsedAt:            user.LastUsedAt,
 		PublicMailboxCreated:  user.PublicMailboxCreated,
 		PublicMailboxToday:    user.PublicMailboxToday,
-		DomainMailboxToday:    quota.UsedDomainMailboxDaily(&user, time.Now()),
+		DomainMailboxToday:    quota.UsedDomainMailboxDailyWithCalendar(cal, &user, now),
 		PublicMailboxDate:     user.PublicMailboxDate,
 		PrivateMailboxCreated: user.PrivateMailboxCreated,
 		OnboardingRequired:    user.OnboardingRequired,
@@ -328,10 +333,10 @@ func userDTO(user models.User) UserDTO {
 	}
 }
 
-func userDTOs(users []models.User) []UserDTO {
+func userDTOsWithCalendar(users []models.User, cal *localday.Calendar, now time.Time) []UserDTO {
 	out := make([]UserDTO, 0, len(users))
 	for _, user := range users {
-		out = append(out, userDTO(user))
+		out = append(out, userDTOWithCalendar(user, cal, now))
 	}
 	return out
 }
@@ -394,12 +399,14 @@ func (dto *UserDTO) applyMembership(view quota.MembershipView) {
 
 // 单用户响应同样按有效期选档，不在会话或持久化模型上改写指派。
 func (h *Handler) userWithMembership(user models.User) UserDTO {
-	dto := userDTO(user)
+	cal := h.calendar()
+	now := h.now()
+	dto := userDTOWithCalendar(user, cal, now)
 	plans, err := quota.LoadMembershipCatalog(h.DB)
 	if err != nil {
 		return dto
 	}
-	views, err := plans.ViewsAt(h.DB, []models.User{user}, time.Now())
+	views, err := plans.ViewsAt(h.DB, []models.User{user}, now)
 	if err == nil {
 		dto.applyMembership(views[user.ID])
 	}

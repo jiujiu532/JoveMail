@@ -66,15 +66,15 @@ func EnqueueMessage(db *gorm.DB, cfg config.Config, msg models.Message) error {
 	if len(endpoints) == 0 {
 		return nil
 	}
-	// 使用嵌套事务隔离配额查询失败，避免外层收信事务因数据库错误而失效。
+	// 使用嵌套事务隔离配额查询失败，避免外层收信事务因数据库错误而失效；单次采样 now 消除跨午夜分裂。
 	var quotaErr error
+	now := time.Now().UTC()
 	err = db.Transaction(func(tx *gorm.DB) error {
-		eff, err := deliveryQuota(tx, owner.OwnerID)
+		eff, err := deliveryQuota(tx, owner.OwnerID, now)
 		if err != nil {
 			quotaErr = err
 			return err
 		}
-		now := time.Now().UTC()
 		for _, endpoint := range endpoints {
 			if eff.Limit > 0 && eff.Remaining <= 0 {
 				break
@@ -106,6 +106,10 @@ func EnqueueTestDelivery(db *gorm.DB, endpoint models.WebhookEndpoint, now time.
 	if !endpoint.Enabled || endpoint.DisabledAt != nil || endpoint.DeletedAt.Valid {
 		return nil, ErrEndpointDisabled
 	}
+	// 请求中的端点可能已过时，入队前核对当前状态，并与停用写入串行；投递时间戳与配额检查共享单次采样 now。
+	if now.IsZero() {
+		now = time.Now()
+	}
 	payload := TestPayload{
 		Event:      models.WebhookEventEndpointTest,
 		EndpointID: endpoint.ID,
@@ -126,9 +130,8 @@ func EnqueueTestDelivery(db *gorm.DB, endpoint models.WebhookEndpoint, now time.
 		MaxAttempts:   defaultMaxAttempts,
 		NextAttemptAt: ptrTime(now.UTC()),
 	}
-	// 请求中的端点可能已过时，入队前核对当前状态，并与停用写入串行。
 	err = db.Transaction(func(tx *gorm.DB) error {
-		eff, err := deliveryQuota(tx, endpoint.OwnerID)
+		eff, err := deliveryQuota(tx, endpoint.OwnerID, now)
 		if err != nil {
 			return err
 		}
@@ -174,12 +177,12 @@ func createDelivery(db *gorm.DB, endpoint models.WebhookEndpoint, eventType, mes
 }
 
 // 入站与测试投递共用属主锁，直到新增的投递记录提交后才释放。
-func deliveryQuota(tx *gorm.DB, ownerID uint) (quota.Effective, error) {
+func deliveryQuota(tx *gorm.DB, ownerID uint, now time.Time) (quota.Effective, error) {
 	owner, err := quota.BilledUser(tx, ownerID)
 	if err != nil || quota.IsRoot(owner) {
 		return quota.Effective{}, err
 	}
-	return quota.ResolveDimension(tx, ownerID, quota.DimWebhookDeliveriesDaily)
+	return quota.ResolveDimensionWithCalendar(tx, nil, ownerID, quota.DimWebhookDeliveriesDaily, now)
 }
 
 func endpointMatchesOwnerScope(endpoint models.WebhookEndpoint, owner messagekit.OwnerInfo) bool {

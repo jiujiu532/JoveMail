@@ -35,7 +35,10 @@ const (
 
 var oauthHTTPClient = &http.Client{Timeout: 10 * time.Second}
 
-var errOAuthRegistrationDisabled = errors.New("registration is disabled")
+var (
+	errOAuthRegistrationDisabled = errors.New("registration is disabled")
+	errOAuthCalendarRestricted   = errors.New("site business calendar restricted")
+)
 
 type OAuthUserInfo struct {
 	ProviderUID string
@@ -348,6 +351,11 @@ func (h *Handler) oauthRedirect(c *gin.Context) {
 	}
 	var userID uint
 	if mode == oauthModeBind {
+		// 旧站未确认或损坏态仅允许已绑定账号登录，严禁新增 OAuth 绑定写操作。
+		if calStatus, _, _, _ := h.siteCalendarState(); calStatus != "confirmed" && calStatus != "uninstalled" {
+			failCalendarUnavailable(c, calStatus)
+			return
+		}
 		user, ok := h.requireLogin(c)
 		if !ok {
 			return
@@ -410,6 +418,10 @@ func (h *Handler) oauthCallback(c *gin.Context) {
 	redirect := sanitizeOAuthRedirect(stateRecord.Redirect)
 
 	if stateRecord.Mode == oauthModeBind {
+		if calStatus, _, _, _ := h.siteCalendarState(); calStatus != "confirmed" && calStatus != "uninstalled" {
+			failCalendarUnavailable(c, calStatus)
+			return
+		}
 		if stateRecord.UserID == 0 {
 			fail(c, http.StatusBadRequest, "invalid bind state")
 			return
@@ -431,6 +443,11 @@ func (h *Handler) oauthCallback(c *gin.Context) {
 
 	user, isNew, err := h.loginOAuthUser(provider, info, token)
 	if err != nil {
+		if errors.Is(err, errOAuthCalendarRestricted) {
+			calStatus, _, _, _ := h.siteCalendarState()
+			failCalendarUnavailable(c, calStatus)
+			return
+		}
 		if errors.Is(err, errOAuthRegistrationDisabled) {
 			c.Redirect(http.StatusFound, oauthRegistrationClosedRedirect(provider))
 			return
@@ -886,6 +903,8 @@ func (h *Handler) loginOAuthUser(provider string, info OAuthUserInfo, token oaut
 	}
 	isNew := false
 	var user models.User
+	// 在开启事务前先读取站点业务日历状态，避免 SQLite 单连接池下事务内重入查询 site_calendar 死锁。
+	calStatus, _, _, _ := h.siteCalendarState()
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		var identity models.OAuthIdentity
 		err := tx.Where("provider = ? AND provider_uid = ?", provider, info.ProviderUID).First(&identity).Error
@@ -905,6 +924,10 @@ func (h *Handler) loginOAuthUser(provider string, info OAuthUserInfo, token oaut
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
+		}
+		// 站点业务时区未确认/未安装/损坏受限态下，仅允许已存在的绑定身份登录，严禁新建绑定或自动注册新用户。
+		if calStatus != "confirmed" {
+			return errOAuthCalendarRestricted
 		}
 		err = tx.Where("email = ?", info.Email).First(&user).Error
 		if err == nil {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"jovemail/internal/billing"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 
@@ -26,7 +27,7 @@ func (h *Handler) listAPIKeys(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := billing.PopulateExchangeUsage(h.DB, user.ID, keys, time.Now()); err != nil {
+	if err := billing.PopulateExchangeUsageWithCalendar(h.DB, h.calendar(), user.ID, keys, h.now()); err != nil {
 		walletFailure(c, err)
 		return
 	}
@@ -78,13 +79,15 @@ func (h *Handler) createAPIKey(c *gin.Context) {
 	}
 	var key *models.APIKey
 	var plain string
+	cal := h.calendar()
+	now := h.now()
 	err = h.DB.Transaction(func(tx *gorm.DB) error {
 		owner, err := quota.BilledUser(tx, user.ID)
 		if err != nil {
 			return err
 		}
 		if !quota.IsRoot(owner) {
-			eff, err := quota.ResolveDimension(tx, user.ID, quota.DimAPIKeys)
+			eff, err := quota.ResolveDimensionWithCalendar(tx, cal, user.ID, quota.DimAPIKeys, now)
 			if err != nil {
 				return err
 			}
@@ -94,6 +97,10 @@ func (h *Handler) createAPIKey(c *gin.Context) {
 		}
 		service := h.APIKeys
 		service.DB = tx
+		service.Calendar = cal
+		if h.Clock != nil {
+			service.Clock = h.Clock
+		}
 		scope := models.APIKeyScope{AllResources: true, Operations: []string{"listMailboxes", "listEmails", "getEmail"}}
 		if input.Scope != nil {
 			scope = *input.Scope
@@ -109,7 +116,7 @@ func (h *Handler) createAPIKey(c *gin.Context) {
 		if err := tx.Model(key).Updates(policy).Error; err != nil {
 			return err
 		}
-		return populateKeyBudget(tx, user.ID, key)
+		return h.populateKeyBudget(tx, cal, user.ID, key, now)
 	})
 	if err != nil {
 		walletFailure(c, err)
@@ -119,9 +126,9 @@ func (h *Handler) createAPIKey(c *gin.Context) {
 	created(c, gin.H{"api_key": key, "plain_key": plain})
 }
 
-func populateKeyBudget(tx *gorm.DB, userID uint, key *models.APIKey) error {
+func (h *Handler) populateKeyBudget(tx *gorm.DB, cal *localday.Calendar, userID uint, key *models.APIKey, now time.Time) error {
 	keys := []models.APIKey{*key}
-	if err := billing.PopulateExchangeUsage(tx, userID, keys, time.Now()); err != nil {
+	if err := billing.PopulateExchangeUsageWithCalendar(tx, cal, userID, keys, now); err != nil {
 		return err
 	}
 	key.APIKeyBilling = keys[0].APIKeyBilling
@@ -193,6 +200,8 @@ func (h *Handler) patchAPIKey(c *gin.Context) {
 		key.ExpiresAt = nextExpiresAt
 	}
 	// 只更新本人本次提交的配置，不能把读表时的过期调用计数写回。
+	cal := h.calendar()
+	now := h.now()
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		if _, err := quota.BilledUser(tx, user.ID); err != nil {
 			return err
@@ -232,7 +241,7 @@ func (h *Handler) patchAPIKey(c *gin.Context) {
 		if err := tx.Model(&key).Select("enabled", "name", "daily_limit", "total_limit", "expires_at", "scope", "allow_api_wallet", "auto_exchange", "exchange_daily_cents", "exchange_monthly_cents", "allow_mailbox_spend").Updates(&key).Error; err != nil {
 			return err
 		}
-		return populateKeyBudget(tx, user.ID, &key)
+		return h.populateKeyBudget(tx, cal, user.ID, &key, now)
 	})
 	if err != nil {
 		walletFailure(c, err)

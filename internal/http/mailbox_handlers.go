@@ -8,6 +8,7 @@ import (
 
 	"jovemail/internal/billing"
 	"jovemail/internal/db"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -207,6 +208,8 @@ func (h *Handler) deleteMailbox(c *gin.Context) {
 func (h *Handler) createMailboxWithAccounting(c *gin.Context, ownerID uint, target generateEmailTarget, email, local string, expectedUnitCents *int64, actor *requestActor, share *pendingMailboxShare) (models.Mailbox, *models.ShareLink, error) {
 	var mailbox models.Mailbox
 	var link *models.ShareLink
+	cal := h.calendar()
+	now := h.now()
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		// 快捷入口只申请一只永久箱。复用已有箱不进入新建事务，也不重算期限。
 		order := billing.DomainOrder{UserID: ownerID, Count: 1, Mode: billing.PaymentPlan, Target: email, ExpectedUnitCents: expectedUnitCents}
@@ -214,7 +217,7 @@ func (h *Handler) createMailboxWithAccounting(c *gin.Context, ownerID uint, targ
 			selector := Handler{DB: tx}
 			return target.Domain.ID, selector.checkDomainPurchase(1, 0, true)
 		}
-		_, err := billing.BuyDomain(tx, order, func() ([]uint, error) {
+		_, err := billing.BuyDomainWithCalendar(tx, cal, order, now, func() ([]uint, error) {
 			var err error
 			mailbox, link, err = h.insertMailboxWithAccounting(tx, ownerID, target.Domain, email, local, target.Host, target.RequireWildcard, actor, share, nil)
 			if err != nil {
@@ -313,7 +316,7 @@ func (h *Handler) applyMailboxAccounting(tx *gorm.DB, userID uint, d models.Doma
 		if err := incrementDomainMailboxCount(tx, d.ID, d, actor, settings); err != nil {
 			return err
 		}
-		return incrementUserPublicMailboxCount(tx, userID)
+		return incrementUserPublicMailboxCount(tx, h.calendarWithDB(tx), userID, h.now())
 	}
 	if err := tx.Model(&models.Domain{}).Where("id = ?", d.ID).Update("mailbox_created_count", gorm.Expr("mailbox_created_count + 1")).Error; err != nil {
 		return err
@@ -354,8 +357,8 @@ func incrementDomainMailboxCount(tx *gorm.DB, domainID uint, d models.Domain, ac
 }
 
 // 来源只用于统计，两个来源的持有与每日新建名额统一在 BuyDomain 中核验。
-func incrementUserPublicMailboxCount(tx *gorm.DB, userID uint) error {
-	today := time.Now().Format("2006-01-02")
+func incrementUserPublicMailboxCount(tx *gorm.DB, cal *localday.Calendar, userID uint, now time.Time) error {
+	today := cal.DayKey(now)
 	result := tx.Model(&models.User{}).Where("id = ? AND enabled = ?", userID, true).Updates(map[string]interface{}{
 		"public_mailbox_created": gorm.Expr("public_mailbox_created + 1"),
 		"public_mailbox_today":   gorm.Expr("CASE WHEN public_mailbox_date = ? THEN public_mailbox_today + 1 ELSE 1 END", today),

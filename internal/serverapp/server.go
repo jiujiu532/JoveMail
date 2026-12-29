@@ -26,6 +26,7 @@ import (
 	"jovemail/internal/events"
 	httpapi "jovemail/internal/http"
 	"jovemail/internal/jobs"
+	"jovemail/internal/localday"
 	"jovemail/internal/mailstore"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
@@ -68,6 +69,11 @@ func Run(ctx context.Context) error {
 		return fmt.Errorf("recover interrupted remote imports: %w", err)
 	}
 	quota.SetStorageAddOn(cdk.SumUnexpiredStorageExtra)
+
+	var totalUsers int64
+	if err := database.Model(&models.User{}).Count(&totalUsers).Error; err != nil {
+		return fmt.Errorf("install status check failed: %w", err)
+	}
 	var adminCount int64
 	if err := database.Model(&models.User{}).Where("role = ? AND enabled = ?", models.UserRoleAdmin, true).Count(&adminCount).Error; err != nil {
 		return fmt.Errorf("install status check failed: %w", err)
@@ -77,6 +83,20 @@ func Run(ctx context.Context) error {
 	}
 	if err := cfg.ValidateSecretEncryptionKey(adminCount > 0); err != nil {
 		return fmt.Errorf("insecure credential configuration: %w", err)
+	}
+
+	// 启动序：Open DB -> AutoMigrate -> 加载并校验 site_calendar -> 仅在确认后执行日历回填并启动日历依赖作业。
+	// 若 site_calendar 记录存在但损坏/不可解析，一律 fail-closed 退出，绝不静默退回 time.Local 或 UTC。
+	initialCal, initialCalRow, calErr := db.LoadSiteCalendar(database)
+	if calErr != nil && !errors.Is(calErr, db.ErrSiteCalendarNotConfigured) {
+		return fmt.Errorf("site business calendar invalid or unreadable: %w", calErr)
+	}
+	if initialCal == nil {
+		if totalUsers > 0 {
+			slog.Warn("site business calendar is not configured for existing installation; entering restricted confirmation mode until site owner confirms timezone")
+		} else {
+			slog.Info("fresh installation detected; calendar-dependent jobs will start after setup confirms business timezone")
+		}
 	}
 
 	runCtx, stop := context.WithCancel(ctx)
@@ -90,12 +110,7 @@ func Run(ctx context.Context) error {
 		return fmt.Errorf("mail storage init failed: %w", storeErr)
 	}
 	healthJob := jobs.NewDomainHealthJobWithStore(database, checker, hub, store)
-	go (batchreview.Service{DB: database, Grace: cfg.BatchReviewGrace}).Run(runCtx)
-	jobs.StartCleanupWithStore(runCtx, database, cfg, store)
-	jobs.StartDomainHealthMonitor(runCtx, healthJob)
-	jobs.StartMXAutoRetry(runCtx, checker)
-	webhook.Start(runCtx, database, cfg)
-	emaildelivery.Start(runCtx, database, nil, httpapi.EmailDeliverySuccessCallback(cfg))
+
 	var secrets *secret.Cipher
 	if strings.TrimSpace(cfg.SecretEncryptionKey) != "" {
 		secrets, err = secret.New(cfg.SecretEncryptionKey)
@@ -108,45 +123,88 @@ func Run(ctx context.Context) error {
 	if secrets != nil {
 		billingOpener.Set(secrets)
 	}
-	jobs.StartBillingMaintenance(runCtx, database, billingOpener)
-	processor := &spool.Processor{
-		DB:                 database,
-		Store:              store,
-		Hub:                hub,
-		Retention:          cfg.MessageRetention,
-		MaxMessageBytes:    cfg.MaxMessageBytes,
-		MaxAttachmentBytes: cfg.MaxAttachmentBytes,
-		EnqueueWebhook: func(tx *gorm.DB, msg models.Message) error {
-			return webhook.EnqueueMessage(tx, cfg, msg)
-		},
+
+	var activeCalendar atomic.Pointer[localday.Calendar]
+	var calendarServicesMu sync.Mutex
+	var calendarServicesStarted bool
+	startCalendarServices := func(cal *localday.Calendar) error {
+		if cal == nil {
+			return db.ErrSiteCalendarNotConfigured
+		}
+		calendarServicesMu.Lock()
+		defer calendarServicesMu.Unlock()
+		if calendarServicesStarted {
+			return nil
+		}
+		if err := db.RunCalendarBackfills(database, cal, time.Now()); err != nil {
+			return fmt.Errorf("site calendar backfills failed: %w", err)
+		}
+		// 所有后台作业与入站处理统一携带已确认站点日历上下文，避免每次事务重复查询 site_calendar。
+		calDB := db.WithCalendar(database, cal)
+		activeCalendar.Store(cal)
+		go (batchreview.Service{DB: calDB, Grace: cfg.BatchReviewGrace}).Run(runCtx)
+		jobs.StartCleanupWithStore(runCtx, calDB, cfg, store)
+		jobs.StartDomainHealthMonitor(runCtx, healthJob)
+		jobs.StartMXAutoRetry(runCtx, checker)
+		jobs.StartMXCheckWithCalendar(runCtx, calDB, checker, hub, cal)
+		webhook.Start(runCtx, calDB, cfg)
+		emaildelivery.Start(runCtx, calDB, nil, httpapi.EmailDeliverySuccessCallback(cfg))
+		jobs.StartBillingMaintenance(runCtx, calDB, billingOpener)
+		processor := &spool.Processor{
+			DB:                 calDB,
+			Store:              store,
+			Hub:                hub,
+			Calendar:           cal,
+			Retention:          cfg.MessageRetention,
+			MaxMessageBytes:    cfg.MaxMessageBytes,
+			MaxAttachmentBytes: cfg.MaxAttachmentBytes,
+			EnqueueWebhook: func(tx *gorm.DB, msg models.Message) error {
+				return webhook.EnqueueMessage(db.WithCalendar(tx, cal), cfg, msg)
+			},
+		}
+		go processor.Start(runCtx)
+		calendarServicesStarted = true
+		slog.Info("site business calendar activated", "business_timezone", cal.Name())
+		return nil
 	}
-	go processor.Start(runCtx)
+
+	if initialCal != nil {
+		if err := startCalendarServices(initialCal); err != nil {
+			return err
+		}
+	}
 
 	var smtpReady atomic.Bool
 	smtpServer := smtpserver.Start(runCtx, smtpserver.Service{
-		Ready:     &smtpReady,
-		Config:    cfg,
-		DB:        database,
-		Resolver:  resolver,
-		Hub:       hub,
-		MailStore: store,
+		Ready:            &smtpReady,
+		Config:           cfg,
+		DB:               database,
+		Resolver:         resolver,
+		Hub:              hub,
+		Calendar:         initialCal,
+		CalendarProvider: activeCalendar.Load,
+		MailStore:        store,
 	})
 	auditLogger := httpapi.NewAuditLogger(database)
 
 	handler := &httpapi.Handler{
-		Config:        cfg,
-		DB:            database,
-		Resolver:      resolver,
-		DNSChecker:    checker,
-		APIKeys:       auth.APIKeyService{DB: database},
-		Sessions:      auth.NewSessionService(cfg.SessionSecret, database),
-		Hub:           hub,
-		DomainHealth:  healthJob,
-		RateLimiter:   ratelimit.New(),
-		AuditLogger:   auditLogger,
-		MailStore:     store,
-		BillingOpener: billingOpener,
-		ExportTokens:  auth.NewExportTokenStore(),
+		Config:              cfg,
+		DB:                  database,
+		Resolver:            resolver,
+		DNSChecker:          checker,
+		APIKeys:             auth.APIKeyService{DB: database, Calendar: initialCal},
+		Sessions:            auth.NewSessionService(cfg.SessionSecret, database),
+		Hub:                 hub,
+		DomainHealth:        healthJob,
+		RateLimiter:         ratelimit.New(),
+		AuditLogger:         auditLogger,
+		MailStore:           store,
+		BillingOpener:       billingOpener,
+		ExportTokens:        auth.NewExportTokenStore(),
+		OnCalendarConfirmed: startCalendarServices,
+	}
+	if initialCal != nil {
+		handler.SetCalendarWithRecord(initialCal, initialCalRow)
 	}
 	// 未安装时不把带类型的 nil 写进接口；同库安装后由安装流程同时注入两个依赖。
 	if secrets != nil {

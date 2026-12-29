@@ -352,8 +352,9 @@ func (h *Handler) buildBillingTimeline(userID uint, rawAPICallQuery string) (bil
 		})
 	}
 
-	// 流式分批扫描 api_call，按本地自然日（time.Local）+ API Key 聚合；
+	// 流式分批扫描 api_call，按站点业务自然日（h.calendar()）+ API Key 聚合；
 	// 需要按关键词搜索明细时预先加载用户 API Key 名称并在同一次分批扫描中收集命中项，避免双扫全量 api_call。
+	cal := h.calendar()
 	var apiKeyNames map[uint]string
 	var matchedRawAPICalls []rawAPICallRef
 	apiCallSelectCols := []string{"id", "api_key_id", "delta_calls", "created_at"}
@@ -374,7 +375,7 @@ func (h *Handler) buildBillingTimeline(userID uint, rawAPICallQuery string) (bil
 			for i := range batch {
 				row := &batch[i]
 				apiCallsTotal++
-				dayKey := row.CreatedAt.In(time.Local).Format("2006-01-02")
+				dayKey := cal.DayKey(row.CreatedAt)
 				key := apiCallRollupKey{dayKey: dayKey, apiKeyID: row.APIKeyID}
 				bucket, exists := rollupBuckets[key]
 				if !exists {

@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"time"
 
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
+	"jovemail/internal/sitecal"
 
 	"gorm.io/gorm"
 )
@@ -13,6 +15,22 @@ import (
 // ReviewInterruptedCall 仅供受信运维在确认旧请求已停止后逐笔核对。inactiveBefore 是已核实
 // 不再有在途请求的分界，不能仅凭超时推断未受理。evidence 是核对编号，不存请求内容。
 func ReviewInterruptedCall(db *gorm.DB, userID, actorID uint, holdID string, inactiveBefore time.Time, accepted *bool, evidence string) error {
+	cal, err := sitecal.ResolveOrLegacy(db, nil)
+	if err != nil {
+		return err
+	}
+	return ReviewInterruptedCallWithCalendar(db, cal, userID, actorID, holdID, inactiveBefore, accepted, evidence)
+}
+
+// ReviewInterruptedCallWithCalendar 强制要求有效站点业务日历（传入 nil 时从库严格加载，缺失或损坏直接 fail-closed）。
+func ReviewInterruptedCallWithCalendar(db *gorm.DB, cal *localday.Calendar, userID, actorID uint, holdID string, inactiveBefore time.Time, accepted *bool, evidence string) error {
+	if cal == nil {
+		loaded, err := sitecal.ResolveStrict(db)
+		if err != nil {
+			return err
+		}
+		cal = loaded
+	}
 	if accepted == nil || inactiveBefore.IsZero() || inactiveBefore.After(time.Now()) {
 		return ErrUnconfirmed
 	}
@@ -41,7 +59,7 @@ func ReviewInterruptedCall(db *gorm.DB, userID, actorID uint, holdID string, ina
 		if !hold.CreatedAt.Before(inactiveBefore) {
 			return ErrCallPending
 		}
-		if err := FinishCall(tx, hold, *accepted); err != nil {
+		if err := FinishCallWithCalendar(tx, cal, hold, *accepted); err != nil {
 			return err
 		}
 		op.Mode = "release"

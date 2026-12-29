@@ -134,6 +134,11 @@ func (r Runner) run(ctx context.Context, args []string) (int, error) {
 			return ExitConfig, &ExitError{Code: ExitConfig, Message: "call-review uses the local server database only"}
 		}
 		return r.runCallReview(ctx, cfg, cleanArgs[1:])
+	case "calendar":
+		if overrides.BaseURLSet || overrides.APIKeySet || overrides.ProfileSet {
+			return ExitConfig, &ExitError{Code: ExitConfig, Message: "calendar uses the local server database only"}
+		}
+		return r.runCalendar(ctx, cfg, cleanArgs[1:])
 	case "reset-password":
 		// Host/DB trust boundary ops command; does not use API Key client.
 		return r.runResetPassword(cleanArgs[1:])
@@ -867,6 +872,7 @@ func writeUsage(w io.Writer) error {
     Pin the mailbox ID (0 for private catch-all). Omitting it targets the current address.
   jovemail stats
   jovemail reset-password --email ADDR | --id ID
+  `+calendarUsage+`
   `+callReviewUsage+`
 
 Global flags:

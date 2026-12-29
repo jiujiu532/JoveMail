@@ -14,6 +14,7 @@ import (
 
 	"jovemail/internal/localday"
 	"jovemail/internal/models"
+	"jovemail/internal/sitecal"
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -58,7 +59,20 @@ func (e apiQuotaError) Is(target error) bool {
 }
 
 type APIKeyService struct {
-	DB *gorm.DB
+	DB       *gorm.DB
+	Calendar *localday.Calendar
+	Clock    localday.Clock
+}
+
+func (s APIKeyService) now() time.Time {
+	if s.Clock != nil {
+		return s.Clock.Now()
+	}
+	return time.Now()
+}
+
+func (s APIKeyService) resolveCalendar() (*localday.Calendar, error) {
+	return sitecal.ResolveOrLegacy(s.DB, s.Calendar)
 }
 
 func GenerateAPIKey() (plain string, prefix string, err error) {
@@ -180,7 +194,7 @@ func (s APIKeyService) Authenticate(plain string) (*models.APIKey, error) {
 	}
 	for _, candidate := range candidates {
 		if candidate.KeyHash != "" && VerifySecret(candidate.KeyHash, plain) {
-			return validateAPIKey(candidate)
+			return validateAPIKeyAt(candidate, s.now())
 		}
 	}
 
@@ -188,7 +202,7 @@ func (s APIKeyService) Authenticate(plain string) (*models.APIKey, error) {
 	var stored models.APIKey
 	err := s.DB.Where("key_value = ? AND key_value <> ''", plain).First(&stored).Error
 	if err == nil {
-		return validateAPIKey(stored)
+		return validateAPIKeyAt(stored, s.now())
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
@@ -196,11 +210,11 @@ func (s APIKeyService) Authenticate(plain string) (*models.APIKey, error) {
 	return nil, ErrAPIKeyInvalid
 }
 
-func validateAPIKey(candidate models.APIKey) (*models.APIKey, error) {
+func validateAPIKeyAt(candidate models.APIKey, now time.Time) (*models.APIKey, error) {
 	if !candidate.Enabled {
 		return nil, ErrAPIKeyDisabled
 	}
-	if candidate.ExpiresAt != nil && !candidate.ExpiresAt.After(time.Now()) {
+	if candidate.ExpiresAt != nil && !candidate.ExpiresAt.After(now) {
 		return nil, ErrAPIKeyExpired
 	}
 	key := candidate
@@ -211,30 +225,37 @@ func (s APIKeyService) Consume(key *models.APIKey) error {
 	if key == nil {
 		return ErrAPIKeyMissing
 	}
-	now := time.Now()
-	// 跨天判据改为 Go 侧预算好的本地日午夜时刻，SQL 只做纯时间戳比较，
-	// 避免 SQLite/Postgres 的 DATE() 按各自方言（偏移量换算/会话时区）切日导致口径矛盾。
-	todayStart := localday.StartOf(now)
+	cal, err := s.resolveCalendar()
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	// 跨天判据在 Go 侧按站点业务日历预算日界，SQL 走跨方言精确 UTC 比较，
+	// 彻底消除 SQLite 偏移字典序与 Postgres 会话时区误判。
+	todayStart, _ := cal.DayBounds(now)
+	beforeCond, beforeArg := sitecal.TimestampBeforeExpr(s.DB, "last_used_at", todayStart)
+	expiresCond, expiresArg := sitecal.TimestampAfterExpr(s.DB, "expires_at", now)
+	nowUTC := now.UTC()
 	result := s.DB.Model(&models.APIKey{}).
 		Where("id = ? AND enabled = ?", key.ID, true).
-		Where("(daily_limit = 0 OR last_used_at IS NULL OR last_used_at < ? OR used_today < daily_limit)", todayStart).
+		Where("(daily_limit = 0 OR last_used_at IS NULL OR "+beforeCond+" OR used_today < daily_limit)", beforeArg).
 		Where("(total_limit = 0 OR total_used < total_limit)").
-		Where("(expires_at IS NULL OR expires_at > ?)", now).
+		Where("(expires_at IS NULL OR "+expiresCond+")", expiresArg).
 		Updates(map[string]interface{}{
-			"used_today":   gorm.Expr("CASE WHEN last_used_at IS NULL OR last_used_at < ? THEN 1 ELSE used_today + 1 END", todayStart),
+			"used_today":   gorm.Expr("CASE WHEN last_used_at IS NULL OR "+beforeCond+" THEN 1 ELSE used_today + 1 END", beforeArg),
 			"total_used":   gorm.Expr("total_used + 1"),
-			"last_used_at": now,
+			"last_used_at": nowUTC,
 		})
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		return s.consumeFailure(key.ID, now)
+		return s.consumeFailure(key.ID, cal, now)
 	}
 	return s.DB.First(key, key.ID).Error
 }
 
-func (s APIKeyService) consumeFailure(keyID uint, now time.Time) error {
+func (s APIKeyService) consumeFailure(keyID uint, cal *localday.Calendar, now time.Time) error {
 	var fresh models.APIKey
 	if err := s.DB.First(&fresh, keyID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -251,19 +272,30 @@ func (s APIKeyService) consumeFailure(keyID uint, now time.Time) error {
 	if fresh.TotalLimit > 0 && fresh.TotalUsed >= fresh.TotalLimit {
 		return ErrAPITotalQuota
 	}
-	if fresh.DailyLimit > 0 && fresh.UsedToday >= fresh.DailyLimit && fresh.LastUsedAt != nil && localday.Same(*fresh.LastUsedAt, now) {
+	if fresh.DailyLimit > 0 && fresh.UsedToday >= fresh.DailyLimit && fresh.LastUsedAt != nil && cal.SameDay(*fresh.LastUsedAt, now) {
 		return ErrAPIDailyQuota
 	}
 	return ErrAPIQuota
 }
 
 func UsageFor(key *models.APIKey) map[string]string {
+	return UsageForWithCalendar(key, localday.SystemLocal(), time.Now())
+}
+
+// UsageForWithCalendar 按站点业务日历与给定时刻计算 API Key 用量响应头/信封字段。
+func UsageForWithCalendar(key *models.APIKey, cal *localday.Calendar, now time.Time) map[string]string {
 	if key == nil {
 		return nil
 	}
-	// 日桶在下次成功结算时才更新，跨日的拒绝回执也要按当前本地日展示。
+	if cal == nil {
+		cal = localday.SystemLocal()
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	// 日桶在下次成功结算时才更新，跨日的拒绝回执也要按当前站点自然日展示。
 	usedToday := key.UsedToday
-	if key.LastUsedAt != nil && !localday.Same(*key.LastUsedAt, time.Now()) {
+	if key.LastUsedAt != nil && !cal.SameDay(*key.LastUsedAt, now) {
 		usedToday = 0
 	}
 	remainingToday, dailyUnlimited := remainingQuota(key.DailyLimit, usedToday)

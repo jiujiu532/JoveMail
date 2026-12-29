@@ -13,6 +13,7 @@ export type Stats = {
 };
 
 export type TimeseriesStats = {
+  business_timezone?: string;
   days: string[];
   messages: number[];
   message_totals?: number[];
@@ -37,6 +38,7 @@ export type AdminGrowthCounts = {
 };
 
 export type AdminStats = {
+  business_timezone?: string;
   messages: number;
   first_party_messages?: number;
   remote_messages?: number;
@@ -256,6 +258,8 @@ export type BatchDomainResponse = {
 export type MeResponse = {
   installed: boolean;
   user: User | null;
+  calendar_status?: string;
+  business_timezone?: string;
 };
 
 export type LoginSettings = {

@@ -4630,6 +4630,8 @@ export interface components {
         PublicStatsData: {
             /** Format: int64 */
             api_calls_today: number;
+            /** @description 站点业务时区（规范 IANA 标识，如 Asia/Shanghai），用于说明自然日统计口径。 */
+            business_timezone?: string;
             /** Format: int64 */
             domains: number;
             hourly_mailboxes: number[];

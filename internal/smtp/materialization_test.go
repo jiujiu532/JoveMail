@@ -12,6 +12,7 @@ import (
 	"jovemail/internal/auth"
 	"jovemail/internal/config"
 	httpapi "jovemail/internal/http"
+	"jovemail/internal/localday"
 	"jovemail/internal/mailstore"
 	"jovemail/internal/models"
 	"jovemail/internal/spool"
@@ -55,7 +56,9 @@ func TestAcceptedAttachmentsSurviveWorkerPolicyChange(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			router := httpapi.NewRouter(&httpapi.Handler{DB: db, Resolver: session.service.Resolver, Sessions: sessions, MailStore: store})
+			handler := &httpapi.Handler{DB: db, Resolver: session.service.Resolver, Sessions: sessions, MailStore: store}
+			handler.SetCalendar(localday.SystemLocal())
+			router := httpapi.NewRouter(handler)
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/email/"+att.MessageID+"/attachments/"+att.ID, nil)
 			req.AddCookie(&http.Cookie{Name: "jovemail_session", Value: cookie})
 			resp := httptest.NewRecorder()

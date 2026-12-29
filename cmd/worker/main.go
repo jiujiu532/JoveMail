@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -32,24 +33,36 @@ func main() {
 		slog.Error("migrate", "error", err)
 		os.Exit(1)
 	}
+	// 独立 Worker 必须加载已确认且规则有效的站点业务时区，缺失或损坏一律 fail-closed 退出，绝不退回宿主 time.Local 或 UTC。
+	cal, _, err := db.LoadSiteCalendar(database)
+	if err != nil {
+		if errors.Is(err, db.ErrSiteCalendarNotConfigured) {
+			slog.Error("site business calendar is not configured; confirm site timezone via web setup or 'jovemail calendar confirm --timezone <IANA>' before starting worker")
+		} else {
+			slog.Error("site business calendar is invalid or unreadable; fix timezone rules before starting worker", "error", err)
+		}
+		os.Exit(1)
+	}
 	store, err := mailstore.New(cfg.MailStorageRoot)
 	if err != nil {
 		slog.Error("mailstore", "error", err)
 		os.Exit(1)
 	}
+	calDB := db.WithCalendar(database, cal)
 	hub := events.NewHub()
 	processor := &spool.Processor{
-		DB:                 database,
+		DB:                 calDB,
 		Store:              store,
 		Hub:                hub,
+		Calendar:           cal,
 		Retention:          cfg.MessageRetention,
 		MaxMessageBytes:    cfg.MaxMessageBytes,
 		MaxAttachmentBytes: cfg.MaxAttachmentBytes,
 		EnqueueWebhook: func(tx *gorm.DB, msg models.Message) error {
-			return webhook.EnqueueMessage(tx, cfg, msg)
+			return webhook.EnqueueMessage(db.WithCalendar(tx, cal), cfg, msg)
 		},
 	}
-	slog.Info("inbound spool worker running")
+	slog.Info("inbound spool worker running", "business_timezone", cal.Name())
 	processor.Start(ctx)
 	slog.Info("worker stopped")
 }

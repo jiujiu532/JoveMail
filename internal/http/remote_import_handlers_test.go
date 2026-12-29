@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"jovemail/internal/auth"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/remotesync"
 	"jovemail/internal/secret"
@@ -35,6 +36,7 @@ func newRemoteImportHandlerTest(t *testing.T) (*Handler, *models.User, *models.U
 		t.Fatal(err)
 	}
 	handler.Secrets = ciph
+	handler.SetCalendar(localday.SystemLocal())
 	if err := handler.DB.AutoMigrate(
 		&models.RemoteImportJob{},
 		&models.RemoteImportLog{},

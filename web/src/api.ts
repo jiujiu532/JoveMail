@@ -591,6 +591,9 @@ export type SystemQuotaSettings = {
   user_daily_public_mailbox_limit: number;
   require_public_domain_for_quota: boolean;
   enable_user_onboarding: boolean;
+  business_timezone?: string;
+  calendar_source?: string;
+  calendar_confirmed_at?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -668,8 +671,21 @@ export type AppNotification = {
   created_at: string;
 };
 
+export type SiteCalendarStatus = 'uninstalled' | 'confirmed' | 'needs_confirmation' | 'invalid' | OpenString;
+
+export type SiteCalendarConfirmResult = {
+  calendar_status: 'confirmed' | OpenString;
+  business_timezone: string;
+  source: string;
+  confirmed_at: string;
+  rules_build: string;
+};
+
 export type InstallStatus = {
   installed: boolean;
+  calendar_status?: SiteCalendarStatus;
+  business_timezone?: string;
+  suggested_timezone?: string;
   site_api_calls_today?: number;
   registered_users?: number;
   hosted_domains?: number;
@@ -693,6 +709,8 @@ export type InstallStatus = {
 
 export type InstallResult = {
   installed: boolean;
+  calendar_status?: SiteCalendarStatus;
+  business_timezone?: string;
   restart_required: boolean;
   env_written: boolean;
   env_error?: string;
@@ -805,6 +823,7 @@ export function isQuotaExhaustedError(error: unknown): error is ApiError & { quo
 export const CONSOLE_CONTRACT_HEADER = 'X-Console-Contract';
 export const CONSOLE_CONTRACT_VERSION = '2026.1';
 export const CLIENT_VERSION_MISMATCH_CODE = 'CLIENT_VERSION_MISMATCH';
+export const SITE_CALENDAR_UNCONFIRMED_CODE = 'SITE_CALENDAR_UNCONFIRMED';
 export const CONTRACT_MISMATCH_EVENT = 'jovemail:contract-mismatch';
 
 export type ConsoleContractMismatchInfo = {

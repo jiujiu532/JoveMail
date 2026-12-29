@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/bits"
 	"net/http"
@@ -16,6 +18,7 @@ import (
 	"jovemail/internal/db"
 	"jovemail/internal/emaildelivery"
 	"jovemail/internal/jobs"
+	"jovemail/internal/localday"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 
@@ -108,7 +111,7 @@ func (h *Handler) adminDomainHealth(c *gin.Context) {
 
 	var domains []models.Domain
 	if err := query.Session(&gorm.Session{}).
-		Order(domainHealthOrder(now)).
+		Order(domainHealthOrder(h.DB, now)).
 		Offset((page - 1) * perPage).
 		Limit(perPage).
 		Find(&domains).Error; err != nil {
@@ -234,6 +237,10 @@ func applyAdminDomainHealthFilters(query *gorm.DB, c *gin.Context, now time.Time
 		query = query.Where("domains.active = ?", false)
 	}
 
+	staleCutoff := now.UTC().Add(-24 * time.Hour)
+	staleBeforeCond, staleBeforeArg := db.TimestampBeforeExpr(query, "domains.last_mx_check_at", staleCutoff)
+	staleAtOrAfterCond, staleAtOrAfterArg := db.TimestampAtOrAfterExpr(query, "domains.last_mx_check_at", staleCutoff)
+
 	switch strings.TrimSpace(c.Query("mx")) {
 	case "verified":
 		query = query.Where("domains.mx_verified = ?", true)
@@ -244,52 +251,63 @@ func applyAdminDomainHealthFilters(query *gorm.DB, c *gin.Context, now time.Time
 	case "unchecked":
 		query = query.Where("domains.last_mx_check_at IS NULL")
 	case "stale":
-		query = query.Where("(domains.last_mx_check_at IS NULL OR domains.last_mx_check_at < ?)", now.Add(-24*time.Hour))
+		query = query.Where("(domains.last_mx_check_at IS NULL OR "+staleBeforeCond+")", staleBeforeArg)
 	}
 
+	const domainExpiryWarningWindow = 30 * 24 * time.Hour
+	expiryHorizon := now.UTC().Add(domainExpiryWarningWindow)
+	expiredCond, expiredArg := db.TimestampBeforeExpr(query, "domains.domain_expires_at", now.UTC())
+	expiringCond, expiringArgs := db.TimestampRangeExpr(query, "domains.domain_expires_at", now.UTC(), expiryHorizon)
+	safeExpiryCond, safeExpiryArg := db.TimestampAtOrAfterExpr(query, "domains.domain_expires_at", expiryHorizon)
 	switch strings.TrimSpace(c.Query("severity")) {
 	case "critical":
-		query = query.Where("domains.active = ? AND (domains.mx_verified = ? OR domains.domain_expires_at < ?)", true, false, now)
+		query = query.Where("domains.active = ? AND (domains.mx_verified = ? OR (domains.domain_expires_at IS NOT NULL AND "+expiredCond+"))", true, false, expiredArg)
 	case "warning":
+		args := []any{false, true, true}
+		args = append(args, expiringArgs...)
+		args = append(args, staleBeforeArg)
 		query = query.Where(`(domains.active = ? OR (
 			domains.active = ?
 			AND domains.mx_verified = ?
 			AND (
-				(domains.domain_expires_at IS NOT NULL AND domains.domain_expires_at >= ? AND domains.domain_expires_at < ?)
+				(domains.domain_expires_at IS NOT NULL AND `+expiringCond+`)
 				OR domains.last_mx_check_at IS NULL
-				OR domains.last_mx_check_at < ?
+				OR `+staleBeforeCond+`
 			)
-		))`, false, true, true, now, now.AddDate(0, 0, 30), now.Add(-24*time.Hour))
+		))`, args...)
 	case "ok":
 		query = query.Where(`domains.active = ?
 			AND domains.mx_verified = ?
-			AND (domains.domain_expires_at IS NULL OR domains.domain_expires_at >= ?)
+			AND (domains.domain_expires_at IS NULL OR `+safeExpiryCond+`)
 			AND domains.last_mx_check_at IS NOT NULL
-			AND domains.last_mx_check_at >= ?`, true, true, now.AddDate(0, 0, 30), now.Add(-24*time.Hour))
+			AND `+staleAtOrAfterCond, true, true, safeExpiryArg, staleAtOrAfterArg)
 	}
 
 	return query
 }
 
-func domainHealthOrder(now time.Time) clause.OrderBy {
+func domainHealthOrder(database *gorm.DB, now time.Time) clause.OrderBy {
+	nowUTC := now.UTC()
+	expCol := db.TimestampColumnExpr(database, "domains.domain_expires_at")
+	mxCol := db.TimestampColumnExpr(database, "domains.last_mx_check_at")
 	return clause.OrderBy{
 		Expression: clause.Expr{
 			SQL: `CASE
 				WHEN domains.active = ? THEN CAST(? AS integer)
 				WHEN domains.mx_verified = ? THEN CAST(? AS integer)
-				WHEN domains.domain_expires_at IS NOT NULL AND domains.domain_expires_at < ? THEN CAST(? AS integer)
-				WHEN domains.domain_expires_at IS NOT NULL AND domains.domain_expires_at < ? THEN CAST(? AS integer)
+				WHEN domains.domain_expires_at IS NOT NULL AND ` + expCol + ` < ? THEN CAST(? AS integer)
+				WHEN domains.domain_expires_at IS NOT NULL AND ` + expCol + ` < ? THEN CAST(? AS integer)
 				WHEN domains.last_mx_check_at IS NULL THEN CAST(? AS integer)
-				WHEN domains.last_mx_check_at < ? THEN CAST(? AS integer)
+				WHEN ` + mxCol + ` < ? THEN CAST(? AS integer)
 				ELSE CAST(? AS integer)
 			END DESC, domains.domain ASC`,
 			Vars: []interface{}{
 				false, severityRank("warning"),
 				false, severityRank("critical"),
-				now, severityRank("critical"),
-				now.AddDate(0, 0, 30), severityRank("warning"),
+				db.TimestampArg(database, nowUTC), severityRank("critical"),
+				db.TimestampArg(database, nowUTC.Add(30*24*time.Hour)), severityRank("warning"),
 				severityRank("warning"),
-				now.Add(-24 * time.Hour), severityRank("warning"),
+				db.TimestampArg(database, nowUTC.Add(-24*time.Hour)), severityRank("warning"),
 				severityRank("ok"),
 			},
 		},
@@ -578,8 +596,14 @@ func parseAdminQuotaAlertsQuery(c *gin.Context) (adminQuotaAlertsQueryFilter, er
 
 // collectAdminQuotaAlerts 在给定读视图事务内采集全站用户与 API Key 实时额度告警。
 // 复用全量 users 映射补齐 API Key owner email，消除逐条查询的 N+1 开销；
-// 用户本地域名邮箱日配额继续严格通过 quota.ResolveDimension 单一真源解析。
-func collectAdminQuotaAlerts(tx *gorm.DB) ([]adminQuotaAlert, error) {
+// 用户本地域名邮箱日配额与 API Key 日用量跨日归零均严格按站点业务日历判定。
+func collectAdminQuotaAlerts(tx *gorm.DB, cal *localday.Calendar, now time.Time) ([]adminQuotaAlert, error) {
+	if cal == nil {
+		cal = localday.SystemLocal()
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
 	alerts := make([]adminQuotaAlert, 0)
 
 	var users []models.User
@@ -595,7 +619,7 @@ func collectAdminQuotaAlerts(tx *gorm.DB) ([]adminQuotaAlert, error) {
 		if quota.IsRoot(&user) {
 			continue
 		}
-		eff, err := quota.ResolveDimension(tx, user.ID, quota.DimDomainMailboxDaily)
+		eff, err := quota.ResolveDimensionWithCalendar(tx, cal, user.ID, quota.DimDomainMailboxDaily, now)
 		if err != nil {
 			slog.Error("admin quota alerts resolve domain-mailbox dimension failed", "user_id", user.ID, "error", err)
 			return nil, err
@@ -615,7 +639,12 @@ func collectAdminQuotaAlerts(tx *gorm.DB) ([]adminQuotaAlert, error) {
 		if key.OwnerID != nil {
 			owner = ownerEmails[*key.OwnerID]
 		}
-		if alert, ok := quotaAlert("api_key", key.ID, key.Name, owner, key.Enabled, key.DailyLimit, key.UsedToday, key.TotalLimit, key.TotalUsed, key.LastUsedAt); ok {
+		// API Key 日用量只在下次成功调用时滚动；在告警读取时按站点业务日历校验跨日归零，防昨日告警跨日残留。
+		keyUsedToday := key.UsedToday
+		if key.LastUsedAt == nil || !cal.SameDay(*key.LastUsedAt, now) {
+			keyUsedToday = 0
+		}
+		if alert, ok := quotaAlert("api_key", key.ID, key.Name, owner, key.Enabled, key.DailyLimit, keyUsedToday, key.TotalLimit, key.TotalUsed, key.LastUsedAt); ok {
 			alerts = append(alerts, alert)
 		}
 	}
@@ -799,8 +828,8 @@ func sortAdminQuotaAlerts(alerts []adminQuotaAlert, sortKey, direction string) {
 }
 
 // queryAdminQuotaAlerts 在给定读视图事务内完成全集筛选、汇总、全局排序与页码校正分页。
-func queryAdminQuotaAlerts(tx *gorm.DB, filter adminQuotaAlertsQueryFilter) (quotaAlertListResponse, error) {
-	allAlerts, err := collectAdminQuotaAlerts(tx)
+func queryAdminQuotaAlerts(tx *gorm.DB, cal *localday.Calendar, now time.Time, filter adminQuotaAlertsQueryFilter) (quotaAlertListResponse, error) {
+	allAlerts, err := collectAdminQuotaAlerts(tx, cal, now)
 	if err != nil {
 		return quotaAlertListResponse{}, err
 	}
@@ -874,10 +903,12 @@ func (h *Handler) adminQuotaAlerts(c *gin.Context) {
 		return
 	}
 
+	cal := h.calendar()
+	now := h.now()
 	var resp quotaAlertListResponse
 	if err := withReadView(h.DB, func(tx *gorm.DB) error {
 		var queryErr error
-		resp, queryErr = queryAdminQuotaAlerts(tx, filter)
+		resp, queryErr = queryAdminQuotaAlerts(tx, cal, now, filter)
 		return queryErr
 	}); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -982,7 +1013,7 @@ func (h *Handler) adminAuditLogs(c *gin.Context) {
 	perPage := parseLimit(c.Query("per_page"), 20, 100)
 
 	query := h.DB.Model(&models.AuditLog{})
-	query = filterAuditLogs(query, c)
+	query = filterAuditLogs(query, c, h.calendar())
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -1006,7 +1037,7 @@ func (h *Handler) adminAuditLogs(c *gin.Context) {
 	})
 }
 
-func filterAuditLogs(query *gorm.DB, c *gin.Context) *gorm.DB {
+func filterAuditLogs(query *gorm.DB, c *gin.Context, cal *localday.Calendar) *gorm.DB {
 	if category := normalizedAuditFilter(c.Query("category")); category != "" && category != "all" {
 		if category == auditCategorySecurity {
 			query = query.Where("category = ? OR category = '' OR category IS NULL", category)
@@ -1029,11 +1060,20 @@ func filterAuditLogs(query *gorm.DB, c *gin.Context) *gorm.DB {
 	if target := strings.TrimSpace(c.Query("target")); target != "" {
 		query = query.Where("target_id = ? OR target = ?", target, target)
 	}
-	if from, ok := parseAuditTime(c.Query("from")); ok {
-		query = query.Where("created_at >= ?", from)
+	if from, _, ok := parseAuditTime(c.Query("from"), cal); ok {
+		cond, arg := db.TimestampAtOrAfterExpr(query, "created_at", from)
+		query = query.Where(cond, arg)
 	}
-	if to, ok := parseAuditTime(c.Query("to")); ok {
-		query = query.Where("created_at <= ?", to)
+	if to, isDateOnly, ok := parseAuditTime(c.Query("to"), cal); ok {
+		if isDateOnly {
+			// 纯日期上限按站点业务日历完整自然日包含当日，采用半开区间 < 次日起点。
+			_, nextDayStart := cal.DayBounds(to)
+			cond, arg := db.TimestampBeforeExpr(query, "created_at", nextDayStart)
+			query = query.Where(cond, arg)
+		} else {
+			cond, arg := db.TimestampAtOrBeforeExpr(query, "created_at", to)
+			query = query.Where(cond, arg)
+		}
 	}
 	if q := strings.TrimSpace(c.Query("q")); q != "" {
 		like := likeContainsLiteral(strings.ToLower(q))
@@ -1052,18 +1092,25 @@ func normalizedAuditFilter(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
 }
 
-func parseAuditTime(value string) (time.Time, bool) {
+// parseAuditTime 解析审计日志查询时间：RFC3339 按绝对瞬间解析；纯日期 YYYY-MM-DD 按站点业务日历起点解析。
+func parseAuditTime(value string, cal *localday.Calendar) (time.Time, bool, bool) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return time.Time{}, false
+		return time.Time{}, false, false
 	}
-	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02"} {
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
 		parsed, err := time.Parse(layout, value)
 		if err == nil {
-			return parsed.UTC(), true
+			return parsed.UTC(), false, true
 		}
 	}
-	return time.Time{}, false
+	if cal == nil {
+		cal = localday.SystemLocal()
+	}
+	if dayStart, err := cal.ParseDay(value); err == nil {
+		return dayStart.UTC(), true, true
+	}
+	return time.Time{}, false, false
 }
 
 func classifyDomainHealth(d models.Domain, now time.Time) (string, string) {
@@ -1077,7 +1124,7 @@ func classifyDomainHealth(d models.Domain, now time.Time) (string, string) {
 		if d.DomainExpiresAt.Before(now) {
 			return "critical", "domain_expired"
 		}
-		if d.DomainExpiresAt.Before(now.AddDate(0, 0, 30)) {
+		if d.DomainExpiresAt.Before(now.UTC().Add(30 * 24 * time.Hour)) {
 			return "warning", "domain_expiring"
 		}
 	}
@@ -1143,22 +1190,30 @@ func severityRank(severity string) int {
 	}
 }
 
-// adminQuotaSettingsDTO 承载全局策略安全响应，预留干净扩展结构便于 T08 叠加只读时区字段。
+// adminQuotaSettingsDTO 在响应层组合系统全局配额设置、并发版本号与只读站点业务时区元数据，
+// 严禁在 system_quota_settings 表增加时区列或允许常规设置写路径覆盖站点时区。
 type adminQuotaSettingsDTO struct {
-	ID                          uint      `json:"id"`
-	Version                     int64     `json:"version"`
-	PublicDomainMailboxLimit    int64     `json:"public_domain_mailbox_limit"`
-	UserDailyPublicMailboxLimit int64     `json:"user_daily_public_mailbox_limit"`
-	RequirePublicDomainForQuota bool      `json:"require_public_domain_for_quota"`
-	EnableUserOnboarding        bool      `json:"enable_user_onboarding"`
-	StorageWarnPercent          int       `json:"storage_warn_percent"`
-	StorageWarnMessage          string    `json:"storage_warn_message,omitempty"`
-	CreatedAt                   time.Time `json:"created_at"`
-	UpdatedAt                   time.Time `json:"updated_at"`
+	ID                          uint       `json:"id"`
+	Version                     int64      `json:"version"`
+	PublicDomainMailboxLimit    int64      `json:"public_domain_mailbox_limit"`
+	UserDailyPublicMailboxLimit int64      `json:"user_daily_public_mailbox_limit"`
+	RequirePublicDomainForQuota bool       `json:"require_public_domain_for_quota"`
+	EnableUserOnboarding        bool       `json:"enable_user_onboarding"`
+	StorageWarnPercent          int        `json:"storage_warn_percent"`
+	StorageWarnMessage          string     `json:"storage_warn_message,omitempty"`
+	BusinessTimezone            string     `json:"business_timezone"`
+	CalendarSource              string     `json:"calendar_source,omitempty"`
+	CalendarConfirmedAt         *time.Time `json:"calendar_confirmed_at,omitempty"`
+	CreatedAt                   time.Time  `json:"created_at"`
+	UpdatedAt                   time.Time  `json:"updated_at"`
 }
 
-func makeAdminQuotaSettingsDTO(settings *models.SystemQuotaSettings) adminQuotaSettingsDTO {
-	return adminQuotaSettingsDTO{
+func (h *Handler) buildAdminQuotaSettingsDTO(settings *models.SystemQuotaSettings) adminQuotaSettingsDTO {
+	return h.buildAdminQuotaSettingsDTOWithDB(h.DB, settings)
+}
+
+func (h *Handler) buildAdminQuotaSettingsDTOWithDB(database *gorm.DB, settings *models.SystemQuotaSettings) adminQuotaSettingsDTO {
+	dto := adminQuotaSettingsDTO{
 		ID:                          settings.ID,
 		Version:                     normalizedPositiveVersion(settings.Revision),
 		PublicDomainMailboxLimit:    settings.PublicDomainMailboxLimit,
@@ -1169,6 +1224,34 @@ func makeAdminQuotaSettingsDTO(settings *models.SystemQuotaSettings) adminQuotaS
 		StorageWarnMessage:          settings.StorageWarnMessage,
 		CreatedAt:                   settings.CreatedAt,
 		UpdatedAt:                   settings.UpdatedAt,
+	}
+	if cached := h.siteCalendar.Load(); cached != nil && cached.cal != nil {
+		dto.BusinessTimezone = cached.cal.Name()
+		if cached.row != nil {
+			dto.CalendarSource = cached.row.Source
+			confirmedAt := cached.row.ConfirmedAt.UTC()
+			dto.CalendarConfirmedAt = &confirmedAt
+		}
+		return dto
+	}
+	if cal, row, err := db.LoadSiteCalendar(database); err == nil && cal != nil {
+		dto.BusinessTimezone = cal.Name()
+		if row != nil {
+			dto.CalendarSource = row.Source
+			confirmedAt := row.ConfirmedAt.UTC()
+			dto.CalendarConfirmedAt = &confirmedAt
+		}
+	}
+	return dto
+}
+
+// isImmutableTimezonePatchKey 判定请求 JSON 是否夹带任意站点时区只读字段，命中一律 400 拒绝零写入。
+func isImmutableTimezonePatchKey(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "business_timezone", "timezone_name", "site_timezone", "timezone", "calendar_timezone", "calendar_source", "calendar_confirmed_at":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -1181,12 +1264,29 @@ func (h *Handler) adminQuotaSettings(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ok(c, makeAdminQuotaSettingsDTO(settings))
+	ok(c, h.buildAdminQuotaSettingsDTO(settings))
 }
 
 func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
+	}
+	rawBody, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	var rawFields map[string]json.RawMessage
+	if err := json.Unmarshal(rawBody, &rawFields); err != nil || rawFields == nil {
+		fail(c, http.StatusBadRequest, "invalid json")
+		return
+	}
+	// 严禁在线修改已确认的站点业务时区：哪怕夹带在合法字段中或值为 null/空串，一律显式 400 拒绝且零写入。
+	for key := range rawFields {
+		if isImmutableTimezonePatchKey(key) {
+			fail(c, http.StatusBadRequest, "business_timezone is read-only and cannot be modified online")
+			return
+		}
 	}
 	var input struct {
 		ExpectedVersion             *int64  `json:"expected_version"`
@@ -1197,7 +1297,14 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 		StorageWarnPercent          *int    `json:"storage_warn_percent"`
 		StorageWarnMessage          *string `json:"storage_warn_message"`
 	}
-	if err := c.ShouldBindJSON(&input); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(rawBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&input); err != nil {
+		fail(c, http.StatusBadRequest, "invalid or unknown field in quota settings payload")
+		return
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		fail(c, http.StatusBadRequest, "invalid json")
 		return
 	}
@@ -1214,7 +1321,6 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-
 	var updated models.SystemQuotaSettings
 	err = h.DB.Transaction(func(tx *gorm.DB) error {
 		var current models.SystemQuotaSettings
@@ -1225,7 +1331,7 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 		if currentRev != expectedVersion {
 			return &settingsVersionConflictError{
 				CurrentVersion: currentRev,
-				Latest:         makeAdminQuotaSettingsDTO(&current),
+				Latest:         h.buildAdminQuotaSettingsDTOWithDB(tx, &current),
 				Message:        "quota settings changed, reload before saving",
 			}
 		}
@@ -1274,7 +1380,7 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 			}
 			return &settingsVersionConflictError{
 				CurrentVersion: normalizedPositiveVersion(latest.Revision),
-				Latest:         makeAdminQuotaSettingsDTO(&latest),
+				Latest:         h.buildAdminQuotaSettingsDTOWithDB(tx, &latest),
 				Message:        "quota settings changed, reload before saving",
 			}
 		}
@@ -1285,7 +1391,7 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 		return
 	}
 	h.audit("quota_settings.patch", actor(c), "system-quota-settings", fmt.Sprintf("version=%d", updated.Revision))
-	ok(c, makeAdminQuotaSettingsDTO(&updated))
+	ok(c, h.buildAdminQuotaSettingsDTO(&updated))
 }
 
 func (h *Handler) mailboxStats(c *gin.Context) {
@@ -1308,8 +1414,10 @@ func (h *Handler) mailboxStats(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	cal := h.calendar()
+	now := h.now()
 	// 两种来源共用持有和日创建额度。来源计数只作统计，不再执行单独的公开域日限。
-	daily, err := quota.ResolveDimension(h.DB, ownerID, quota.DimDomainMailboxDaily)
+	daily, err := quota.ResolveDimensionWithCalendar(h.DB, cal, ownerID, quota.DimDomainMailboxDaily, now)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, "cannot read mailbox allowance")
 		return
@@ -1326,7 +1434,7 @@ func (h *Handler) mailboxStats(c *gin.Context) {
 	publicToday := user.PublicMailboxToday
 	publicTotal := user.PublicMailboxCreated
 	privateTotal := user.PrivateMailboxCreated
-	if !isSameLocalDate(user.PublicMailboxDate) {
+	if !isSameCalendarDate(user.PublicMailboxDate, cal, now) {
 		publicToday = 0
 	}
 	ok(c, gin.H{
@@ -1344,11 +1452,11 @@ func (h *Handler) mailboxStats(c *gin.Context) {
 	})
 }
 
-func isSameLocalDate(dateStr string) bool {
+func isSameCalendarDate(dateStr string, cal *localday.Calendar, now time.Time) bool {
 	if dateStr == "" {
 		return false
 	}
-	return dateStr == time.Now().Format("2006-01-02")
+	return dateStr == cal.DayKey(now)
 }
 
 func (h *Handler) adminLoginSettings(c *gin.Context) {
