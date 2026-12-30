@@ -77,8 +77,8 @@ Do not put session-only remote management into `AutomationOperations()` / skill 
 
 ### Process layout
 
-- `cmd/server` — default `serve` path runs `serverapp.RunWithSignals()`; other args go to `internal/cli` (operator CLI). Release binary name in image: `jovemail`.
-- `cmd/worker` — inbound spool processor only (can run separately from the all-in-one server).
+- `cmd/server` — default `serve` path runs `serverapp.RunWithSignals()`; other args go to `internal/cli` (operator CLI). Release binary name in image: `jovemail`. Single Server per site (never multi-active Server); owns migrations, site maintenance/inspections, `remote_import`, and `runtime_events` bridge.
+- `cmd/worker` — optional standalone worker (release binary `jovemail-worker` in image) consuming `WORKER_ROLES` subset of `inbound|refresh|review|export` when the matching `*_WORKER_MODE=external` (all default `local`). Runs **zero `AutoMigrate`** and enforces fail-closed readiness (schema version, confirmed `site_calendar`, `storage_identities` volume check, `worker_role_states` mode + `config_epoch` fencing, PostgreSQL required in prod unless `ALLOW_SQLITE_EXTERNAL_WORKER=true`, `SECRET_ENCRYPTION_KEY` for `refresh` only — never pass `SESSION_SECRET` / `INBOX_TOKEN_SECRET`).
 - `cmd/openapi-snapshot` — prints OpenAPI JSON for the frontend codegen pipeline.
 - `internal/serverapp` — wires config, DB migrate, mailstore, spool, SMTP, webhooks, email delivery, domain health jobs, HTTP router.
 - `internal/http` — Gin `Handler` + `NewRouter`. Middleware: request ID, metrics, recovery, security headers, CORS, session load, optional API key, same-origin session write.
@@ -93,7 +93,7 @@ Do not put session-only remote management into `AutomationOperations()` / skill 
 - `internal/billing` — payment providers (epay MD5 sign / manual), server-side `Quote` (amounts are int64 cents, `expected_cents` confirms the server quote), idempotent `FulfillOrder` with `credit_ledgers` unique-index posting. `/api/callbacks/payments/epay` is anonymous and must verify signature + amount before fulfillment. Billing secrets (`SystemBillingSettings.EpayKey`) are AES-GCM sealed and `json:"-"`.
 - `internal/db` — GORM open (SQLite or Postgres) + `AutoMigrate` **and** versioned SQL under `internal/db/migrations/{sqlite,postgres}/` via `RunMigrations`.
 - `internal/jobs` — background maintenance (audit/spool cleanup, billing order expiry + epay reconcile).
-- `internal/models` — GORM models; remote fleet includes `RemoteRefreshJob` / `RemoteRefreshLog`.
+- `internal/models` — GORM models; remote fleet includes `RemoteRefreshJob` / `RemoteRefreshLog`; optional worker runtime adds `StorageIdentity` (`storage_identities`), `WorkerRoleState` (`worker_role_states`), `WorkerInstance` (`worker_instances`), and `RuntimeEvent` (`runtime_events`, DB-backed cross-process event outbox, zero Redis/MQ). `GET /api/admin/workers/status` is Root-only; non-Root admins and personal views never expose worker topology, counts, or hostnames.
 - `internal/auth` — sessions (`jovemail_session` cookie), API keys (`key-jovemail-` prefix, hash-only storage), passkeys. Root is unique. Explicit administrative grants do not grant access to personal mail or carry over to personal keys. Key operations, resources, purchase consent and spending permissions are independent. Inventory access follows the assigned lease and generation.
 - `internal/batchreview` — local domain mailbox tasks, bounded by server acceptance time. Task-specific keys only read `/api/batch-tasks/:id/results`. Preserve original and corrected results independently of message retention. Keep limited delivery evidence for coverage and replay checks.
 - `internal/billing` reserves calls before dispatch. Settle once on successful completion or acceptance. Unresolved outcomes require reconciliation. External plan payments do not increase cash or call balances.
@@ -150,7 +150,7 @@ Local calendar day for stats and shared domain mailbox quota: day key and `start
 
 ## Related notes
 
-Project agent notes also live in root `AGENTS.md` (keep architecture in sync).
+Project agent notes also live in root `AGENTS.md` (keep architecture in sync). Standalone worker deployment and rollback runbook: `docs/worker-deployment.md`.
 
 ## Verify before calling done
 

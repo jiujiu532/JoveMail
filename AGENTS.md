@@ -19,6 +19,7 @@ Single Go module `jovemail` (Go 1.25) + Vite console in `web/`. **Two mail plane
 - `internal/batchreview` checks confirmed first-party mailbox IDs against the original server acceptance window. Preserve initial results and corrections independently of mail retention. Only a task-specific key can read `/api/batch-tasks/:id/results` via automation.
 - Key operations, resource scopes, wallet permissions and purchase consent are independent. Recheck current ownership. Rental access uses the particular assignment and generation, including when the same user rents the address again.
 - `internal/billing` reserves metered requests before dispatch. Complete or release each reservation once. Keep unresolved outcomes for reconciliation. Cash and call balances exclude external plan payments. Validate `expected_cents` against the server quote and bind each checkout request ID to one payment channel.
+- Optional standalone workers (`T17`): single Server only (never multi-active Server); 4 splittable roles (`inbound`, `refresh`, `review`, `export`) configured via `*_WORKER_MODE=local|external` (all default `local`; `remote_import` stays in-process and site inspections/maintenance/migrations stay on the single Server). `cmd/worker` runs zero `AutoMigrate`, enforces fail-closed readiness (schema version, `site_calendar`, `storage_identities`, role `config_epoch`, `SECRET_ENCRYPTION_KEY` for `refresh` only — never pass `SESSION_SECRET`/`INBOX_TOKEN_SECRET`), and coordinates via DB tables `storage_identities`, `worker_role_states`, `worker_instances`, and `runtime_events` (no Redis/MQ). `GET /api/admin/workers/status` is Root-only; never expose worker topology/counts/hostnames to non-Root admins or personal views.
 
 Key packages: `internal/http` (Gin; handlers split `firstparty_*` / `remote_*` / …), `internal/smtp`+`internal/spool`, `internal/remotesync`, `internal/apispec`, `internal/dnsprovider`, `internal/db`, `internal/quota` (plan quota Resolve/Consume — single enforcement source, structured 429 via `failQuota`), `internal/billing` (orders/payment; server-side cents pricing, idempotent fulfillment, epay key AES-GCM `json:"-"`), `cmd/server`, `cmd/worker`.
 
@@ -83,6 +84,7 @@ Lint: `golangci-lint` via `.golangci.yml` (v2). Prefer package-scoped `go test` 
 ## Related docs
 
 - Product UI grammar: root `DESIGN.md` and `web/src/styles/`.
+- Worker split/rollback deployment runbook: `docs/worker-deployment.md`.
 - Longer agent guide: root `CLAUDE.md` (keep architecture notes in sync).
 
 ## Verify before calling done

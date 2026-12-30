@@ -2734,6 +2734,7 @@ const enUS: typeof zhCN = {
     refreshCreated: 'Created refresh job #{id} ({total} connections)',
     refreshStopRequestedToast: 'Stop requested',
     refreshJobStatus: {
+      waiting_worker: 'Waiting for worker',
       pending: 'Queued',
       running: 'Running',
       completed: 'Completed',

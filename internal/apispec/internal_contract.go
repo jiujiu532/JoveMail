@@ -632,6 +632,18 @@ func InternalContractRoutes() []InternalRouteSpec {
 			ResponseSchema:         "EnvelopeSiteCalendarConfirm",
 			SuccessStatus:          http.StatusOK,
 		},
+		{
+			ID:             "adminGetWorkerStatus",
+			Method:         http.MethodGet,
+			Path:           "/api/admin/workers/status",
+			Domain:         "admin_governance",
+			Tag:            TagConsoleAdmin,
+			Summary:        "读取站点独立执行节点职责状态（站长专属）",
+			Description:    "仅站长可见；返回入站、刷新、核对、导出四类可拆职责的运行模式、配置代次、健康/排空节点聚合计数与待处理作业数，绝不暴露主机名、IP、路径或凭据。",
+			AdminScope:     "root",
+			ResponseSchema: "EnvelopeAdminWorkerStatusResponse",
+			SuccessStatus:  http.StatusOK,
+		},
 
 		// Supply（4 条：管理读、统一发布写与白名单配置历史）
 		{
@@ -3529,5 +3541,28 @@ func internalContractSchemas() map[string]Schema {
 			"summary":     schemaRef("AppBatchTaskItemsSummary"),
 		}),
 		"EnvelopeAppBatchTaskItemPage": internalEnvelope(schemaRef("AppBatchTaskItemPage")),
+		"AdminWorkerRoleStatus": objectSchema(
+			[]string{"role", "mode", "config_epoch", "online", "healthy_instances", "draining_instances", "waiting_jobs"},
+			map[string]any{
+				"role":               Schema{"type": "string", "enum": models.AllWorkerRoles()},
+				"mode":               Schema{"type": "string", "enum": []string{models.WorkerModeLocal, models.WorkerModeExternal}},
+				"config_epoch":       integerSchema("int64"),
+				"online":             boolSchema(),
+				"healthy_instances":  integerSchema("int32"),
+				"draining_instances": integerSchema("int32"),
+				"waiting_jobs":       integerSchema("int64"),
+			},
+		),
+		"AdminWorkerStatusResponse": objectSchema(
+			[]string{"checked_at", "has_external_roles", "has_offline_external_roles", "offline_roles", "roles"},
+			map[string]any{
+				"checked_at":                 stringSchema("date-time"),
+				"has_external_roles":         boolSchema(),
+				"has_offline_external_roles": boolSchema(),
+				"offline_roles":              arraySchema(Schema{"type": "string", "enum": models.AllWorkerRoles()}),
+				"roles":                      arraySchema(schemaRef("AdminWorkerRoleStatus")),
+			},
+		),
+		"EnvelopeAdminWorkerStatusResponse": internalEnvelope(schemaRef("AdminWorkerStatusResponse")),
 	}
 }

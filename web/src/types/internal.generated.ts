@@ -1637,6 +1637,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/workers/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取站点独立执行节点职责状态（站长专属）
+         * @description 仅站长可见；返回入站、刷新、核对、导出四类可拆职责的运行模式、配置代次、健康/排空节点聚合计数与待处理作业数，绝不暴露主机名、IP、路径或凭据。
+         */
+        get: operations["adminGetWorkerStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/app/batch-tasks": {
         parameters: {
             query?: never;
@@ -3471,6 +3491,29 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        AdminWorkerRoleStatus: {
+            /** Format: int64 */
+            config_epoch: number;
+            /** Format: int32 */
+            draining_instances: number;
+            /** Format: int32 */
+            healthy_instances: number;
+            /** @enum {string} */
+            mode: "local" | "external";
+            online: boolean;
+            /** @enum {string} */
+            role: "inbound" | "refresh" | "review" | "export";
+            /** Format: int64 */
+            waiting_jobs: number;
+        };
+        AdminWorkerStatusResponse: {
+            /** Format: date-time */
+            checked_at: string;
+            has_external_roles: boolean;
+            has_offline_external_roles: boolean;
+            offline_roles: ("inbound" | "refresh" | "review" | "export")[];
+            roles: components["schemas"]["AdminWorkerRoleStatus"][];
+        };
         AppBatchTargetItem: {
             corrected: boolean;
             email: string;
@@ -4291,6 +4334,13 @@ export interface components {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
             data: components["schemas"]["AdminWebhookPage"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminWorkerStatusResponse: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminWorkerStatusResponse"];
             error: string | null;
             success: boolean;
         };
@@ -12319,6 +12369,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetWorkerStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAdminWorkerStatusResponse"];
                 };
             };
             /** @description 请求参数错误 */

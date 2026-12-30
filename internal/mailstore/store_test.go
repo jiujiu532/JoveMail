@@ -3,6 +3,8 @@ package mailstore
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -281,5 +283,131 @@ func TestDeleteOrphansKeepsReferencedAndYoungObjects(t *testing.T) {
 	}
 	if _, err := store.Read(orphanKey); !os.IsNotExist(err) {
 		t.Fatalf("orphan should be gone, got %v", err)
+	}
+}
+
+func TestStorageIdentityProbeAndOrphanProtection(t *testing.T) {
+	store, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 未初始化前 VerifyStorageIdentity 必须 fail-closed，且不得自动创建身份文件。
+	if err := store.VerifyStorageIdentity("1234567890abcdef1234567890abcdef"); err == nil {
+		t.Fatal("expected VerifyStorageIdentity to fail when identity file is missing")
+	}
+	if _, err := os.Stat(filepath.Join(store.Root, StorageIdentityFilename)); !os.IsNotExist(err) {
+		t.Fatalf("VerifyStorageIdentity must not create identity file, stat err=%v", err)
+	}
+
+	// 并发调用 EnsureStorageIdentity 应幂等返回完全一致的 32 位 hex ID。
+	const workers = 8
+	ids := make([]string, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(idx int) {
+			defer wg.Done()
+			ids[idx], errs[idx] = store.EnsureStorageIdentity()
+		}(i)
+	}
+	wg.Wait()
+
+	id := ids[0]
+	if len(id) != 32 {
+		t.Fatalf("storage identity = %q (len=%d), want 32-char hex", id, len(id))
+	}
+	for i := 0; i < workers; i++ {
+		if errs[i] != nil {
+			t.Fatalf("concurrent EnsureStorageIdentity[%d] failed: %v", i, errs[i])
+		}
+		if ids[i] != id {
+			t.Fatalf("concurrent EnsureStorageIdentity[%d] = %q, want %q", i, ids[i], id)
+		}
+	}
+
+	// 再次调用应保持持久化幂等。
+	id2, err := store.EnsureStorageIdentity()
+	if err != nil || id2 != id {
+		t.Fatalf("second EnsureStorageIdentity = (%q, %v), want %q", id2, err, id)
+	}
+
+	// VerifyStorageIdentity：匹配通过，空值/非法值/错配均 fail-closed。
+	if err := store.VerifyStorageIdentity(id); err != nil {
+		t.Fatalf("VerifyStorageIdentity with matching id failed: %v", err)
+	}
+	for _, badExpected := range []string{"", "   ", "short", strings.Repeat("a", 65), "invalid!chars!1234", strings.Repeat("0", 32)} {
+		if err := store.VerifyStorageIdentity(badExpected); err == nil {
+			t.Fatalf("VerifyStorageIdentity(%q) should fail", badExpected)
+		}
+	}
+
+	// ProbeWritable 应通过且不遗留任何探针文件。
+	if err := store.ProbeWritable(); err != nil {
+		t.Fatalf("ProbeWritable failed: %v", err)
+	}
+	entries, err := os.ReadDir(store.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), writeTempPrefix) {
+			t.Fatalf("leftover probe/temp file found: %s", entry.Name())
+		}
+	}
+
+	// 将身份文件改老并放入一个孤儿邮件，验证 ListObjects 隐藏身份文件、
+	// DeleteOrphans(minAge=0, referenced={}) 仅删除孤儿邮件而绝对保留 .jovemail-storage-id。
+	idPath := filepath.Join(store.Root, StorageIdentityFilename)
+	old := time.Now().UTC().Add(-48 * time.Hour)
+	if err := os.Chtimes(idPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	orphanKey, err := store.StoreEML("orphan-with-id", []byte("orphan"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects, err := store.ListObjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(objects) != 1 || objects[0].Key != orphanKey {
+		t.Fatalf("ListObjects = %+v, want only %q without %s", objects, orphanKey, StorageIdentityFilename)
+	}
+
+	deleted, err := store.DeleteOrphans(time.Now().UTC(), 0, map[string]struct{}{})
+	if err != nil {
+		t.Fatalf("DeleteOrphans failed: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("DeleteOrphans deleted = %d, want 1", deleted)
+	}
+	if _, err := store.Read(orphanKey); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan mail deleted, err=%v", err)
+	}
+	if err := store.VerifyStorageIdentity(id); err != nil {
+		t.Fatalf("storage identity file must survive DeleteOrphans(minAge=0, referenced={}): %v", err)
+	}
+	if pruned, err := store.PruneStaleTempFiles(time.Now().UTC(), 0); err != nil || pruned != 0 {
+		t.Fatalf("PruneStaleTempFiles = (%d, %v), want (0, nil)", pruned, err)
+	}
+	if err := store.VerifyStorageIdentity(id); err != nil {
+		t.Fatalf("storage identity file must survive PruneStaleTempFiles: %v", err)
+	}
+
+	// 损坏的身份文件在 VerifyStorageIdentity 下 fail-closed，且可由 EnsureStorageIdentity 修复重建。
+	if err := os.WriteFile(idPath, []byte("bad\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.VerifyStorageIdentity(id); err == nil {
+		t.Fatal("expected VerifyStorageIdentity to fail on corrupted identity file")
+	}
+	repaired, err := store.EnsureStorageIdentity()
+	if err != nil || len(repaired) != 32 {
+		t.Fatalf("EnsureStorageIdentity repair = (%q, %v), want 32-char hex", repaired, err)
+	}
+	if err := store.VerifyStorageIdentity(repaired); err != nil {
+		t.Fatalf("VerifyStorageIdentity after repair failed: %v", err)
 	}
 }

@@ -511,3 +511,169 @@ func TestValidatePostgresPoolRejectsIdleAboveOpen(t *testing.T) {
 		t.Fatalf("Validate() errors = %v, want DB_MAX_IDLE_CONNS error", errs)
 	}
 }
+
+func TestWorkerRoleModeHelpersAndValidate(t *testing.T) {
+	cfg := Config{}
+	for _, role := range []string{"inbound", "refresh", "review", "export", "unknown"} {
+		if got := cfg.RoleMode(role); got != "local" {
+			t.Fatalf("default RoleMode(%q) = %q, want local", role, got)
+		}
+		if cfg.IsRoleExternal(role) {
+			t.Fatalf("default IsRoleExternal(%q) should be false", role)
+		}
+	}
+	if cfg.HasAnyExternalWorker() {
+		t.Fatal("default HasAnyExternalWorker() should be false")
+	}
+
+	cfg.ExportWorkerMode = " EXTERNAL "
+	if got := cfg.RoleMode("EXPORT"); got != "external" {
+		t.Fatalf("RoleMode(EXPORT) = %q, want external", got)
+	}
+	if !cfg.IsRoleExternal("export") || cfg.IsRoleExternal("inbound") {
+		t.Fatal("expected only export role to be external")
+	}
+	if !cfg.HasAnyExternalWorker() {
+		t.Fatal("expected HasAnyExternalWorker() true when export is external")
+	}
+
+	// Validate 应拒绝非法职责模式值。
+	badCfg := Config{
+		HTTPAddr:                   ":3000",
+		SMTPAddr:                   ":2525",
+		PublicBaseURL:              "http://localhost:3000",
+		DatabaseDriver:             "sqlite",
+		DatabaseURL:                DefaultSQLiteDatabaseURL,
+		DBMaxOpenConns:             1,
+		DBMaxIdleConns:             1,
+		MaxMessageBytes:            1024,
+		MaxAttachmentBytes:         1024,
+		MessageRetention:           time.Hour,
+		AuditLogRetentionDays:      1,
+		AuditActivityRetentionDays: 1,
+		InboundSpoolRetentionDays:  1,
+		RefreshWorkerMode:          "remote",
+	}
+	errs := badCfg.Validate()
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "REFRESH_WORKER_MODE") {
+		t.Fatalf("Validate() errors = %v, want REFRESH_WORKER_MODE error", errs)
+	}
+}
+
+func TestParseWorkerRoles(t *testing.T) {
+	// 去重、大小写归一与空白忽略。
+	roles, err := (Config{WorkerRoles: " Inbound , EXPORT, inbound , Review , , export "}).ParseWorkerRoles()
+	if err != nil {
+		t.Fatalf("ParseWorkerRoles valid failed: %v", err)
+	}
+	want := []string{"inbound", "export", "review"}
+	if len(roles) != len(want) {
+		t.Fatalf("roles = %v, want %v", roles, want)
+	}
+	for i := range want {
+		if roles[i] != want[i] {
+			t.Fatalf("roles[%d] = %q, want %q (all=%v)", i, roles[i], want[i], roles)
+		}
+	}
+
+	// 空值或仅分隔符必须拒绝。
+	for _, empty := range []string{"", "   ", ",,, ,"} {
+		if _, err := (Config{WorkerRoles: empty}).ParseWorkerRoles(); err == nil {
+			t.Fatalf("ParseWorkerRoles(%q) should fail", empty)
+		}
+	}
+
+	// 非法角色必须拒绝。
+	for _, invalid := range []string{"scheduler", "inbound,unknown", "admin"} {
+		if _, err := (Config{WorkerRoles: invalid}).ParseWorkerRoles(); err == nil {
+			t.Fatalf("ParseWorkerRoles(%q) should fail", invalid)
+		}
+	}
+}
+
+func TestValidateWorkerMinimalDependenciesAndSafetyGates(t *testing.T) {
+	basePG := Config{
+		DevMode:            false,
+		DatabaseDriver:     "postgres",
+		DatabaseURL:        "postgres://user:pass@localhost:5432/jovemail?sslmode=disable",
+		DBMaxOpenConns:     10,
+		DBMaxIdleConns:     2,
+		MaxMessageBytes:    10 * 1024 * 1024,
+		MaxAttachmentBytes: 5 * 1024 * 1024,
+		MessageRetention:   24 * time.Hour,
+		MailStorageRoot:    "storage/mail",
+		ExportStorageRoot:  "storage/exports",
+		// 刻意留空 HTTP_ADDR / SMTP_ADDR / PUBLIC_BASE_URL / SESSION_SECRET / INBOX_TOKEN_SECRET / SECRET_ENCRYPTION_KEY
+	}
+
+	// 1. 生产模式下 export / inbound / review 无需 Web/SMTP/Session/Encryption 凭据即可通过。
+	for _, roles := range []string{"export", "inbound", "review", "inbound,review,export"} {
+		cfg := basePG
+		cfg.WorkerRoles = roles
+		if errs := cfg.ValidateWorker(); len(errs) != 0 {
+			t.Fatalf("ValidateWorker(roles=%q) unexpected errors: %v", roles, errs)
+		}
+	}
+
+	// 2. refresh 在生产模式缺 SECRET_ENCRYPTION_KEY 必须拒绝，配置后或 DEV_MODE=true 通过。
+	refreshMissingKey := basePG
+	refreshMissingKey.WorkerRoles = "refresh"
+	if errs := refreshMissingKey.ValidateWorker(); len(errs) == 0 || !strings.Contains(errs[0].Error(), "SECRET_ENCRYPTION_KEY") {
+		t.Fatalf("refresh without SECRET_ENCRYPTION_KEY errs = %v, want SECRET_ENCRYPTION_KEY error", errs)
+	}
+
+	refreshWithKey := refreshMissingKey
+	refreshWithKey.SecretEncryptionKey = "worker-refresh-secret-key"
+	if errs := refreshWithKey.ValidateWorker(); len(errs) != 0 {
+		t.Fatalf("refresh with SECRET_ENCRYPTION_KEY unexpected errors: %v", errs)
+	}
+
+	refreshDev := refreshMissingKey
+	refreshDev.DevMode = true
+	if errs := refreshDev.ValidateWorker(); len(errs) != 0 {
+		t.Fatalf("refresh in DEV_MODE without key unexpected errors: %v", errs)
+	}
+
+	// 3. SQLite 生产模式未设 ALLOW_SQLITE_EXTERNAL_WORKER=true 必须拒绝；设 true 或 DEV_MODE=true 通过。
+	sqliteProd := basePG
+	sqliteProd.DatabaseDriver = "sqlite"
+	sqliteProd.DatabaseURL = DefaultSQLiteDatabaseURL
+	sqliteProd.WorkerRoles = "review"
+	if errs := sqliteProd.ValidateWorker(); len(errs) == 0 || !strings.Contains(errs[0].Error(), "ALLOW_SQLITE_EXTERNAL_WORKER") {
+		t.Fatalf("sqlite production worker errs = %v, want ALLOW_SQLITE_EXTERNAL_WORKER error", errs)
+	}
+
+	sqliteAllowed := sqliteProd
+	sqliteAllowed.AllowSQLiteExternalWorker = true
+	if errs := sqliteAllowed.ValidateWorker(); len(errs) != 0 {
+		t.Fatalf("sqlite worker with ALLOW_SQLITE_EXTERNAL_WORKER=true unexpected errors: %v", errs)
+	}
+
+	sqliteDev := sqliteProd
+	sqliteDev.DevMode = true
+	if errs := sqliteDev.ValidateWorker(); len(errs) != 0 {
+		t.Fatalf("sqlite worker with DEV_MODE=true unexpected errors: %v", errs)
+	}
+
+	// 4. inbound + export 重叠存储根目录必须拒绝。
+	for _, tc := range []struct {
+		name       string
+		mailRoot   string
+		exportRoot string
+	}{
+		{name: "same", mailRoot: "storage/shared", exportRoot: "storage/shared"},
+		{name: "export-inside-mail", mailRoot: "storage/mail", exportRoot: "storage/mail/exports"},
+		{name: "mail-inside-export", mailRoot: "storage/exports/mail", exportRoot: "storage/exports"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := basePG
+			cfg.WorkerRoles = "inbound,export"
+			cfg.MailStorageRoot = tc.mailRoot
+			cfg.ExportStorageRoot = tc.exportRoot
+			errs := cfg.ValidateWorker()
+			if len(errs) == 0 || !strings.Contains(errs[0].Error(), "EXPORT_STORAGE_ROOT must not overlap MAIL_STORAGE_ROOT") {
+				t.Fatalf("overlapping roots errs = %v, want overlap error", errs)
+			}
+		})
+	}
+}

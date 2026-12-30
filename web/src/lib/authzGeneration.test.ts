@@ -597,6 +597,112 @@ describe('authzGeneration (T04.2)', () => {
     client.clear();
   });
 
+  it('T17: restricts admin-workers strictly to root, blocks non-root queries with zero calls, and evicts cache + discards late responses on losing root', async () => {
+    const client = createAppQueryClient();
+    expect(ADMIN_QUERY_PERMISSION_MAP['admin-workers']).toEqual({ kind: 'root' });
+    expect(
+      getAdminQueryAccessRequirement(['admin-workers', 'status', 1, 'root-sig'])
+    ).toEqual({ kind: 'root' });
+
+    // 1. 普通管理员（即使持有 overview/domains/exports）无权访问 admin-workers，发起前直接拦截（0 次 queryFn）
+    const nonRootAdmin = makeUser({
+      id: 20,
+      is_root: false,
+      admin_permissions: ['overview', 'domains', 'exports'],
+      authz_revision: 1,
+    });
+    expect(
+      canSnapshotAccessAdminQuery(buildUserAuthzSnapshot(nonRootAdmin), [
+        'admin-workers',
+        'status',
+        20,
+        'sig',
+      ])
+    ).toBe(false);
+
+    syncAuthzUser(client, nonRootAdmin);
+    const forbiddenWorkerFn = vi.fn(async () => ({ has_offline_external_roles: true }));
+    await expect(
+      client.fetchQuery({
+        queryKey: ['admin-workers', 'status', 20, 'sig'],
+        queryFn: forbiddenWorkerFn,
+        retry: false,
+      })
+    ).rejects.toSatisfy((err: unknown) => isCancelledError(err));
+    expect(forbiddenWorkerFn).toHaveBeenCalledTimes(0);
+
+    // 2. 站长（Root）可读取 admin-workers；当退出 Root 身份但仍保留 overview/domains 时，
+    // 必须立即驱逐 admin-workers 缓存并丢弃飞行中的迟到响应，同时保留仍有权的 admin-stats 缓存
+    const rootUser = makeUser({
+      id: 1,
+      is_root: true,
+      admin_permissions: ['overview', 'domains'],
+      authz_revision: 1,
+    });
+    syncAuthzUser(client, rootUser);
+    expect(
+      canSnapshotAccessAdminQuery(buildUserAuthzSnapshot(rootUser), [
+        'admin-workers',
+        'status',
+        1,
+        'root-sig',
+      ])
+    ).toBe(true);
+
+    const cachedStatusKey = ['admin-workers', 'status', 1, 'cached'];
+    const inflightStatusKey = ['admin-workers', 'status', 1, 'inflight'];
+    const statsKey = ['admin-stats'];
+    client.setQueryData(cachedStatusKey, { has_offline_external_roles: true, offline_roles: ['refresh'] });
+    client.setQueryData(statsKey, { users: 12 });
+
+    type WorkerPayload = { has_offline_external_roles: boolean; offline_roles: string[] };
+    let resolveInFlightWorker!: (value: WorkerPayload) => void;
+    const inFlightWorkerPromise = new Promise<WorkerPayload>((resolve) => {
+      resolveInFlightWorker = resolve;
+    });
+    const seenByObserver: Array<WorkerPayload | undefined> = [];
+    const workerObserver = new QueryObserver<WorkerPayload>(client, {
+      queryKey: inflightStatusKey,
+      queryFn: () => inFlightWorkerPromise,
+      placeholderData: keepPreviousData,
+      retry: false,
+    });
+    const unsubObserver = workerObserver.subscribe((res) => {
+      seenByObserver.push(res.data);
+    });
+    const directWorkerFetch = client.fetchQuery<WorkerPayload>({
+      queryKey: ['admin-workers', 'status', 1, 'direct'],
+      queryFn: () => inFlightWorkerPromise,
+      retry: false,
+    });
+
+    const lostRootResult = syncAuthzUser(
+      client,
+      makeUser({
+        id: 1,
+        is_root: false,
+        admin_permissions: ['overview', 'domains'],
+        authz_revision: 2,
+      })
+    );
+    expect(lostRootResult.classification).toBe('partial-revocation');
+    expect(client.getQueryData(cachedStatusKey)).toBeUndefined();
+    expect(client.getQueryData(statsKey)).toEqual({ users: 12 });
+
+    resolveInFlightWorker({
+      has_offline_external_roles: true,
+      offline_roles: ['export'],
+    });
+    await expect(directWorkerFetch).rejects.toSatisfy((err: unknown) => isCancelledError(err));
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    expect(client.getQueryCache().findAll({ queryKey: ['admin-workers'] })).toHaveLength(0);
+    expect(seenByObserver.every((entry) => entry === undefined)).toBe(true);
+
+    unsubObserver();
+    client.clear();
+  });
+
   it('recognizes all mapped admin and DNS query keys cleanly', () => {
     for (const root of Object.keys(ADMIN_QUERY_PERMISSION_MAP)) {
       expect(isAdminQueryKey([root]), root).toBe(true);

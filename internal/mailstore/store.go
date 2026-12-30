@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -11,6 +12,12 @@ import (
 	"strings"
 	"time"
 )
+
+// StorageIdentityFilename 是存储在私有邮件目录根目录的身份标识文件，
+// 由唯一 Server 初始化并登记到数据库，供独立 Worker 启动时 fail-closed 核验挂载卷一致性。
+const StorageIdentityFilename = ".jovemail-storage-id"
+
+var errInvalidStorageIdentity = errors.New("mailstore invalid storage identity content")
 
 // Store persists raw EML and attachment bytes under a root directory.
 type Store struct {
@@ -125,6 +132,18 @@ func (s *Store) listObjects(include func(name string) bool) ([]ObjectInfo, error
 		if d.IsDir() {
 			return nil
 		}
+		rel, err := filepath.Rel(s.Root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "." || strings.HasPrefix(rel, "../") {
+			return nil
+		}
+		// 根目录存储卷身份标识文件受系统保护，严禁暴露在对象列表或被孤儿清理误删。
+		if rel == StorageIdentityFilename {
+			return nil
+		}
 		if include != nil && !include(d.Name()) {
 			return nil
 		}
@@ -136,14 +155,6 @@ func (s *Store) listObjects(include func(name string) bool) ([]ObjectInfo, error
 			return err
 		}
 		if !info.Mode().IsRegular() {
-			return nil
-		}
-		rel, err := filepath.Rel(s.Root, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if rel == "." || strings.HasPrefix(rel, "../") {
 			return nil
 		}
 		out = append(out, ObjectInfo{
@@ -270,4 +281,185 @@ func safeID(id string) string {
 func SHA256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// EnsureStorageIdentity 幂等确保邮件存储根目录存在合法的存储卷身份文件并返回其 ID。
+// 仅应由唯一 Server 在启动期调用；并发初始化时若最终文件已被抢先创建则回读既有合法值。
+func (s *Store) EnsureStorageIdentity() (string, error) {
+	if s == nil || strings.TrimSpace(s.Root) == "" {
+		return "", fmt.Errorf("mailstore root is not configured")
+	}
+	if err := os.MkdirAll(s.Root, 0o750); err != nil {
+		return "", fmt.Errorf("mailstore mkdir root: %w", err)
+	}
+	root, err := os.OpenRoot(s.Root)
+	if err != nil {
+		return "", fmt.Errorf("mailstore open root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	existing, readErr := readStorageIdentity(root)
+	if readErr == nil {
+		return existing, nil
+	}
+	missing := errors.Is(readErr, os.ErrNotExist)
+	if !missing && !errors.Is(readErr, errInvalidStorageIdentity) {
+		return "", fmt.Errorf("mailstore read storage identity: %w", readErr)
+	}
+
+	id, err := randomHex16()
+	if err != nil {
+		return "", err
+	}
+	suffix, err := randomHex16()
+	if err != nil {
+		return "", err
+	}
+	tmpName := writeTempPrefix + "id-" + suffix
+	f, err := root.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("mailstore create storage identity temp: %w", err)
+	}
+	_, writeErr := f.Write([]byte(id + "\n"))
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	if writeErr != nil {
+		_ = root.Remove(tmpName)
+		return "", fmt.Errorf("mailstore write storage identity temp: %w", writeErr)
+	}
+	if syncErr != nil {
+		_ = root.Remove(tmpName)
+		return "", fmt.Errorf("mailstore sync storage identity temp: %w", syncErr)
+	}
+	if closeErr != nil {
+		_ = root.Remove(tmpName)
+		return "", fmt.Errorf("mailstore close storage identity temp: %w", closeErr)
+	}
+
+	if missing {
+		// 优先使用硬链接实现原子“不存在才发布”，并发抢先创建时回读既有合法值，杜绝互相覆盖。
+		if linkErr := root.Link(tmpName, StorageIdentityFilename); linkErr == nil {
+			_ = root.Remove(tmpName)
+			return id, nil
+		} else if errors.Is(linkErr, os.ErrExist) {
+			_ = root.Remove(tmpName)
+			reread, rereadErr := readStorageIdentity(root)
+			if rereadErr != nil {
+				return "", fmt.Errorf("mailstore reread storage identity after race: %w", rereadErr)
+			}
+			return reread, nil
+		}
+		// 文件系统不支持硬链接时先复核是否已有合法文件，再退回原子 Rename。
+		if reread, rereadErr := readStorageIdentity(root); rereadErr == nil {
+			_ = root.Remove(tmpName)
+			return reread, nil
+		}
+	}
+
+	if renameErr := root.Rename(tmpName, StorageIdentityFilename); renameErr != nil {
+		_ = root.Remove(tmpName)
+		if reread, rereadErr := readStorageIdentity(root); rereadErr == nil {
+			return reread, nil
+		}
+		return "", fmt.Errorf("mailstore publish storage identity: %w", renameErr)
+	}
+	return id, nil
+}
+
+// VerifyStorageIdentity 严格以 fail-closed 方式核验邮件存储卷身份文件与数据库登记值完全一致。
+func (s *Store) VerifyStorageIdentity(expectedID string) error {
+	if s == nil || strings.TrimSpace(s.Root) == "" {
+		return fmt.Errorf("mailstore root is not configured")
+	}
+	expected := strings.TrimSpace(expectedID)
+	if !isValidStorageIdentity(expected) {
+		return fmt.Errorf("mailstore expected storage identity is empty or invalid")
+	}
+	root, err := os.OpenRoot(s.Root)
+	if err != nil {
+		return fmt.Errorf("mailstore open root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	actual, err := readStorageIdentity(root)
+	if err != nil {
+		return fmt.Errorf("mailstore verify storage identity: %w", err)
+	}
+	if actual != expected {
+		return fmt.Errorf("mailstore storage identity mismatch: mount does not match server volume")
+	}
+	return nil
+}
+
+// ProbeWritable 通过在存储根目录内独占创建 1 字节临时探针、Sync、Close 后删除，核验真实写权限。
+func (s *Store) ProbeWritable() error {
+	if s == nil || strings.TrimSpace(s.Root) == "" {
+		return fmt.Errorf("mailstore root is not configured")
+	}
+	root, err := os.OpenRoot(s.Root)
+	if err != nil {
+		return fmt.Errorf("mailstore open root for probe: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	suffix, err := randomHex16()
+	if err != nil {
+		return err
+	}
+	probeName := writeTempPrefix + "probe-" + suffix
+	f, err := root.OpenFile(probeName, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("mailstore probe create: %w", err)
+	}
+	_, writeErr := f.Write([]byte("1"))
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	removeErr := root.Remove(probeName)
+	if writeErr != nil {
+		return fmt.Errorf("mailstore probe write: %w", writeErr)
+	}
+	if syncErr != nil {
+		return fmt.Errorf("mailstore probe sync: %w", syncErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("mailstore probe close: %w", closeErr)
+	}
+	if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+		return fmt.Errorf("mailstore probe cleanup: %w", removeErr)
+	}
+	return nil
+}
+
+func readStorageIdentity(root *os.Root) (string, error) {
+	data, err := root.ReadFile(StorageIdentityFilename)
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(data))
+	if !isValidStorageIdentity(id) {
+		return "", errInvalidStorageIdentity
+	}
+	return id, nil
+}
+
+func isValidStorageIdentity(id string) bool {
+	if len(id) < 16 || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		b := id[i]
+		valid := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+		if !valid {
+			return false
+		}
+	}
+	return true
+}
+
+func randomHex16() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("mailstore random bytes: %w", err)
+	}
+	return hex.EncodeToString(raw[:]), nil
 }

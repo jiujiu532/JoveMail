@@ -531,6 +531,7 @@ func (h *Handler) registerAdminGovernanceRoutes(adminGroup *gin.RouterGroup) {
 	adminGroup.POST("/admin/site-calendar/confirm", h.confirmAdminSiteCalendar)
 	adminGroup.GET("/admin/quota-settings", h.adminQuotaSettings)
 	adminGroup.PATCH("/admin/quota-settings", h.patchAdminQuotaSettings)
+	adminGroup.GET("/admin/workers/status", h.getAdminWorkerStatus)
 	adminGroup.GET("/admin/share-links", h.listAdminShareLinks)
 	adminGroup.POST("/admin/share-links/:id/revoke", h.revokeAdminShareLink)
 	adminGroup.DELETE("/admin/share-links/:id", h.deleteAdminShareLink)

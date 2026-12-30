@@ -14,10 +14,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"jovemail/internal/config"
+	appdb "jovemail/internal/db"
 	"jovemail/internal/exportkit"
 	"jovemail/internal/exportstore"
 	"jovemail/internal/localday"
@@ -1632,4 +1634,545 @@ func TestExportWorkerStartNotifyDrainAndZeroRow(t *testing.T) {
 			t.Fatalf("0-row job %d unexpected state: %+v", id, got)
 		}
 	}
+}
+
+func TestT17ExportWorkerCheckEpochBlocksClaimEncodeAndPublish(t *testing.T) {
+	t0 := time.Date(2026, 7, 9, 10, 0, 0, 0, time.UTC)
+	sampleRows := [][]exportkit.Cell{
+		{exportkit.StringCell("ORD-E1"), exportkit.MoneyCentsCell(1200), exportkit.StringCell("ok")},
+	}
+
+	t.Run("stale_epoch_blocks_claim_and_recovery", func(t *testing.T) {
+		db := openExportWorkerTestDB(t)
+		store := newTestExportStore(t)
+		admin := models.User{
+			Email:            "epoch-claim@example.test",
+			PasswordHash:     "hash",
+			Role:             models.UserRoleAdmin,
+			Enabled:          true,
+			AdminPermissions: models.AdminPermissions{models.AdminOrders, models.AdminExports},
+		}
+		if err := db.Create(&admin).Error; err != nil {
+			t.Fatal(err)
+		}
+		job, _ := seedExportJobWithSnapshot(t, db, store, seedExportJobOpts{
+			InitiatorID: admin.ID,
+			Status:      models.ExportStatusWaitingWorker,
+			Format:      models.ExportFormatCSV,
+			AcceptedAt:  t0,
+			Rows:        sampleRows,
+		})
+
+		worker := NewExportWorker(ExportWorkerConfig{
+			DB:                db,
+			Store:             store,
+			Clock:             localday.NewFixedClock(t0.Add(time.Minute)),
+			WaitingWorkerMode: true,
+			CheckEpoch:        func() bool { return false },
+		})
+
+		worked, err := worker.RunOnce(t.Context())
+		if err != nil || worked {
+			t.Fatalf("stale epoch RunOnce expected (false, nil), got (%v, %v)", worked, err)
+		}
+		recovered, err := worker.RecoverOnce(t.Context())
+		if err != nil || recovered != 0 {
+			t.Fatalf("stale epoch RecoverOnce expected (0, nil), got (%d, %v)", recovered, err)
+		}
+		var got models.ExportJob
+		if err := db.First(&got, job.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != models.ExportStatusWaitingWorker || got.LeaseOwner != "" || got.GenerationStarted {
+			t.Fatalf("job must stay untouched on stale epoch: %+v", got)
+		}
+		assertNoArtifactLeakOrNotif(t, db, store)
+	})
+
+	t.Run("epoch_invalidated_before_publish_aborts_and_deletes_artifact", func(t *testing.T) {
+		db := openExportWorkerTestDB(t)
+		store := newTestExportStore(t)
+		admin := models.User{
+			Email:            "epoch-pub@example.test",
+			PasswordHash:     "hash",
+			Role:             models.UserRoleAdmin,
+			Enabled:          true,
+			AdminPermissions: models.AdminPermissions{models.AdminOrders, models.AdminExports},
+		}
+		if err := db.Create(&admin).Error; err != nil {
+			t.Fatal(err)
+		}
+		job, snap := seedExportJobWithSnapshot(t, db, store, seedExportJobOpts{
+			InitiatorID: admin.ID,
+			Status:      models.ExportStatusWaitingWorker,
+			Format:      models.ExportFormatCSV,
+			AcceptedAt:  t0,
+			Rows:        sampleRows,
+		})
+
+		var epochOK atomic.Bool
+		epochOK.Store(true)
+		worker := NewExportWorker(ExportWorkerConfig{
+			DB:                db,
+			Store:             store,
+			Clock:             localday.NewFixedClock(t0.Add(time.Minute)),
+			WaitingWorkerMode: true,
+			CheckEpoch:        func() bool { return epochOK.Load() },
+		})
+		worker.beforePublishHook = func(models.ExportJob) {
+			// 成品刚落盘、即将提交发布事务前，Server 回退 local 导致旧外部节点配置代次失效。
+			epochOK.Store(false)
+		}
+
+		worked, err := worker.RunOnce(t.Context())
+		if err != nil || !worked {
+			t.Fatalf("RunOnce expected (true, nil), got (%v, %v)", worked, err)
+		}
+
+		var got models.ExportJob
+		if err := db.First(&got, job.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.Status == models.ExportStatusCompleted || got.FileStatus == models.ExportFileStatusReady || got.ArtifactObjectID != nil {
+			t.Fatalf("stale epoch node must never publish artifact: %+v", got)
+		}
+		var gotSnap models.ExportObject
+		if err := db.First(&gotSnap, snap.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if gotSnap.State != models.ExportObjectStateActive {
+			t.Fatalf("aborted stale publish must not mutate snapshot state, got %s", gotSnap.State)
+		}
+		assertNoArtifactLeakOrNotif(t, db, store)
+	})
+
+	t.Run("epoch_invalidated_mid_encode_cancels_without_publishing", func(t *testing.T) {
+		db := openExportWorkerTestDB(t)
+		store := newTestExportStore(t)
+		admin := models.User{
+			Email:            "epoch-enc@example.test",
+			PasswordHash:     "hash",
+			Role:             models.UserRoleAdmin,
+			Enabled:          true,
+			AdminPermissions: models.AdminPermissions{models.AdminOrders, models.AdminExports},
+		}
+		if err := db.Create(&admin).Error; err != nil {
+			t.Fatal(err)
+		}
+		manyRows := make([][]exportkit.Cell, 600)
+		for i := range manyRows {
+			manyRows[i] = []exportkit.Cell{
+				exportkit.StringCell(fmt.Sprintf("ORD-%04d", i)),
+				exportkit.MoneyCentsCell(int64(i)),
+				exportkit.StringCell("data"),
+			}
+		}
+		job, _ := seedExportJobWithSnapshot(t, db, store, seedExportJobOpts{
+			InitiatorID: admin.ID,
+			Status:      models.ExportStatusWaitingWorker,
+			Format:      models.ExportFormatCSV,
+			AcceptedAt:  t0,
+			Rows:        manyRows,
+			ChunkRows:   200,
+		})
+
+		var epochOK atomic.Bool
+		epochOK.Store(true)
+		worker := NewExportWorker(ExportWorkerConfig{
+			DB:         db,
+			Store:      store,
+			Clock:      localday.NewFixedClock(t0.Add(time.Minute)),
+			CheckEpoch: func() bool { return epochOK.Load() },
+			OnUpdate: func(j models.ExportJob, _ *models.Notification) {
+				if j.ID == job.ID && j.Status == models.ExportStatusRunning {
+					epochOK.Store(false)
+				}
+			},
+		})
+		worked, err := worker.RunOnce(t.Context())
+		if err != nil || !worked {
+			t.Fatalf("RunOnce expected (true, nil), got (%v, %v)", worked, err)
+		}
+		var got models.ExportJob
+		if err := db.First(&got, job.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != models.ExportStatusRunning || got.ArtifactObjectID != nil {
+			t.Fatalf("mid-encode epoch loss must cancel encoding without completing or overwriting: %+v", got)
+		}
+		assertNoArtifactLeakOrNotif(t, db, store)
+	})
+}
+
+func TestT17RecoverExpiredExportJobsWithWaitingWorkerStatus(t *testing.T) {
+	db := openExportWorkerTestDB(t)
+	store := newTestExportStore(t)
+	admin := models.User{
+		Email:            "wait-recover@example.test",
+		PasswordHash:     "hash",
+		Role:             models.UserRoleAdmin,
+		Enabled:          true,
+		AdminPermissions: models.AdminPermissions{models.AdminOrders, models.AdminExports},
+	}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	t0 := time.Date(2026, 7, 10, 10, 0, 0, 0, time.UTC)
+	expiredLease := t0.Add(-5 * time.Minute)
+	sampleRows := [][]exportkit.Cell{{exportkit.StringCell("ORD-W1"), exportkit.MoneyCentsCell(100), exportkit.StringCell("ok")}}
+
+	// 1. queued 与 waiting_worker 任务绝不被误标中断。
+	queuedJob, _ := seedExportJobWithSnapshot(t, db, store, seedExportJobOpts{
+		InitiatorID: admin.ID, Status: models.ExportStatusQueued, AcceptedAt: t0.Add(-time.Hour), Rows: sampleRows,
+	})
+	waitingJob, _ := seedExportJobWithSnapshot(t, db, store, seedExportJobOpts{
+		InitiatorID: admin.ID, Status: models.ExportStatusWaitingWorker, AcceptedAt: t0.Add(-time.Hour), Rows: sampleRows,
+	})
+
+	// 2. 未开始（generation_started=false）的失租 claimed 任务回队到 waiting_worker，保留原快照。
+	claimedJob, claimedSnap := seedExportJobWithSnapshot(t, db, store, seedExportJobOpts{
+		InitiatorID: admin.ID, Status: models.ExportStatusClaimed, AcceptedAt: t0.Add(-time.Hour), Rows: sampleRows,
+	})
+	if err := db.Model(&models.ExportJob{}).Where("id = ?", claimedJob.ID).Updates(map[string]any{
+		"lease_owner":        "dead-export-ext-1",
+		"lease_fence":        2,
+		"lease_expires_at":   expiredLease,
+		"generation_started": false,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. 已开始（generation_started=true）的失租 running 任务永远标终态 interrupted 绝不回队！
+	runningJob, runningSnap := seedExportJobWithSnapshot(t, db, store, seedExportJobOpts{
+		InitiatorID: admin.ID, Status: models.ExportStatusRunning, AcceptedAt: t0.Add(-time.Hour), Rows: sampleRows,
+	})
+	if err := db.Model(&models.ExportJob{}).Where("id = ?", runningJob.ID).Updates(map[string]any{
+		"lease_owner":        "dead-export-ext-2",
+		"lease_fence":        3,
+		"lease_expires_at":   expiredLease,
+		"generation_started": true,
+		"started_at":         t0.Add(-10 * time.Minute),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 通过 WaitingWorkerMode=true 的 ExportWorker.RecoverOnce 间接验证 RecoverExpiredExportJobsWithRequeueStatus(..., "waiting_worker")。
+	worker := NewExportWorker(ExportWorkerConfig{
+		DB:                db,
+		Store:             store,
+		Clock:             localday.NewFixedClock(t0),
+		WaitingWorkerMode: true,
+	})
+	recovered, err := worker.RecoverOnce(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered != 2 {
+		t.Fatalf("expected 2 recovered export jobs (claimed + running), got %d", recovered)
+	}
+
+	var gotQueued, gotWaiting, gotClaimed, gotRunning models.ExportJob
+	_ = db.First(&gotQueued, queuedJob.ID)
+	_ = db.First(&gotWaiting, waitingJob.ID)
+	_ = db.First(&gotClaimed, claimedJob.ID)
+	_ = db.First(&gotRunning, runningJob.ID)
+
+	if gotQueued.Status != models.ExportStatusQueued || gotQueued.Revision != 1 {
+		t.Fatalf("queued job was touched: %+v", gotQueued)
+	}
+	if gotWaiting.Status != models.ExportStatusWaitingWorker || gotWaiting.Revision != 1 {
+		t.Fatalf("waiting_worker job was touched: %+v", gotWaiting)
+	}
+	if gotClaimed.Status != models.ExportStatusWaitingWorker || gotClaimed.GenerationStarted ||
+		gotClaimed.LeaseOwner != "" || gotClaimed.LeaseExpiresAt != nil || gotClaimed.LeaseFence != 3 {
+		t.Fatalf("expected unclaimed-generation export job requeued to waiting_worker, got %+v", gotClaimed)
+	}
+	var gotClaimedSnap models.ExportObject
+	_ = db.First(&gotClaimedSnap, claimedSnap.ID)
+	if gotClaimedSnap.State != models.ExportObjectStateActive {
+		t.Fatalf("requeued export snapshot should stay active, got %s", gotClaimedSnap.State)
+	}
+
+	if gotRunning.Status != models.ExportStatusInterrupted ||
+		gotRunning.ReasonCode != models.ExportReasonGenerationInterrupted ||
+		gotRunning.FileStatus != models.ExportFileStatusUnavailable ||
+		gotRunning.FinishedAt == nil {
+		t.Fatalf("started export job must be terminal interrupted (never requeued), got %+v", gotRunning)
+	}
+	var gotRunningSnap models.ExportObject
+	_ = db.First(&gotRunningSnap, runningSnap.ID)
+	if gotRunningSnap.State != models.ExportObjectStatePendingDelete {
+		t.Fatalf("interrupted export snapshot must be pending_delete, got %s", gotRunningSnap.State)
+	}
+}
+
+func TestT17CleanupWorkerRuntimePrunesEventsAndZombies(t *testing.T) {
+	db := openExportWorkerTestDB(t)
+	if err := db.AutoMigrate(&models.RuntimeEvent{}, &models.WorkerInstance{}); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
+	oldEvt := models.RuntimeEvent{
+		SourceInstanceID: "w-1", Topic: models.RuntimeEventTopicMessage,
+		ChannelKeys: `["u@example.test"]`, PayloadJSON: `{}`, CreatedAt: now.Add(-65 * time.Minute),
+	}
+	freshEvt := models.RuntimeEvent{
+		SourceInstanceID: "w-1", Topic: models.RuntimeEventTopicTask,
+		ChannelKeys: `["app:user:1"]`, PayloadJSON: `{}`, CreatedAt: now.Add(-15 * time.Minute),
+	}
+	if err := db.Create(&oldEvt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&freshEvt).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	stoppedRecentAt := now.Add(-2 * 24 * time.Hour)
+	stoppedOldAt := now.Add(-8 * 24 * time.Hour)
+	instances := []models.WorkerInstance{
+		{
+			WorkerID: "w-live", Roles: "inbound", Status: models.WorkerInstanceStatusReady,
+			StartedAt: now.Add(-time.Hour), LastHeartbeatAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute),
+		},
+		{
+			WorkerID: "w-zombie-ready", Roles: "refresh", Status: models.WorkerInstanceStatusReady,
+			StartedAt: now.Add(-time.Hour), LastHeartbeatAt: now.Add(-6 * time.Minute), UpdatedAt: now.Add(-6 * time.Minute),
+		},
+		{
+			WorkerID: "w-zombie-draining", Roles: "export", Status: models.WorkerInstanceStatusDraining,
+			StartedAt: now.Add(-time.Hour), LastHeartbeatAt: now.Add(-10 * time.Minute), UpdatedAt: now.Add(-10 * time.Minute),
+		},
+		{
+			WorkerID: "w-stopped-recent", Roles: "review", Status: models.WorkerInstanceStatusStopped,
+			StartedAt: stoppedRecentAt.Add(-time.Hour), LastHeartbeatAt: stoppedRecentAt, StoppedAt: &stoppedRecentAt, UpdatedAt: stoppedRecentAt,
+		},
+		{
+			WorkerID: "w-stopped-ancient", Roles: "inbound", Status: models.WorkerInstanceStatusStopped,
+			StartedAt: stoppedOldAt.Add(-time.Hour), LastHeartbeatAt: stoppedOldAt, StoppedAt: &stoppedOldAt, UpdatedAt: stoppedOldAt,
+		},
+	}
+	if err := db.Create(&instances).Error; err != nil {
+		t.Fatal(err)
+	}
+	// GORM Create 可能重写 UpdatedAt，显式回写历史时间确保精确验证 7 天清理边界。
+	if err := db.Model(&models.WorkerInstance{}).Where("worker_id = ?", "w-stopped-recent").UpdateColumn("updated_at", stoppedRecentAt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.WorkerInstance{}).Where("worker_id = ?", "w-stopped-ancient").UpdateColumn("updated_at", stoppedOldAt).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RunWorkerRuntimeCleanup(db, now); err != nil {
+		t.Fatalf("RunWorkerRuntimeCleanup failed: %v", err)
+	}
+
+	// 验证超过 1h 的 RuntimeEvent 已删除，1h 内保留。
+	var eventsLeft []models.RuntimeEvent
+	if err := db.Order("id asc").Find(&eventsLeft).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(eventsLeft) != 1 || eventsLeft[0].ID != freshEvt.ID {
+		t.Fatalf("unexpected runtime events after cleanup: %+v", eventsLeft)
+	}
+
+	// 验证活跃实例保留，僵尸实例转 stopped 且写 stopped_at，7 天内已停保留，超 7 天已停删除。
+	var live, sRecent models.WorkerInstance
+	if err := db.First(&live, "worker_id = ?", "w-live").Error; err != nil {
+		t.Fatal(err)
+	}
+	if live.Status != models.WorkerInstanceStatusReady || live.StoppedAt != nil {
+		t.Fatalf("live worker modified: %+v", live)
+	}
+	for _, id := range []string{"w-zombie-ready", "w-zombie-draining"} {
+		var z models.WorkerInstance
+		if err := db.First(&z, "worker_id = ?", id).Error; err != nil {
+			t.Fatalf("zombie %s missing: %v", id, err)
+		}
+		if z.Status != models.WorkerInstanceStatusStopped || z.StoppedAt == nil || !z.StoppedAt.UTC().Equal(now) {
+			t.Fatalf("zombie %s not marked stopped properly: %+v", id, z)
+		}
+	}
+
+	if err := db.First(&sRecent, "worker_id = ?", "w-stopped-recent").Error; err != nil {
+		t.Fatalf("recent stopped instance should be kept: %v", err)
+	}
+	var ancientCount int64
+	if err := db.Model(&models.WorkerInstance{}).Where("worker_id = ?", "w-stopped-ancient").Count(&ancientCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ancientCount != 0 {
+		t.Fatalf("expected ancient stopped instance deleted, count=%d", ancientCount)
+	}
+}
+
+func TestT17ExportWorkerCheckEpochTxBlocksAllWritesAndDeletesAbortedArtifact(t *testing.T) {
+	t0 := time.Date(2026, 7, 12, 10, 0, 0, 0, time.UTC)
+	sampleRows := [][]exportkit.Cell{
+		{exportkit.StringCell("ORD-TX-1"), exportkit.MoneyCentsCell(2500), exportkit.StringCell("ok")},
+	}
+
+	t.Run("stale_tx_epoch_blocks_claim_recover_and_backfill_while_memory_flag_true", func(t *testing.T) {
+		db := openExportWorkerTestDB(t)
+		store := newTestExportStore(t)
+		if err := db.AutoMigrate(&models.WorkerRoleState{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := appdb.EnsureWorkerRuntimeSchema(db); err != nil {
+			t.Fatal(err)
+		}
+		extState, err := appdb.SyncWorkerRoleMode(db, models.WorkerRoleExport, models.WorkerModeExternal, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 立即回退 local（模拟 10 秒心跳空窗内内存标志仍为 true）。
+		if _, err := appdb.SyncWorkerRoleMode(db, models.WorkerRoleExport, models.WorkerModeLocal, t0.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+
+		admin := models.User{
+			Email:            "tx-exp-admin@example.test",
+			PasswordHash:     "hash",
+			Role:             models.UserRoleAdmin,
+			Enabled:          true,
+			AdminPermissions: models.AdminPermissions{models.AdminOrders, models.AdminExports},
+		}
+		if err := db.Create(&admin).Error; err != nil {
+			t.Fatal(err)
+		}
+		job, _ := seedExportJobWithSnapshot(t, db, store, seedExportJobOpts{
+			InitiatorID: admin.ID,
+			Status:      models.ExportStatusWaitingWorker,
+			Format:      models.ExportFormatCSV,
+			AcceptedAt:  t0,
+			Rows:        sampleRows,
+		})
+
+		// 另插入一条已完成待补通知任务，验证 backfillNotifications 也会被 CheckEpochTx 阻断。
+		fin := t0.Add(time.Minute)
+		exp := fin.Add(24 * time.Hour)
+		backfillJob := models.ExportJob{
+			Scope:              models.ExportScopeAdmin,
+			InitiatorID:        admin.ID,
+			Dataset:            models.ExportResourceAdminOrders,
+			RequiredModule:     models.AdminOrders,
+			RequestID:          "req-tx-bf-1",
+			RequestFingerprint: "fp-tx-bf-1",
+			AcceptedAt:         t0,
+			QueuedAt:           t0,
+			ScopeMode:          models.ExportScopeModeMatching,
+			Format:             models.ExportFormatCSV,
+			ColumnsJSON:        `[]`,
+			RowCount:           1,
+			WrittenRows:        1,
+			Status:             models.ExportStatusCompleted,
+			FileStatus:         models.ExportFileStatusReady,
+			FinishedAt:         &fin,
+			ExpiresAt:          &exp,
+			Revision:           2,
+		}
+		if err := db.Create(&backfillJob).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		worker := NewExportWorker(ExportWorkerConfig{
+			DB:                db,
+			Store:             store,
+			Clock:             localday.NewFixedClock(t0.Add(2 * time.Minute)),
+			WaitingWorkerMode: true,
+			CheckEpoch:        func() bool { return true },
+			CheckEpochTx: func(tx *gorm.DB) (bool, error) {
+				return appdb.VerifyWorkerRoleEpochTx(tx, models.WorkerRoleExport, models.WorkerModeExternal, extState.ConfigEpoch)
+			},
+		})
+
+		if worked, runErr := worker.RunOnce(t.Context()); runErr != nil || worked {
+			t.Fatalf("stale CheckEpochTx RunOnce expected (false, nil), got (%v, %v)", worked, runErr)
+		}
+		if recovered, recErr := worker.RecoverOnce(t.Context()); recErr != nil || recovered != 0 {
+			t.Fatalf("stale CheckEpochTx RecoverOnce expected (0, nil), got (%d, %v)", recovered, recErr)
+		}
+		worker.backfillNotifications()
+
+		var gotJob models.ExportJob
+		if err := db.First(&gotJob, job.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if gotJob.Status != models.ExportStatusWaitingWorker || gotJob.LeaseOwner != "" || gotJob.GenerationStarted {
+			t.Fatalf("waiting export job mutated despite CheckEpochTx rejection: %+v", gotJob)
+		}
+		assertNoArtifactLeakOrNotif(t, db, store)
+	})
+
+	t.Run("mid_publish_tx_epoch_rollback_aborts_and_physically_deletes_artifact", func(t *testing.T) {
+		db := openExportWorkerTestDB(t)
+		store := newTestExportStore(t)
+		if err := db.AutoMigrate(&models.WorkerRoleState{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := appdb.EnsureWorkerRuntimeSchema(db); err != nil {
+			t.Fatal(err)
+		}
+		extState, err := appdb.SyncWorkerRoleMode(db, models.WorkerRoleExport, models.WorkerModeExternal, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		admin := models.User{
+			Email:            "tx-exp-pub@example.test",
+			PasswordHash:     "hash",
+			Role:             models.UserRoleAdmin,
+			Enabled:          true,
+			AdminPermissions: models.AdminPermissions{models.AdminOrders, models.AdminExports},
+		}
+		if err := db.Create(&admin).Error; err != nil {
+			t.Fatal(err)
+		}
+		job, snap := seedExportJobWithSnapshot(t, db, store, seedExportJobOpts{
+			InitiatorID: admin.ID,
+			Status:      models.ExportStatusWaitingWorker,
+			Format:      models.ExportFormatCSV,
+			AcceptedAt:  t0,
+			Rows:        sampleRows,
+		})
+
+		worker := NewExportWorker(ExportWorkerConfig{
+			DB:                db,
+			Store:             store,
+			Clock:             localday.NewFixedClock(t0.Add(time.Minute)),
+			WaitingWorkerMode: true,
+			CheckEpoch:        func() bool { return true }, // 模拟心跳空窗期内存标志未更新
+			CheckEpochTx: func(tx *gorm.DB) (bool, error) {
+				return appdb.VerifyWorkerRoleEpochTx(tx, models.WorkerRoleExport, models.WorkerModeExternal, extState.ConfigEpoch)
+			},
+		})
+		worker.beforePublishHook = func(models.ExportJob) {
+			// 成品落盘后、发布事务前，Server 回退 export 至 local 并递增 config_epoch。
+			if _, syncErr := appdb.SyncWorkerRoleMode(db, models.WorkerRoleExport, models.WorkerModeLocal, t0.Add(2*time.Minute)); syncErr != nil {
+				t.Errorf("SyncWorkerRoleMode rollback failed: %v", syncErr)
+			}
+		}
+
+		worked, runErr := worker.RunOnce(t.Context())
+		if runErr != nil || !worked {
+			t.Fatalf("RunOnce expected (true, nil), got (%v, %v)", worked, runErr)
+		}
+
+		var got models.ExportJob
+		if err := db.First(&got, job.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.Status == models.ExportStatusCompleted || got.FileStatus == models.ExportFileStatusReady || got.ArtifactObjectID != nil {
+			t.Fatalf("stale CheckEpochTx must never publish export artifact: %+v", got)
+		}
+		var gotSnap models.ExportObject
+		if err := db.First(&gotSnap, snap.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if gotSnap.State != models.ExportObjectStateActive {
+			t.Fatalf("aborted stale publish must not mutate snapshot state, got %s", gotSnap.State)
+		}
+		assertNoArtifactLeakOrNotif(t, db, store)
+	})
 }

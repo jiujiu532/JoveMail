@@ -10737,6 +10737,87 @@
         "x-jovemail-domain": "admin_governance"
       }
     },
+    "/api/admin/workers/status": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "读取站点独立执行节点职责状态（站长专属）",
+        "description": "仅站长可见；返回入站、刷新、核对、导出四类可拆职责的运行模式、配置代次、健康/排空节点聚合计数与待处理作业数，绝不暴露主机名、IP、路径或凭据。",
+        "operationId": "adminGetWorkerStatus",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAdminWorkerStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "root",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_governance"
+      }
+    },
     "/api/app/batch-tasks": {
       "get": {
         "tags": [
@@ -17604,6 +17685,97 @@
         ],
         "type": "object"
       },
+      "AdminWorkerRoleStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "config_epoch": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "draining_instances": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "healthy_instances": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "local",
+              "external"
+            ],
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "role": {
+            "enum": [
+              "inbound",
+              "refresh",
+              "review",
+              "export"
+            ],
+            "type": "string"
+          },
+          "waiting_jobs": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "role",
+          "mode",
+          "config_epoch",
+          "online",
+          "healthy_instances",
+          "draining_instances",
+          "waiting_jobs"
+        ],
+        "type": "object"
+      },
+      "AdminWorkerStatusResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "has_external_roles": {
+            "type": "boolean"
+          },
+          "has_offline_external_roles": {
+            "type": "boolean"
+          },
+          "offline_roles": {
+            "items": {
+              "enum": [
+                "inbound",
+                "refresh",
+                "review",
+                "export"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/AdminWorkerRoleStatus"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "checked_at",
+          "has_external_roles",
+          "has_offline_external_roles",
+          "offline_roles",
+          "roles"
+        ],
+        "type": "object"
+      },
       "AppBatchTargetItem": {
         "additionalProperties": false,
         "properties": {
@@ -20202,6 +20374,31 @@
           },
           "data": {
             "$ref": "#/components/schemas/AdminWebhookPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminWorkerStatusResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminWorkerStatusResponse"
           },
           "error": {
             "nullable": true,

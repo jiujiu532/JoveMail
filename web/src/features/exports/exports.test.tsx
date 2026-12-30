@@ -22,6 +22,7 @@ import {
   ExportHistoryDrawer,
   ExportSplitButton,
   downloadConsoleExport,
+  getExportCopy,
   parseContentDispositionFilename,
   resolveExportColumns,
   submitConsoleExport,
@@ -979,6 +980,78 @@ describe('T16 exports frontend infrastructure', () => {
         queryKey: queryKeys.tasks.detailRoot(regularUser.id),
       });
     });
+
+    it('renders sanitized WORKER_UNAVAILABLE copy for waiting_worker export records in both zh-CN and en-US', async () => {
+      const zhCopy = getExportCopy('zh-CN');
+      const enCopy = getExportCopy('en-US');
+      expect(zhCopy.getReasonLabel('WORKER_UNAVAILABLE')).toBe('当前暂无可用执行节点，任务已排队等待。');
+      expect(enCopy.getReasonLabel('WORKER_UNAVAILABLE')).toBe(
+        'No execution worker is currently available; the task is waiting in queue.'
+      );
+
+      const queryClient = createAppQueryClient();
+      const regularUser = makeUser({ id: 303, role: 'user', admin_permissions: [] });
+      queryClient.setQueryData<MeResponse>(queryKeys.me, { installed: true, user: regularUser });
+      syncAuthzUser(queryClient, regularUser);
+
+      globalThis.fetch = vi.fn(async () =>
+        jsonResponse(
+          {
+            success: true,
+            data: {
+              items: [
+                makeExportRecord({
+                  export_id: 'exp-waiting-worker',
+                  task_ref: 'app_export_501',
+                  resource: 'app_batch_results',
+                  status: 'waiting_worker',
+                  file_status: 'none',
+                  row_count: 2400,
+                  artifact_size_bytes: 0,
+                  downloadable: false,
+                  reason_code: 'WORKER_UNAVAILABLE',
+                  completed_at: null,
+                  expires_at: null,
+                }),
+              ],
+              page: 1,
+              per_page: 20,
+              total: 1,
+              total_pages: 1,
+            },
+          },
+          200
+        )
+      );
+
+      root = createRoot(container);
+      act(() => {
+        root!.render(
+          <QueryClientProvider client={queryClient}>
+            <ExportHistoryDrawer
+              open
+              side="app"
+              currentResource="app_batch_results"
+              onClose={vi.fn()}
+            />
+          </QueryClientProvider>
+        );
+      });
+      await flushUi();
+
+      const row = document.body.querySelector('[data-export-record-id="exp-waiting-worker"]')!;
+      expect(row).not.toBeNull();
+      expect(row.querySelector('[data-export-task-badge="waiting_worker"]')?.textContent).toBe(
+        '等待执行节点'
+      );
+      expect(row.querySelector('.dwb-export-history-reason')?.textContent).toBe(
+        '当前暂无可用执行节点，任务已排队等待。'
+      );
+      expect(
+        document.body.querySelector<HTMLButtonElement>('[data-export-download="exp-waiting-worker"]')
+          ?.disabled
+      ).toBe(true);
+    });
   });
 
   describe('useTableExport orchestration', () => {
@@ -1157,6 +1230,123 @@ describe('T16 exports frontend infrastructure', () => {
         container.querySelector<HTMLButtonElement>('[data-hide-all="true"]')!.click();
       });
       expect(container.querySelector<HTMLButtonElement>('[data-export-primary="true"]')!.disabled).toBe(true);
+    });
+
+    it('shows dedicated waiting_worker toast on 202 while preserving View History and Task Center task_ref actions', async () => {
+      const toastSuccessSpy = vi.spyOn(toast, 'success').mockImplementation(() => 'toast-waiting-id');
+      const onNavigateTasks = vi.fn();
+      const queryClient = createAppQueryClient();
+      const admin = makeUser({ admin_permissions: ['orders', 'exports'] });
+      queryClient.setQueryData<MeResponse>(queryKeys.me, { installed: true, user: admin });
+      syncAuthzUser(queryClient, admin);
+
+      globalThis.fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.startsWith('/api/admin/exports?')) {
+          return jsonResponse({
+            success: true,
+            data: { items: [], page: 1, per_page: 20, total: 0, total_pages: 1 },
+          });
+        }
+        return jsonResponse(
+          {
+            success: true,
+            data: {
+              task_ref: 'admin_export_108',
+              export_id: 'exp-108',
+              accepted_at: '2026-12-30T10:30:00Z',
+              row_count: 3200,
+              status: 'waiting_worker',
+            },
+          },
+          202
+        );
+      });
+
+      function WaitingHarness() {
+        const exporter = useTableExport({
+          resource: 'admin_orders',
+          columnOrder: ['orderNo', 'status'],
+          hiddenColumnKeys: [],
+          columnKeyMap: { orderNo: 'order_no', status: 'status' },
+          matchingCount: 3200,
+          onNavigateTasks,
+        });
+        return (
+          <div>
+            <ExportSplitButton {...exporter.toolbarButtonProps} />
+            <ExportHistoryDrawer {...exporter.historyDrawerProps} />
+          </div>
+        );
+      }
+
+      root = createRoot(container);
+      act(() => {
+        root!.render(
+          <QueryClientProvider client={queryClient}>
+            <WaitingHarness />
+          </QueryClientProvider>
+        );
+      });
+      await flushUi();
+
+      // 中文 202 + waiting_worker toast
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-export-primary="true"]')!.click();
+      });
+      await flushUi();
+
+      expect(toastSuccessSpy).toHaveBeenCalledTimes(1);
+      const [zhTitle, zhOptions] = toastSuccessSpy.mock.calls[0] as [
+        string,
+        {
+          description?: string;
+          action?: { label?: string; onClick?: () => void };
+          cancel?: { label?: string; onClick?: () => void };
+        },
+      ];
+      expect(zhTitle).toBe('导出任务已受理，正在等待执行节点');
+      expect(zhOptions.description).toContain('3,200');
+      expect(zhOptions.description).toContain('执行节点恢复后将自动开始生成');
+      expect(zhOptions.action?.label).toBe('查看导出记录');
+      expect(zhOptions.cancel?.label).toBe('前往任务中心');
+
+      act(() => {
+        zhOptions.cancel?.onClick?.();
+      });
+      expect(onNavigateTasks).toHaveBeenCalledWith('/admin/tasks?task_ref=admin_export_108');
+
+      act(() => {
+        zhOptions.action?.onClick?.();
+      });
+      await flushUi();
+      expect(document.body.querySelector('[data-export-history-drawer="admin"]')).not.toBeNull();
+
+      // 切换英文校验 en-US waiting_worker toast 文案与双按钮
+      toastSuccessSpy.mockClear();
+      act(() => {
+        useAppStore.setState({ language: 'en-US' });
+      });
+      await flushUi();
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-export-primary="true"]')!.click();
+      });
+      await flushUi();
+
+      expect(toastSuccessSpy).toHaveBeenCalledTimes(1);
+      const [enTitle, enOptions] = toastSuccessSpy.mock.calls[0] as [
+        string,
+        {
+          description?: string;
+          action?: { label?: string };
+          cancel?: { label?: string };
+        },
+      ];
+      expect(enTitle).toBe('Export accepted, waiting for worker');
+      expect(enOptions.description).toContain('3,200');
+      expect(enOptions.description).toContain('automatically once a worker is available');
+      expect(enOptions.action?.label).toBe('View export history');
+      expect(enOptions.cancel?.label).toBe('Open Task Center');
     });
   });
 });

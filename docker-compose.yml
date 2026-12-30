@@ -30,6 +30,7 @@ services:
       AUDIT_LOG_RETENTION_DAYS: "${AUDIT_LOG_RETENTION_DAYS:-180}"
       AUDIT_ACTIVITY_RETENTION_DAYS: "${AUDIT_ACTIVITY_RETENTION_DAYS:-30}"
       INBOUND_SPOOL_RETENTION_DAYS: "${INBOUND_SPOOL_RETENTION_DAYS:-30}"
+      BATCH_REVIEW_GRACE_SECONDS: "${BATCH_REVIEW_GRACE_SECONDS:-120}"
       METRICS_ENABLED: "${METRICS_ENABLED:-false}"
       WEBHOOKS_ENABLED: "${WEBHOOKS_ENABLED:-true}"
       DISABLE_PENDING_DOMAIN_DATA_PROTECTION: "${DISABLE_PENDING_DOMAIN_DATA_PROTECTION:-false}"
@@ -49,9 +50,18 @@ services:
       LINUXDO_OAUTH_CLIENT_SECRET: "${LINUXDO_OAUTH_CLIENT_SECRET:-}"
       LINUXDO_OAUTH_REDIRECT_URL: "${LINUXDO_OAUTH_REDIRECT_URL:-}"
       LINUXDO_OAUTH_ENABLED: "${LINUXDO_OAUTH_ENABLED:-false}"
+      MAIL_STORAGE_ROOT: "${MAIL_STORAGE_ROOT:-/app/storage/mail}"
+      EXPORT_STORAGE_ROOT: "${EXPORT_STORAGE_ROOT:-/app/storage/exports}"
+      INBOUND_WORKER_MODE: "${INBOUND_WORKER_MODE:-local}"
+      REFRESH_WORKER_MODE: "${REFRESH_WORKER_MODE:-local}"
+      REVIEW_WORKER_MODE: "${REVIEW_WORKER_MODE:-local}"
+      EXPORT_WORKER_MODE: "${EXPORT_WORKER_MODE:-local}"
       CONFIG_ENV_PATH: "/app/storage/.env"
     volumes:
+      # app-storage 独占保存 /app/storage/.env 等服务端配置，绝不挂载至 worker 容器。
       - app-storage:/app/storage
+      - mail-storage:/app/storage/mail
+      - export-storage:/app/storage/exports
     depends_on:
       postgres:
         condition: service_healthy
@@ -61,6 +71,50 @@ services:
       timeout: 5s
       start_period: 15s
       retries: 3
+    restart: unless-stopped
+
+  worker:
+    profiles: ["worker"]
+    image: ${JOVEMAIL_IMAGE:-ghcr.io/jovemail/jovemail:latest}
+    build:
+      context: .
+      args:
+        GOPROXY: "${GOPROXY:-https://proxy.golang.org|https://goproxy.cn|direct}"
+        NPM_CONFIG_REGISTRY: "${NPM_CONFIG_REGISTRY:-https://registry.npmjs.org/}"
+    command: ["jovemail-worker"]
+    environment:
+      JOVEMAIL_DEPLOYMENT: "docker"
+      DATABASE_DRIVER: "postgres"
+      DATABASE_URL: "${JOVEMAIL_DATABASE_URL:-postgres://${POSTGRES_USER:-jovemail}:${POSTGRES_PASSWORD:-local-dev-only-change-me}@postgres:5432/${POSTGRES_DB:-jovemail}?sslmode=disable}"
+      DB_MAX_OPEN_CONNS: "${DB_MAX_OPEN_CONNS:-25}"
+      DB_MAX_IDLE_CONNS: "${DB_MAX_IDLE_CONNS:-5}"
+      DEV_MODE: "${DEV_MODE:-false}"
+      # 消费职责列表（逗号分隔：inbound,refresh,review,export），必须与 app 中设为 external 的职责一一对应。
+      WORKER_ROLES: "${WORKER_ROLES:-inbound}"
+      WORKER_ID: "${WORKER_ID:-}"
+      MAIL_STORAGE_ROOT: "${MAIL_STORAGE_ROOT:-/app/storage/mail}"
+      EXPORT_STORAGE_ROOT: "${EXPORT_STORAGE_ROOT:-/app/storage/exports}"
+      MAX_MESSAGE_BYTES: "${MAX_MESSAGE_BYTES:-10485760}"
+      MAX_ATTACHMENT_BYTES: "${MAX_ATTACHMENT_BYTES:-10485760}"
+      MESSAGE_RETENTION_HOURS: "${MESSAGE_RETENTION_HOURS:-24}"
+      BATCH_REVIEW_GRACE_SECONDS: "${BATCH_REVIEW_GRACE_SECONDS:-120}"
+      WEBHOOKS_ENABLED: "${WEBHOOKS_ENABLED:-true}"
+      # 仅当 WORKER_ROLES 包含 refresh 时才需通过 WORKER_SECRET_ENCRYPTION_KEY 注入 SECRET_ENCRYPTION_KEY；
+      # 严禁向 worker 透传 SESSION_SECRET、INBOX_TOKEN_SECRET 或 app 的 CONFIG_ENV_PATH。
+      SECRET_ENCRYPTION_KEY: "${WORKER_SECRET_ENCRYPTION_KEY:-}"
+    volumes:
+      # 仅挂载私有邮件与导出共享卷，严禁挂载 app-storage:/app/storage，防止读取 /app/storage/.env 明文密钥。
+      - mail-storage:/app/storage/mail
+      - export-storage:/app/storage/exports
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # 等待 app 完成数据库迁移、storage_identities 登记与 SyncWorkerRoleMode 后再启动，避免冷启动抢跑失败。
+      app:
+        condition: service_healthy
+    # Worker 进程不暴露 HTTP 端口，禁用基础镜像默认的 HTTP HEALTHCHECK。
+    healthcheck:
+      disable: true
     restart: unless-stopped
 
   postgres:
@@ -81,4 +135,6 @@ services:
 
 volumes:
   app-storage:
+  mail-storage:
+  export-storage:
   postgres-data:

@@ -2734,6 +2734,7 @@ const zhCN = {
     refreshCreated: '已创建刷新任务 #{id}（共 {total} 个连接）',
     refreshStopRequestedToast: '已请求停止任务',
     refreshJobStatus: {
+      waiting_worker: '等待执行节点',
       pending: '排队中',
       running: '运行中',
       completed: '已完成',

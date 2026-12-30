@@ -3,6 +3,8 @@ package events
 import (
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 type MessageEvent struct {
@@ -42,6 +44,7 @@ type Hub struct {
 	clients             map[string]map[chan MessageEvent]struct{}
 	notificationClients map[string]map[chan NotificationEvent]struct{}
 	taskClients         map[string]map[chan TaskEvent]struct{}
+	activeSinceUnixNano atomic.Int64
 }
 
 func NewHub() *Hub {
@@ -52,11 +55,54 @@ func NewHub() *Hub {
 	}
 }
 
+func (h *Hub) totalSubscribersLocked() int {
+	total := 0
+	for _, subs := range h.clients {
+		total += len(subs)
+	}
+	for _, subs := range h.notificationClients {
+		total += len(subs)
+	}
+	for _, subs := range h.taskClients {
+		total += len(subs)
+	}
+	return total
+}
+
+// HasAnySubscribers 返回当前是否存在任意邮件、通知或任务流订阅者，供跨进程事件桥接器在空载时跳过轮询。
+func (h *Hub) HasAnySubscribers() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.RLock()
+	has := h.totalSubscribersLocked() > 0
+	h.mu.RUnlock()
+	return has
+}
+
+// SubscriberActiveSince 返回当前在线订阅周期的起始 UTC 时间与是否存在活跃订阅者，
+// 供跨进程事件桥接器在 0 -> >0 切换时快进跳过空闲积压并保留订阅建立后的新事件。
+func (h *Hub) SubscriberActiveSince() (time.Time, bool) {
+	if h == nil {
+		return time.Time{}, false
+	}
+	ns := h.activeSinceUnixNano.Load()
+	if ns <= 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(0, ns).UTC(), true
+}
+
 func (h *Hub) Subscribe(email string) (<-chan MessageEvent, func()) {
+	if h == nil {
+		ch := make(chan MessageEvent)
+		close(ch)
+		return ch, func() {}
+	}
 	email = normalize(email)
 	h.mu.Lock()
-	if h.clients[email] == nil {
-		h.clients[email] = make(map[chan MessageEvent]struct{})
+	if h.clients == nil {
+		h.clients = make(map[string]map[chan MessageEvent]struct{})
 	}
 	if len(h.clients[email]) >= maxSubscribersPerEmail {
 		h.mu.Unlock()
@@ -74,20 +120,33 @@ func (h *Hub) Subscribe(email string) (<-chan MessageEvent, func()) {
 		close(ch)
 		return ch, func() {}
 	}
+	wasEmpty := h.totalSubscribersLocked() == 0
+	if h.clients[email] == nil {
+		h.clients[email] = make(map[chan MessageEvent]struct{})
+	}
 	ch := make(chan MessageEvent, 256)
 	h.clients[email][ch] = struct{}{}
+	if wasEmpty {
+		h.activeSinceUnixNano.Store(time.Now().UTC().UnixNano())
+	}
 	h.mu.Unlock()
 
+	var once sync.Once
 	cancel := func() {
-		h.mu.Lock()
-		if clients := h.clients[email]; clients != nil {
-			delete(clients, ch)
-			if len(clients) == 0 {
-				delete(h.clients, email)
+		once.Do(func() {
+			h.mu.Lock()
+			if clients := h.clients[email]; clients != nil {
+				delete(clients, ch)
+				if len(clients) == 0 {
+					delete(h.clients, email)
+				}
 			}
-		}
-		h.mu.Unlock()
-		close(ch)
+			if h.totalSubscribersLocked() == 0 {
+				h.activeSinceUnixNano.Store(0)
+			}
+			h.mu.Unlock()
+			close(ch)
+		})
 	}
 	return ch, cancel
 }
@@ -106,6 +165,11 @@ func (h *Hub) Publish(email string, event MessageEvent) {
 }
 
 func (h *Hub) SubscribeNotifications(keys []string) (<-chan NotificationEvent, func()) {
+	if h == nil {
+		ch := make(chan NotificationEvent)
+		close(ch)
+		return ch, func() {}
+	}
 	ch := make(chan NotificationEvent, 256)
 	normalized := make([]string, 0, len(keys))
 	seen := map[string]bool{}
@@ -118,26 +182,39 @@ func (h *Hub) SubscribeNotifications(keys []string) (<-chan NotificationEvent, f
 		normalized = append(normalized, key)
 	}
 	h.mu.Lock()
+	if h.notificationClients == nil {
+		h.notificationClients = make(map[string]map[chan NotificationEvent]struct{})
+	}
+	wasEmpty := h.totalSubscribersLocked() == 0
 	for _, key := range normalized {
 		if h.notificationClients[key] == nil {
 			h.notificationClients[key] = make(map[chan NotificationEvent]struct{})
 		}
 		h.notificationClients[key][ch] = struct{}{}
 	}
+	if wasEmpty && h.totalSubscribersLocked() > 0 {
+		h.activeSinceUnixNano.Store(time.Now().UTC().UnixNano())
+	}
 	h.mu.Unlock()
 
+	var once sync.Once
 	cancel := func() {
-		h.mu.Lock()
-		for _, key := range normalized {
-			if clients := h.notificationClients[key]; clients != nil {
-				delete(clients, ch)
-				if len(clients) == 0 {
-					delete(h.notificationClients, key)
+		once.Do(func() {
+			h.mu.Lock()
+			for _, key := range normalized {
+				if clients := h.notificationClients[key]; clients != nil {
+					delete(clients, ch)
+					if len(clients) == 0 {
+						delete(h.notificationClients, key)
+					}
 				}
 			}
-		}
-		h.mu.Unlock()
-		close(ch)
+			if h.totalSubscribersLocked() == 0 {
+				h.activeSinceUnixNano.Store(0)
+			}
+			h.mu.Unlock()
+			close(ch)
+		})
 	}
 	return ch, cancel
 }
@@ -198,12 +275,16 @@ func (h *Hub) SubscribeTasks(keys []string) (<-chan TaskEvent, func()) {
 		close(ch)
 		return ch, func() {}
 	}
+	wasEmpty := h.totalSubscribersLocked() == 0
 	ch := make(chan TaskEvent, 256)
 	for _, key := range normalized {
 		if h.taskClients[key] == nil {
 			h.taskClients[key] = make(map[chan TaskEvent]struct{})
 		}
 		h.taskClients[key][ch] = struct{}{}
+	}
+	if wasEmpty && h.totalSubscribersLocked() > 0 {
+		h.activeSinceUnixNano.Store(time.Now().UTC().UnixNano())
 	}
 	h.mu.Unlock()
 
@@ -218,6 +299,9 @@ func (h *Hub) SubscribeTasks(keys []string) (<-chan TaskEvent, func()) {
 						delete(h.taskClients, key)
 					}
 				}
+			}
+			if h.totalSubscribersLocked() == 0 {
+				h.activeSinceUnixNano.Store(0)
 			}
 			h.mu.Unlock()
 			close(ch)

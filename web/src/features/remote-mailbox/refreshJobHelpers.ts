@@ -1,7 +1,7 @@
 import type { RemoteFamily, RemoteRefreshJob, RemoteRefreshJobStatus } from './types';
 import { REFRESH_JOB_ACTIVE_STATUSES, REFRESH_JOB_STOPPABLE_STATUSES } from './types';
 
-/** 后端停止接口接受排队中（queued/pending）和运行中（running）任务；若已请求停止则不可重复提交。 */
+/** 后端停止接口接受排队中（queued/waiting_worker/pending）和运行中（running）任务；若已请求停止则不可重复提交。 */
 export function isRefreshJobStoppable(
   statusOrJob:
     | RemoteRefreshJobStatus

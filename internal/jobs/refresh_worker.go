@@ -43,9 +43,15 @@ type RefreshWorkerConfig struct {
 	RecoverInterval     time.Duration
 	UnknownIsolationTTL time.Duration
 	ConnLeaseTTL        time.Duration
-	SyncFunc            RefreshSyncFunc
-	RunnerFactory       func() *remotesync.Runner
-	OnProgress          RefreshProgressHook
+	// WaitingWorkerMode 为 true 时，排空释放回队与失租恢复回队均写回 waiting_worker，否则保持 queued。
+	WaitingWorkerMode bool
+	// CheckEpoch 在领单前、心跳续租与派发/提交前快速校验配置代次；返回 false 时停止领单并取消在途上下文。
+	CheckEpoch func() bool
+	// CheckEpochTx 在数据库写事务内及恢复入口原子核验职责配置代次；返回 false 或报错一律回滚拒领/拒提交。
+	CheckEpochTx  func(tx *gorm.DB) (bool, error)
+	SyncFunc      RefreshSyncFunc
+	RunnerFactory func() *remotesync.Runner
+	OnProgress    RefreshProgressHook
 }
 
 // RefreshWorker 负责持久刷新队列的原子领取、租约心跳续期、逐项派发与分类恢复。
@@ -57,6 +63,9 @@ type RefreshWorker struct {
 	recoverInterval     time.Duration
 	unknownIsolationTTL time.Duration
 	connLeaseTTL        time.Duration
+	waitingWorkerMode   bool
+	checkEpoch          func() bool
+	checkEpochTx        func(tx *gorm.DB) (bool, error)
 	syncFunc            RefreshSyncFunc
 	runnerFactory       func() *remotesync.Runner
 	onProgress          RefreshProgressHook
@@ -66,6 +75,7 @@ type RefreshWorker struct {
 	startOnce sync.Once
 	mu        sync.Mutex
 	draining  atomic.Bool
+	loopCtx   context.Context
 	runCancel context.CancelFunc
 	workCtx   context.Context
 	workStop  context.CancelFunc
@@ -89,6 +99,7 @@ type dispatchedRefreshItem struct {
 
 var (
 	errRefreshLeaseLost     = errors.New("refresh job lease lost")
+	errRefreshEpochStale    = errors.New("refresh worker role epoch stale")
 	errRefreshStopRequested = errors.New("refresh job stop requested")
 	errRefreshNoMoreItems   = errors.New("no more not_started items")
 	errRefreshItemSkipped   = errors.New("refresh item skipped")
@@ -136,11 +147,75 @@ func NewRefreshWorker(cfg RefreshWorkerConfig) *RefreshWorker {
 		recoverInterval:     recoverInterval,
 		unknownIsolationTTL: unknownIsolationTTL,
 		connLeaseTTL:        connLeaseTTL,
+		waitingWorkerMode:   cfg.WaitingWorkerMode,
+		checkEpoch:          cfg.CheckEpoch,
+		checkEpochTx:        cfg.CheckEpochTx,
 		syncFunc:            cfg.SyncFunc,
 		runnerFactory:       cfg.RunnerFactory,
 		onProgress:          cfg.OnProgress,
 		notifyCh:            make(chan struct{}, 1),
 	}
+}
+
+func (w *RefreshWorker) epochValid() bool {
+	return w == nil || w.checkEpoch == nil || w.checkEpoch()
+}
+
+func (w *RefreshWorker) verifyEpochTx(tx *gorm.DB) error {
+	if w == nil || w.checkEpochTx == nil {
+		return nil
+	}
+	ok, err := w.checkEpochTx(tx)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errRefreshEpochStale
+	}
+	return nil
+}
+
+func (w *RefreshWorker) checkEpochDB(ctx context.Context) (bool, error) {
+	if !w.epochValid() {
+		return false, nil
+	}
+	if w == nil || w.checkEpochTx == nil || w.db == nil {
+		return true, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return w.checkEpochTx(w.db.WithContext(ctx).Session(&gorm.Session{NewDB: true}))
+}
+
+func (w *RefreshWorker) loopDoneChan() <-chan struct{} {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	lctx := w.loopCtx
+	w.mu.Unlock()
+	if lctx == nil {
+		return nil
+	}
+	return lctx.Done()
+}
+
+func (w *RefreshWorker) loopStopping() bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	lctx := w.loopCtx
+	w.mu.Unlock()
+	return lctx != nil && lctx.Err() != nil
+}
+
+func (w *RefreshWorker) requeueStatus() string {
+	if w != nil && w.waitingWorkerMode {
+		return "waiting_worker"
+	}
+	return "queued"
 }
 
 func (w *RefreshWorker) emitProgress(jobID uint, logEntry *models.RemoteRefreshLog) {
@@ -177,6 +252,7 @@ func (w *RefreshWorker) Start(ctx context.Context) {
 		loopCtx, cancelLoop := context.WithCancel(ctx)
 		workCtx, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
 		w.mu.Lock()
+		w.loopCtx = loopCtx
 		w.runCancel = cancelLoop
 		w.workCtx = workCtx
 		w.workStop = cancelWork
@@ -279,7 +355,14 @@ func (w *RefreshWorker) RecoverOnce(ctx context.Context) (int, error) {
 	if w == nil || w.db == nil {
 		return 0, nil
 	}
-	n, err := RecoverExpiredRefreshJobs(ctx, w.db, time.Now().UTC(), w.unknownIsolationTTL)
+	ok, err := w.checkEpochDB(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, nil
+	}
+	n, err := RecoverExpiredRefreshJobsWithRequeueStatus(ctx, w.db, time.Now().UTC(), w.unknownIsolationTTL, w.requeueStatus())
 	if n > 0 {
 		w.Notify()
 	}
@@ -288,7 +371,7 @@ func (w *RefreshWorker) RecoverOnce(ctx context.Context) (int, error) {
 
 // RunOnce 尝试原子领取 1 个可执行刷新作业并执行直至结束、停止、排空或失租。
 func (w *RefreshWorker) RunOnce(ctx context.Context) (bool, error) {
-	if w == nil || w.db == nil || w.draining.Load() {
+	if w == nil || w.db == nil || w.draining.Load() || !w.epochValid() {
 		return false, nil
 	}
 	if ctx == nil {
@@ -313,10 +396,11 @@ func (w *RefreshWorker) claimNextJob(ctx context.Context) (*claimedRefreshJob, e
 		return nil, nil
 	}
 	isPostgres := w.db.Dialector != nil && w.db.Name() == "postgres"
+	claimableStatuses := []string{"queued", "pending", "waiting_worker"}
 	var claimed *claimedRefreshJob
 
 	for attempt := 0; attempt < 6; attempt++ {
-		if ctx.Err() != nil || w.draining.Load() {
+		if ctx.Err() != nil || w.draining.Load() || w.loopStopping() || !w.epochValid() {
 			return nil, ctx.Err()
 		}
 		now := time.Now().UTC()
@@ -325,11 +409,14 @@ func (w *RefreshWorker) claimNextJob(ctx context.Context) (*claimedRefreshJob, e
 		var contention bool
 
 		err := w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := w.verifyEpochTx(tx); err != nil {
+				return err
+			}
 			var candidate models.RemoteRefreshJob
 			if isPostgres {
 				err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 					Where("has_persisted_items = ? AND status IN ? AND stop_requested = ? AND (available_at IS NULL OR available_at <= ?)",
-						true, []string{"queued", "pending"}, false, now).
+						true, claimableStatuses, false, now).
 					Order("id asc").
 					First(&candidate).Error
 				if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -341,7 +428,7 @@ func (w *RefreshWorker) claimNextJob(ctx context.Context) (*claimedRefreshJob, e
 			} else {
 				var rows []models.RemoteRefreshJob
 				if err := tx.Where("has_persisted_items = ? AND status IN ? AND stop_requested = ?",
-					true, []string{"queued", "pending"}, false).
+					true, claimableStatuses, false).
 					Order("id asc").
 					Limit(16).
 					Find(&rows).Error; err != nil {
@@ -375,7 +462,7 @@ func (w *RefreshWorker) claimNextJob(ctx context.Context) (*claimedRefreshJob, e
 			}
 			res := tx.Model(&models.RemoteRefreshJob{}).
 				Where("id = ? AND has_persisted_items = ? AND status IN ? AND stop_requested = ? AND lease_fence = ?",
-					candidate.ID, true, []string{"queued", "pending"}, false, candidate.LeaseFence).
+					candidate.ID, true, claimableStatuses, false, candidate.LeaseFence).
 				Updates(updates)
 			if res.Error != nil {
 				return res.Error
@@ -403,6 +490,9 @@ func (w *RefreshWorker) claimNextJob(ctx context.Context) (*claimedRefreshJob, e
 			return nil
 		})
 		if err != nil {
+			if errors.Is(err, errRefreshEpochStale) {
+				return nil, nil
+			}
 			if isRetryableSQLiteLockErr(err) {
 				time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
 				continue
@@ -445,6 +535,11 @@ func (w *RefreshWorker) executeClaimedJob(ctx context.Context, job claimedRefres
 			case <-leaseCtx.Done():
 				return
 			case <-ticker.C:
+				if !w.epochValid() {
+					leaseLost.Store(true)
+					cancelLease()
+					return
+				}
 				now := time.Now().UTC()
 				leaseExpMu.Lock()
 				expiredLocally := !currentLeaseExpires.After(now)
@@ -476,13 +571,19 @@ func (w *RefreshWorker) executeClaimedJob(ctx context.Context, job claimedRefres
 	sem := make(chan struct{}, job.Concurrency)
 	var itemWG sync.WaitGroup
 	stoppedByDrain := false
+	loopDone := w.loopDoneChan()
 
 dispatchLoop:
 	for {
 		if leaseLost.Load() || leaseCtx.Err() != nil {
 			break dispatchLoop
 		}
-		if w.draining.Load() {
+		if !w.epochValid() {
+			leaseLost.Store(true)
+			cancelLease()
+			break dispatchLoop
+		}
+		if w.draining.Load() || w.loopStopping() {
 			stoppedByDrain = true
 			break dispatchLoop
 		}
@@ -492,11 +593,17 @@ dispatchLoop:
 		case sem <- struct{}{}:
 		case <-leaseCtx.Done():
 			break dispatchLoop
+		case <-loopDone:
+			stoppedByDrain = true
+			break dispatchLoop
 		}
 
-		if leaseLost.Load() || leaseCtx.Err() != nil || w.draining.Load() {
+		if leaseLost.Load() || leaseCtx.Err() != nil || !w.epochValid() || w.draining.Load() || w.loopStopping() {
 			<-sem
-			if w.draining.Load() {
+			if !w.epochValid() {
+				leaseLost.Store(true)
+				cancelLease()
+			} else if w.draining.Load() || w.loopStopping() {
 				stoppedByDrain = true
 			}
 			break dispatchLoop
@@ -535,8 +642,8 @@ dispatchLoop:
 			}
 			result, syncErr := syncFn(itemCtx, d.Item.ConnectionID, job.OwnerID)
 
-			// 失租期间绝不将未决在途结果写回，交给分类恢复转为 unknown 并保持连接隔离。
-			if leaseLost.Load() || ctx.Err() != nil {
+			// 失租或配置代次失效期间绝不将未决在途结果写回，交给分类恢复转为 unknown 并保持连接隔离。
+			if leaseLost.Load() || ctx.Err() != nil || !w.epochValid() {
 				return
 			}
 			if err := w.completeDispatchedItem(leaseCtx, job, d, result, syncErr, hasLogsTable, hasLeaseTable); err != nil {
@@ -577,21 +684,48 @@ func (w *RefreshWorker) resolveSyncFunc() RefreshSyncFunc {
 
 func (w *RefreshWorker) renewJobLease(ctx context.Context, job claimedRefreshJob, newExpires, now time.Time) (bool, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		res := w.db.WithContext(ctx).Model(&models.RemoteRefreshJob{}).
-			Where("id = ? AND status = ? AND lease_owner = ? AND lease_fence = ?",
-				job.ID, "running", job.LeaseOwner, job.LeaseFence).
-			Updates(map[string]any{
-				"lease_expires_at": newExpires,
-				"updated_at":       now,
+		var renewed bool
+		var opErr error
+		if w.checkEpochTx != nil {
+			opErr = w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				if err := w.verifyEpochTx(tx); err != nil {
+					return err
+				}
+				res := tx.Model(&models.RemoteRefreshJob{}).
+					Where("id = ? AND status = ? AND lease_owner = ? AND lease_fence = ?",
+						job.ID, "running", job.LeaseOwner, job.LeaseFence).
+					Updates(map[string]any{
+						"lease_expires_at": newExpires,
+						"updated_at":       now,
+					})
+				if res.Error != nil {
+					return res.Error
+				}
+				renewed = res.RowsAffected == 1
+				return nil
 			})
-		if res.Error != nil {
-			if isRetryableSQLiteLockErr(res.Error) {
+		} else {
+			res := w.db.WithContext(ctx).Model(&models.RemoteRefreshJob{}).
+				Where("id = ? AND status = ? AND lease_owner = ? AND lease_fence = ?",
+					job.ID, "running", job.LeaseOwner, job.LeaseFence).
+				Updates(map[string]any{
+					"lease_expires_at": newExpires,
+					"updated_at":       now,
+				})
+			opErr = res.Error
+			renewed = res.RowsAffected == 1
+		}
+		if opErr != nil {
+			if errors.Is(opErr, errRefreshEpochStale) {
+				return false, nil
+			}
+			if isRetryableSQLiteLockErr(opErr) {
 				time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
 				continue
 			}
-			return false, res.Error
+			return false, opErr
 		}
-		return res.RowsAffected == 1, nil
+		return renewed, nil
 	}
 	return false, nil
 }
@@ -613,6 +747,12 @@ func (w *RefreshWorker) dispatchNextItem(
 		var itemSkipped bool
 
 		lastErr = w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := w.verifyEpochTx(tx); err != nil {
+				if errors.Is(err, errRefreshEpochStale) {
+					return errRefreshLeaseLost
+				}
+				return err
+			}
 			var currentJob models.RemoteRefreshJob
 			if err := tx.Where("id = ? AND status = ? AND lease_owner = ? AND lease_fence = ?",
 				job.ID, "running", job.LeaseOwner, job.LeaseFence).
@@ -828,8 +968,17 @@ func (w *RefreshWorker) completeDispatchedItem(
 
 	var lastErr error
 	for attempt := 0; attempt < 6; attempt++ {
+		if !w.epochValid() {
+			return errRefreshLeaseLost
+		}
 		now := time.Now().UTC()
 		lastErr = w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := w.verifyEpochTx(tx); err != nil {
+				if errors.Is(err, errRefreshEpochStale) {
+					return errRefreshLeaseLost
+				}
+				return err
+			}
 			// 复核作业租约有效且未失租。
 			var currentJob models.RemoteRefreshJob
 			if err := tx.Where("id = ? AND status = ? AND lease_owner = ? AND lease_fence = ?",
@@ -925,10 +1074,19 @@ func (w *RefreshWorker) completeDispatchedItem(
 }
 
 func (w *RefreshWorker) finalizeJob(ctx context.Context, job claimedRefreshJob, stoppedByDrain bool) error {
+	if !w.epochValid() {
+		return nil
+	}
 	var lastErr error
 	for attempt := 0; attempt < 6; attempt++ {
+		if !w.epochValid() {
+			return nil
+		}
 		now := time.Now().UTC()
 		lastErr = w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := w.verifyEpochTx(tx); err != nil {
+				return err
+			}
 			var currentJob models.RemoteRefreshJob
 			if err := tx.Where("id = ? AND status = ? AND lease_owner = ? AND lease_fence = ?",
 				job.ID, "running", job.LeaseOwner, job.LeaseFence).
@@ -990,7 +1148,7 @@ func (w *RefreshWorker) finalizeJob(ctx context.Context, job claimedRefreshJob, 
 					Where("id = ? AND status = ? AND lease_owner = ? AND lease_fence = ?",
 						job.ID, "running", job.LeaseOwner, job.LeaseFence).
 					Updates(map[string]any{
-						"status":           "queued",
+						"status":           w.requeueStatus(),
 						"lease_owner":      "",
 						"lease_expires_at": nil,
 						"lease_fence":      gorm.Expr("lease_fence + 1"),
@@ -1023,6 +1181,9 @@ func (w *RefreshWorker) finalizeJob(ctx context.Context, job claimedRefreshJob, 
 					"updated_at":       now,
 				}).Error
 		})
+		if errors.Is(lastErr, errRefreshEpochStale) {
+			return nil
+		}
 		if lastErr == nil || !isRetryableSQLiteLockErr(lastErr) {
 			if lastErr == nil {
 				w.emitProgress(job.ID, nil)

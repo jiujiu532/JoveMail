@@ -26,7 +26,26 @@ const DefaultGrace = 2 * time.Minute
 type Service struct {
 	DB    *gorm.DB
 	Grace time.Duration
+	// 以下可选字段用于 T17 独立 review Worker 的选主租约、配置代次隔离与跨进程事件桥接；
+	// 零值时完全保持原有单体无租约全扫行为。
+	InstanceID    string
+	RoleMode      string
+	RoleEpoch     int64
+	UseRoleLease  bool
+	LeaseTTL      time.Duration
+	OnTaskUpdated func(task models.BatchTask)
+
+	runtime *reviewRuntime
 }
+
+// NewService 创建预初始化共享运行态的批量核对服务，供后台循环 Run 与优雅排空 Drain 共享状态。
+func NewService(cfg Service) *Service {
+	if cfg.runtime == nil {
+		cfg.runtime = &reviewRuntime{}
+	}
+	return &cfg
+}
+
 type TargetInput struct {
 	Email    string `json:"email"`
 	Expected string `json:"expected"`
@@ -156,7 +175,8 @@ func (s Service) Create(owner uint, in CreateInput, now time.Time) (uint, error)
 
 // 写操作统一锁住任务，并以版本条件提交。SQLite 无行锁时也不能覆盖已提交的终止或更正。
 func (s Service) change(owner, id uint, f func(*gorm.DB, *models.BatchTask) error) error {
-	return s.DB.Transaction(func(tx *gorm.DB) error {
+	var updated models.BatchTask
+	err := s.DB.Transaction(func(tx *gorm.DB) error {
 		var t models.BatchTask
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("owner_id = ? AND id = ?", owner, id).First(&t).Error; err != nil {
 			return err
@@ -171,8 +191,18 @@ func (s Service) change(owner, id uint, f func(*gorm.DB, *models.BatchTask) erro
 		if res.RowsAffected != 1 {
 			return ErrConflict
 		}
+		t.Revision++
+		updated = t
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	// 仅在事务成功提交且释放锁后回调，供独立 Worker 写入跨进程任务事件。
+	if s.OnTaskUpdated != nil {
+		s.OnTaskUpdated(updated)
+	}
+	return nil
 }
 func (s Service) Start(owner, id uint, in StartInput, now time.Time) error {
 	clean, err := cleanTargets(in.Targets)

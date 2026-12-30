@@ -30,17 +30,19 @@ function job(partial: Partial<RemoteRefreshJob> & Pick<RemoteRefreshJob, 'id'>):
 }
 
 describe('refreshJobHelpers', () => {
-  it('marks queued, pending, and running jobs stoppable unless stop_requested is already true', () => {
+  it('marks queued, waiting_worker, pending, and running jobs stoppable unless stop_requested is already true', () => {
     expect(isRefreshJobStoppable('queued')).toBe(true);
+    expect(isRefreshJobStoppable('waiting_worker')).toBe(true);
     expect(isRefreshJobStoppable('pending')).toBe(true);
     expect(isRefreshJobStoppable('running')).toBe(true);
-    expect(isRefreshJobStoppable('waiting_worker')).toBe(false);
     expect(isRefreshJobStoppable('completed')).toBe(false);
     expect(isRefreshJobStoppable('stopped')).toBe(false);
     expect(isRefreshJobStoppable('failed')).toBe(false);
     expect(isRefreshJobStoppable(undefined)).toBe(false);
     expect(isRefreshJobStoppable({ status: 'queued', stop_requested: false })).toBe(true);
     expect(isRefreshJobStoppable({ status: 'queued', stop_requested: true })).toBe(false);
+    expect(isRefreshJobStoppable({ status: 'waiting_worker', stop_requested: false })).toBe(true);
+    expect(isRefreshJobStoppable({ status: 'waiting_worker', stop_requested: true })).toBe(false);
     expect(isRefreshJobStoppable({ status: 'running', stop_requested: true })).toBe(false);
   });
 
@@ -111,6 +113,8 @@ describe('refreshJobHelpers', () => {
     const en = enUS.remoteMailbox.refreshJobStatus;
     expect(refreshJobStatusLabel('queued', zh)).toBe('排队中');
     expect(refreshJobStatusLabel('queued', en)).toBe('Queued');
+    expect(zh.waiting_worker).toBe('等待执行节点');
+    expect(en.waiting_worker).toBe('Waiting for worker');
     expect(refreshJobStatusLabel('waiting_worker', zh)).toBe('等待执行节点');
     expect(refreshJobStatusLabel('waiting_worker', en)).toBe('Waiting for worker');
     expect(refreshJobStatusLabel('running', zh)).toBe(zh.running);

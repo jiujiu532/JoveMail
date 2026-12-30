@@ -311,8 +311,9 @@ describe('ExternalBulkRefreshDialog', () => {
     expect(logs().textContent).toContain('attempt-4@outlook.com');
   });
 
-  it('stops queued jobs, renders waiting_worker badge without stop, and retries failed log reads only within the enabled family', async () => {
+  it('stops queued and waiting_worker jobs and retries failed log reads only within the enabled family', async () => {
     const stopPosts: string[] = [];
+    const stoppedIds = new Set<number>();
     const queuedGmailJob: RemoteRefreshJob = {
       ...doneGmailJob,
       id: 300,
@@ -340,11 +341,20 @@ describe('ExternalBulkRefreshDialog', () => {
       requests.push(path);
       if (init?.method === 'POST' && path.includes('/stop?')) {
         stopPosts.push(path);
+        const match = path.match(/\/refresh-jobs\/(\d+)\/stop/);
+        if (match) stoppedIds.add(Number(match[1]));
         return ok({ ok: true, stop_requested: true });
       }
       if (path.includes('/stream?')) return stream().response;
       if (path.includes('/refresh-jobs?family=gmail')) {
-        return ok([{ ...queuedGmailJob, status: 'stopped', stop_requested: true, revision: 2 }, waitingWorkerJob]);
+        return ok([
+          stoppedIds.has(300)
+            ? { ...queuedGmailJob, status: 'stopped', stop_requested: true, revision: 2 }
+            : queuedGmailJob,
+          stoppedIds.has(299)
+            ? { ...waitingWorkerJob, status: 'stopped', stop_requested: true, revision: 2 }
+            : waitingWorkerJob
+        ]);
       }
       if (++reads === 1) return Response.json({ success: false, error: 'internal diagnostic' }, { status: 400 });
       return ok([log(1, 'retry@gmail.com', 300)]);
@@ -364,11 +374,21 @@ describe('ExternalBulkRefreshDialog', () => {
     await clickLabel('停止刷新任务');
     expect(stopPosts).toEqual(['/api/remote-connections/refresh-jobs/300/stop?family=gmail']);
 
-    // 切换到 waiting_worker：展示「等待执行节点」且不展示停止按钮
-    await act(async () => tabs()[1].click());
+    // 切换到 waiting_worker（#299）：展示「等待执行节点」且与任务中心一致允许主动停止
+    const waitingTab = tabs().find((tab) => tab.textContent?.includes('Gmail #299'))!;
+    expect(waitingTab).toBeTruthy();
+    expect(waitingTab.textContent).toContain('等待执行节点');
+    await act(async () => waitingTab.click());
     await flush();
+    const waitingStopBtn = dialog().querySelector<HTMLButtonElement>('[aria-label="停止刷新任务"]')!;
+    expect(waitingStopBtn).toBeTruthy();
+    expect(waitingStopBtn.disabled).toBe(false);
+    await clickLabel('停止刷新任务');
+    expect(stopPosts).toEqual([
+      '/api/remote-connections/refresh-jobs/300/stop?family=gmail',
+      '/api/remote-connections/refresh-jobs/299/stop?family=gmail'
+    ]);
     expect(dialog().querySelector('[aria-label="停止刷新任务"]')).toBeNull();
-    expect(dialog().textContent).toContain('等待执行节点');
     expect(requests.every((path) => path.includes('family=gmail'))).toBe(true);
     await render([]);
     expect(tabs()).toHaveLength(0);

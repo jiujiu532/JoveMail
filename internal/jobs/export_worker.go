@@ -46,6 +46,7 @@ const (
 
 var (
 	errExportLeaseLost          = errors.New("export job lease lost")
+	errExportEpochStale         = errors.New("export worker role epoch stale")
 	errExportStoppedOrLeaseLost = errors.New("export job stopped or lease lost")
 	errExportPublishAuthzFailed = errors.New("export job publish authorization failed")
 	errExportPublishLeaseLost   = errors.New("export job publish lease invalid")
@@ -66,7 +67,11 @@ type ExportWorkerConfig struct {
 	RecoverInterval     time.Duration
 	MaxXLSXRowsPerSheet int
 	WaitingWorkerMode   bool
-	OnUpdate            ExportUpdateHook
+	// CheckEpoch 在高频编码循环及入口快速复核配置代次；返回 false 时拒领、取消编码或拒绝发布。
+	CheckEpoch func() bool
+	// CheckEpochTx 在全部数据库写事务内及恢复/补发入口原子核验配置代次；返回 false 或报错一律回滚并放弃提交。
+	CheckEpochTx func(tx *gorm.DB) (bool, error)
+	OnUpdate     ExportUpdateHook
 }
 
 // ExportWorker 负责后台导出任务的原子领单、开始前验权、流式编码、唯一发布事务与过期租约恢复。
@@ -81,6 +86,8 @@ type ExportWorker struct {
 	recoverInterval     time.Duration
 	maxXLSXRowsPerSheet int
 	waitingWorkerMode   bool
+	checkEpoch          func() bool
+	checkEpochTx        func(tx *gorm.DB) (bool, error)
 	onUpdate            ExportUpdateHook
 
 	// 以下钩子仅供同包单测在关键临界点注入并发事件，绝不在持锁或事务内调用。
@@ -149,9 +156,49 @@ func NewExportWorker(cfg ExportWorkerConfig) *ExportWorker {
 		recoverInterval:     recoverInterval,
 		maxXLSXRowsPerSheet: maxXLSXRows,
 		waitingWorkerMode:   cfg.WaitingWorkerMode,
+		checkEpoch:          cfg.CheckEpoch,
+		checkEpochTx:        cfg.CheckEpochTx,
 		onUpdate:            cfg.OnUpdate,
 		notifyCh:            make(chan struct{}, 1),
 	}
+}
+
+func (w *ExportWorker) epochValid() bool {
+	return w == nil || w.checkEpoch == nil || w.checkEpoch()
+}
+
+func (w *ExportWorker) verifyEpochTx(tx *gorm.DB) error {
+	if w == nil || w.checkEpochTx == nil {
+		return nil
+	}
+	ok, err := w.checkEpochTx(tx)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errExportEpochStale
+	}
+	return nil
+}
+
+func (w *ExportWorker) checkEpochDB(ctx context.Context) (bool, error) {
+	if !w.epochValid() {
+		return false, nil
+	}
+	if w == nil || w.checkEpochTx == nil || w.db == nil {
+		return true, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return w.checkEpochTx(w.db.WithContext(ctx).Session(&gorm.Session{NewDB: true}))
+}
+
+func (w *ExportWorker) requeueStatus() string {
+	if w != nil && w.waitingWorkerMode {
+		return models.ExportStatusWaitingWorker
+	}
+	return models.ExportStatusQueued
 }
 
 func (w *ExportWorker) now() time.Time {
@@ -303,7 +350,14 @@ func (w *ExportWorker) RecoverOnce(ctx context.Context) (int, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
-	n, err := RecoverExpiredExportJobs(w.db, w.now())
+	ok, err := w.checkEpochDB(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, nil
+	}
+	n, err := RecoverExpiredExportJobsWithRequeueStatus(w.db, w.now(), w.requeueStatus())
 	if n > 0 {
 		w.Notify()
 	}
@@ -312,6 +366,14 @@ func (w *ExportWorker) RecoverOnce(ctx context.Context) (int, error) {
 
 func (w *ExportWorker) backfillNotifications() {
 	if w == nil || w.db == nil {
+		return
+	}
+	ok, err := w.checkEpochDB(context.Background())
+	if err != nil {
+		slog.Warn("export backfill epoch check failed", "worker_id", w.workerID, "error", err)
+		return
+	}
+	if !ok {
 		return
 	}
 	created, err := backfillMissingExportNotifications(w.db, w.now())
@@ -330,7 +392,7 @@ func (w *ExportWorker) backfillNotifications() {
 
 // RunOnce 原子领取最早一条待执行导出任务并完成验权、编码与发布全流程。
 func (w *ExportWorker) RunOnce(ctx context.Context) (bool, error) {
-	if w == nil || w.db == nil || w.draining.Load() {
+	if w == nil || w.db == nil || w.draining.Load() || !w.epochValid() {
 		return false, nil
 	}
 	if ctx == nil {
@@ -358,7 +420,7 @@ func (w *ExportWorker) claimNextExportJob(ctx context.Context) (*models.ExportJo
 	}
 	var claimed *models.ExportJob
 	for attempt := 0; attempt < 6; attempt++ {
-		if ctx.Err() != nil || w.draining.Load() {
+		if ctx.Err() != nil || w.draining.Load() || !w.epochValid() {
 			return nil, ctx.Err()
 		}
 		now := w.now()
@@ -367,6 +429,9 @@ func (w *ExportWorker) claimNextExportJob(ctx context.Context) (*models.ExportJo
 		var contention bool
 
 		err := w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := w.verifyEpochTx(tx); err != nil {
+				return err
+			}
 			availCond, availArg := sitecal.TimestampAtOrBeforeExpr(tx, "available_at", now)
 			q := tx.Where(
 				"status IN ? AND stop_requested = ? AND generation_started = ? AND (available_at IS NULL OR "+availCond+")",
@@ -424,6 +489,9 @@ func (w *ExportWorker) claimNextExportJob(ctx context.Context) (*models.ExportJo
 			return nil
 		})
 		if err != nil {
+			if errors.Is(err, errExportEpochStale) {
+				return nil, nil
+			}
 			if isRetryableSQLiteLockErr(err) {
 				time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
 				continue
@@ -440,6 +508,11 @@ func (w *ExportWorker) claimNextExportJob(ctx context.Context) (*models.ExportJo
 func (w *ExportWorker) executeClaimedJob(ctx context.Context, job models.ExportJob) error {
 	if w.beforeStartHook != nil {
 		w.beforeStartHook(job)
+	}
+
+	// 配置代次失效后旧节点禁止进入生成或改写任务状态。
+	if !w.epochValid() {
+		return nil
 	}
 
 	// 若尚未进入生成阶段就触发排空，直接安全释放回队而不标为中断。
@@ -530,6 +603,11 @@ func (w *ExportWorker) executeClaimedJob(ctx context.Context, job models.ExportJ
 			case <-encodeCtx.Done():
 				return
 			case <-ticker.C:
+				if !w.epochValid() {
+					leaseLost.Store(true)
+					cancelEncode()
+					return
+				}
 				now := w.now()
 				leaseExpMu.Lock()
 				expiredLocally := !currentLeaseExpires.After(now)
@@ -563,6 +641,11 @@ func (w *ExportWorker) executeClaimedJob(ctx context.Context, job models.ExportJ
 			if err := encodeCtx.Err(); err != nil {
 				return nil, false, err
 			}
+			if !w.epochValid() {
+				leaseLost.Store(true)
+				cancelEncode()
+				return nil, false, errExportStoppedOrLeaseLost
+			}
 		}
 		row, ok, err := sr.NextRow()
 		if err != nil {
@@ -573,6 +656,11 @@ func (w *ExportWorker) executeClaimedJob(ctx context.Context, job models.ExportJ
 		}
 		readRows++
 		if readRows%exportProgressDBUpdateRows == 0 {
+			if !w.epochValid() {
+				leaseLost.Store(true)
+				cancelEncode()
+				return nil, false, errExportStoppedOrLeaseLost
+			}
 			okContinue, stopped, progErr := w.updateExportProgress(encodeCtx, job, readRows)
 			if progErr != nil {
 				return nil, false, progErr
@@ -611,7 +699,7 @@ func (w *ExportWorker) executeClaimedJob(ctx context.Context, job models.ExportJ
 			if stopDetected.Load() {
 				return w.finalizeStoppedRunningJobIfOwned(context.Background(), job)
 			}
-			if ctx.Err() != nil {
+			if leaseLost.Load() || ctx.Err() != nil || !w.epochValid() {
 				return nil
 			}
 			return w.finalizeStoppedRunningJobIfOwned(ctx, job)
@@ -625,7 +713,7 @@ func (w *ExportWorker) executeClaimedJob(ctx context.Context, job models.ExportJ
 	if stopDetected.Load() {
 		return w.finalizeStoppedRunningJobIfOwned(context.Background(), job)
 	}
-	if leaseLost.Load() || ctx.Err() != nil {
+	if leaseLost.Load() || ctx.Err() != nil || !w.epochValid() {
 		return nil
 	}
 
@@ -646,28 +734,56 @@ func (w *ExportWorker) executeClaimedJob(ctx context.Context, job models.ExportJ
 }
 
 func (w *ExportWorker) releaseClaimedJob(job models.ExportJob) error {
+	if !w.epochValid() {
+		return nil
+	}
 	fallbackStatus := models.ExportStatusQueued
 	if w.waitingWorkerMode {
 		fallbackStatus = models.ExportStatusWaitingWorker
 	}
-	now := w.now()
-	res := w.db.Model(&models.ExportJob{}).
-		Where(
-			"id = ? AND status = ? AND generation_started = ? AND lease_owner = ? AND lease_fence = ?",
-			job.ID, models.ExportStatusClaimed, false, job.LeaseOwner, job.LeaseFence,
-		).
-		Updates(map[string]any{
-			"status":           fallbackStatus,
-			"lease_owner":      "",
-			"lease_expires_at": nil,
-			"lease_fence":      gorm.Expr("lease_fence + 1"),
-			"revision":         gorm.Expr("revision + 1"),
-			"updated_at":       now,
+	var updated bool
+	var lastErr error
+	for attempt := 0; attempt < 6; attempt++ {
+		if !w.epochValid() {
+			return nil
+		}
+		now := w.now()
+		updated = false
+		lastErr = w.db.Transaction(func(tx *gorm.DB) error {
+			if err := w.verifyEpochTx(tx); err != nil {
+				return err
+			}
+			res := tx.Model(&models.ExportJob{}).
+				Where(
+					"id = ? AND status = ? AND generation_started = ? AND lease_owner = ? AND lease_fence = ?",
+					job.ID, models.ExportStatusClaimed, false, job.LeaseOwner, job.LeaseFence,
+				).
+				Updates(map[string]any{
+					"status":           fallbackStatus,
+					"lease_owner":      "",
+					"lease_expires_at": nil,
+					"lease_fence":      gorm.Expr("lease_fence + 1"),
+					"revision":         gorm.Expr("revision + 1"),
+					"updated_at":       now,
+				})
+			if res.Error != nil {
+				return res.Error
+			}
+			updated = res.RowsAffected == 1
+			return nil
 		})
-	if res.Error != nil {
-		return res.Error
+		if errors.Is(lastErr, errExportEpochStale) {
+			return nil
+		}
+		if lastErr == nil || !isRetryableSQLiteLockErr(lastErr) {
+			break
+		}
+		time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
 	}
-	if res.RowsAffected == 1 {
+	if lastErr != nil {
+		return lastErr
+	}
+	if updated {
 		w.emitUpdate(job.ID, nil)
 	}
 	return nil
@@ -681,11 +797,17 @@ func (w *ExportWorker) beginExportGeneration(ctx context.Context, job *models.Ex
 	var lastErr error
 
 	for attempt := 0; attempt < 6; attempt++ {
+		if !w.epochValid() {
+			return false, errExportLeaseLost
+		}
 		now := w.now()
 		started = false
 		stopped = false
 
 		lastErr = w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := w.verifyEpochTx(tx); err != nil {
+				return err
+			}
 			authzOK, reasonCode, authErr := VerifyExportJobAuthzTx(tx, job, false)
 			if authErr != nil {
 				return authErr
@@ -777,6 +899,9 @@ func (w *ExportWorker) beginExportGeneration(ctx context.Context, job *models.Ex
 			started = true
 			return nil
 		})
+		if errors.Is(lastErr, errExportEpochStale) {
+			return false, errExportLeaseLost
+		}
 		if lastErr == nil || errors.Is(lastErr, errExportLeaseLost) {
 			break
 		}
@@ -836,23 +961,52 @@ func isMissingOrInvalidSnapshotErr(err error) bool {
 
 func (w *ExportWorker) renewExportLease(ctx context.Context, job models.ExportJob, newExpires, now time.Time) (renewed bool, stopped bool, err error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		res := w.db.WithContext(ctx).Model(&models.ExportJob{}).
-			Where(
-				"id = ? AND status = ? AND lease_owner = ? AND lease_fence = ? AND stop_requested = ?",
-				job.ID, models.ExportStatusRunning, job.LeaseOwner, job.LeaseFence, false,
-			).
-			Updates(map[string]any{
-				"lease_expires_at": newExpires,
-				"updated_at":       now,
+		var rows int64
+		var opErr error
+		if w.checkEpochTx != nil {
+			opErr = w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				if err := w.verifyEpochTx(tx); err != nil {
+					return err
+				}
+				res := tx.Model(&models.ExportJob{}).
+					Where(
+						"id = ? AND status = ? AND lease_owner = ? AND lease_fence = ? AND stop_requested = ?",
+						job.ID, models.ExportStatusRunning, job.LeaseOwner, job.LeaseFence, false,
+					).
+					Updates(map[string]any{
+						"lease_expires_at": newExpires,
+						"updated_at":       now,
+					})
+				if res.Error != nil {
+					return res.Error
+				}
+				rows = res.RowsAffected
+				return nil
 			})
-		if res.Error != nil {
-			if isRetryableSQLiteLockErr(res.Error) {
+		} else {
+			res := w.db.WithContext(ctx).Model(&models.ExportJob{}).
+				Where(
+					"id = ? AND status = ? AND lease_owner = ? AND lease_fence = ? AND stop_requested = ?",
+					job.ID, models.ExportStatusRunning, job.LeaseOwner, job.LeaseFence, false,
+				).
+				Updates(map[string]any{
+					"lease_expires_at": newExpires,
+					"updated_at":       now,
+				})
+			opErr = res.Error
+			rows = res.RowsAffected
+		}
+		if opErr != nil {
+			if errors.Is(opErr, errExportEpochStale) {
+				return false, false, nil
+			}
+			if isRetryableSQLiteLockErr(opErr) {
 				time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
 				continue
 			}
-			return false, false, res.Error
+			return false, false, opErr
 		}
-		if res.RowsAffected == 1 {
+		if rows == 1 {
 			return true, false, nil
 		}
 		return false, w.isOwnedStopRequested(job), nil
@@ -863,24 +1017,54 @@ func (w *ExportWorker) renewExportLease(ctx context.Context, job models.ExportJo
 func (w *ExportWorker) updateExportProgress(ctx context.Context, job models.ExportJob, writtenRows int64) (okContinue bool, stopped bool, err error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		now := w.now()
-		res := w.db.WithContext(ctx).Model(&models.ExportJob{}).
-			Where(
-				"id = ? AND status = ? AND lease_owner = ? AND lease_fence = ? AND stop_requested = ?",
-				job.ID, models.ExportStatusRunning, job.LeaseOwner, job.LeaseFence, false,
-			).
-			Updates(map[string]any{
-				"written_rows": writtenRows,
-				"revision":     gorm.Expr("revision + 1"),
-				"updated_at":   now,
+		var rows int64
+		var opErr error
+		if w.checkEpochTx != nil {
+			opErr = w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				if err := w.verifyEpochTx(tx); err != nil {
+					return err
+				}
+				res := tx.Model(&models.ExportJob{}).
+					Where(
+						"id = ? AND status = ? AND lease_owner = ? AND lease_fence = ? AND stop_requested = ?",
+						job.ID, models.ExportStatusRunning, job.LeaseOwner, job.LeaseFence, false,
+					).
+					Updates(map[string]any{
+						"written_rows": writtenRows,
+						"revision":     gorm.Expr("revision + 1"),
+						"updated_at":   now,
+					})
+				if res.Error != nil {
+					return res.Error
+				}
+				rows = res.RowsAffected
+				return nil
 			})
-		if res.Error != nil {
-			if isRetryableSQLiteLockErr(res.Error) {
+		} else {
+			res := w.db.WithContext(ctx).Model(&models.ExportJob{}).
+				Where(
+					"id = ? AND status = ? AND lease_owner = ? AND lease_fence = ? AND stop_requested = ?",
+					job.ID, models.ExportStatusRunning, job.LeaseOwner, job.LeaseFence, false,
+				).
+				Updates(map[string]any{
+					"written_rows": writtenRows,
+					"revision":     gorm.Expr("revision + 1"),
+					"updated_at":   now,
+				})
+			opErr = res.Error
+			rows = res.RowsAffected
+		}
+		if opErr != nil {
+			if errors.Is(opErr, errExportEpochStale) {
+				return false, false, nil
+			}
+			if isRetryableSQLiteLockErr(opErr) {
 				time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
 				continue
 			}
-			return false, false, res.Error
+			return false, false, opErr
 		}
-		if res.RowsAffected == 1 {
+		if rows == 1 {
 			return true, false, nil
 		}
 		return false, w.isOwnedStopRequested(job), nil
@@ -913,15 +1097,25 @@ func (w *ExportWorker) publishExportArtifact(
 	var publishedJob models.ExportJob
 	var createdNotif *models.Notification
 	var authzReason string
+	var epochRevoked bool
 	var lastErr error
 
 	for attempt := 0; attempt < 6; attempt++ {
+		if !w.epochValid() {
+			epochRevoked = true
+			lastErr = errExportPublishLeaseLost
+			break
+		}
 		now := w.now()
 		publishedJob = models.ExportJob{}
 		createdNotif = nil
 		authzReason = ""
 
 		lastErr = w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			// 0. 原子复核外部 Worker 职责配置代次，消除心跳空窗内旧节点发布成品的窗口。
+			if err := w.verifyEpochTx(tx); err != nil {
+				return err
+			}
 			// 1. 锁定用户行并持续复核当前权限、撤权代次、非 Root 目标升权及批量核对父任务。
 			authzOK, reasonCode, authErr := VerifyExportJobAuthzTx(tx, &job, true)
 			if authErr != nil {
@@ -1033,6 +1227,10 @@ func (w *ExportWorker) publishExportArtifact(
 			return nil
 		})
 
+		if errors.Is(lastErr, errExportEpochStale) {
+			epochRevoked = true
+			break
+		}
 		if lastErr == nil || errors.Is(lastErr, errExportPublishAuthzFailed) || errors.Is(lastErr, errExportPublishLeaseLost) {
 			break
 		}
@@ -1049,11 +1247,14 @@ func (w *ExportWorker) publishExportArtifact(
 		return nil
 	}
 
-	// 发布事务已回滚：必须在事务外立即物理删除刚落盘但未被引用的成品文件，不留可下载孤儿。
+	// 发布事务已回滚或配置代次已失效：必须在事务外立即物理删除刚落盘但未被引用的成品文件，不留可下载孤儿。
 	if delErr := w.store.Delete(artifactKey); delErr != nil {
 		slog.Warn("failed to delete unreferenced export artifact after aborted publish", "job_id", job.ID, "error", sanitizeExportObjectError(delErr, w.store.Root))
 	}
 
+	if epochRevoked {
+		return nil
+	}
 	if errors.Is(lastErr, errExportPublishAuthzFailed) {
 		return w.stopRunningJobRevoked(ctx, job, authzReason)
 	}
@@ -1064,15 +1265,24 @@ func (w *ExportWorker) publishExportArtifact(
 }
 
 func (w *ExportWorker) stopRunningJobRevoked(ctx context.Context, job models.ExportJob, reasonCode string) error {
+	if !w.epochValid() {
+		return nil
+	}
 	if reasonCode == "" {
 		reasonCode = models.ExportReasonPermissionRevoked
 	}
 	var updated bool
 	var lastErr error
 	for attempt := 0; attempt < 6; attempt++ {
+		if !w.epochValid() {
+			return nil
+		}
 		now := w.now()
 		updated = false
 		lastErr = w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := w.verifyEpochTx(tx); err != nil {
+				return err
+			}
 			res := tx.Model(&models.ExportJob{}).
 				Where(
 					"id = ? AND status = ? AND lease_owner = ? AND lease_fence = ?",
@@ -1105,6 +1315,9 @@ func (w *ExportWorker) stopRunningJobRevoked(ctx context.Context, job models.Exp
 			updated = true
 			return nil
 		})
+		if errors.Is(lastErr, errExportEpochStale) {
+			return nil
+		}
 		if lastErr == nil || !isRetryableSQLiteLockErr(lastErr) {
 			break
 		}
@@ -1120,12 +1333,21 @@ func (w *ExportWorker) stopRunningJobRevoked(ctx context.Context, job models.Exp
 }
 
 func (w *ExportWorker) finalizeStoppedRunningJobIfOwned(ctx context.Context, job models.ExportJob) error {
+	if !w.epochValid() {
+		return nil
+	}
 	var updated bool
 	var lastErr error
 	for attempt := 0; attempt < 6; attempt++ {
+		if !w.epochValid() {
+			return nil
+		}
 		now := w.now()
 		updated = false
 		lastErr = w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := w.verifyEpochTx(tx); err != nil {
+				return err
+			}
 			q := tx.Where(
 				"id = ? AND status = ? AND lease_owner = ? AND lease_fence = ? AND stop_requested = ?",
 				job.ID, models.ExportStatusRunning, job.LeaseOwner, job.LeaseFence, true,
@@ -1179,6 +1401,9 @@ func (w *ExportWorker) finalizeStoppedRunningJobIfOwned(ctx context.Context, job
 			updated = true
 			return nil
 		})
+		if errors.Is(lastErr, errExportEpochStale) {
+			return nil
+		}
 		if lastErr == nil || !isRetryableSQLiteLockErr(lastErr) {
 			break
 		}
@@ -1194,15 +1419,24 @@ func (w *ExportWorker) finalizeStoppedRunningJobIfOwned(ctx context.Context, job
 }
 
 func (w *ExportWorker) failRunningJob(ctx context.Context, job models.ExportJob, reasonCode string) error {
+	if !w.epochValid() {
+		return nil
+	}
 	if reasonCode == "" {
 		reasonCode = models.ExportReasonGenerationFailed
 	}
 	var updated bool
 	var lastErr error
 	for attempt := 0; attempt < 6; attempt++ {
+		if !w.epochValid() {
+			return nil
+		}
 		now := w.now()
 		updated = false
 		lastErr = w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := w.verifyEpochTx(tx); err != nil {
+				return err
+			}
 			res := tx.Model(&models.ExportJob{}).
 				Where(
 					"id = ? AND status = ? AND lease_owner = ? AND lease_fence = ?",
@@ -1234,6 +1468,9 @@ func (w *ExportWorker) failRunningJob(ctx context.Context, job models.ExportJob,
 			updated = true
 			return nil
 		})
+		if errors.Is(lastErr, errExportEpochStale) {
+			return nil
+		}
 		if lastErr == nil || !isRetryableSQLiteLockErr(lastErr) {
 			break
 		}
@@ -1248,12 +1485,25 @@ func (w *ExportWorker) failRunningJob(ctx context.Context, job models.ExportJob,
 	return nil
 }
 
-// RecoverExpiredExportJobs 仅扫描租约已过期的 claimed/running 导出任务并按阶段分类恢复：
+func normalizeExportRequeueStatus(status string) string {
+	if strings.EqualFold(strings.TrimSpace(status), models.ExportStatusWaitingWorker) {
+		return models.ExportStatusWaitingWorker
+	}
+	return models.ExportStatusQueued
+}
+
+// RecoverExpiredExportJobs 仅扫描租约已过期的 claimed/running 导出任务并按阶段分类恢复，
+// 未开始的 claimed 任务默认回队为 queued。
+func RecoverExpiredExportJobs(db *gorm.DB, now time.Time) (int, error) {
+	return RecoverExpiredExportJobsWithRequeueStatus(db, now, models.ExportStatusQueued)
+}
+
+// RecoverExpiredExportJobsWithRequeueStatus 仅扫描租约已过期的 claimed/running 导出任务并按阶段分类恢复：
 // - 绝不触碰 queued 或 waiting_worker 任务（排队不算中断）；
 // - stop_requested = true -> stopped + file_status=unavailable/revoked + 快照标 pending_delete；
-// - generation_started = false -> 安全回队 queued（保留原快照与范围依据）；
-// - generation_started = true -> 终态 interrupted（绝不续跑），快照标 pending_delete。
-func RecoverExpiredExportJobs(db *gorm.DB, now time.Time) (int, error) {
+// - generation_started = false -> 安全回队到 requeueStatus（queued 或 waiting_worker），保留原快照与范围依据；
+// - generation_started = true -> 终态 interrupted（绝不回队或续跑），快照标 pending_delete。
+func RecoverExpiredExportJobsWithRequeueStatus(db *gorm.DB, now time.Time, requeueStatus string) (int, error) {
 	if db == nil || !db.Migrator().HasTable(&models.ExportJob{}) {
 		return 0, nil
 	}
@@ -1262,6 +1512,7 @@ func RecoverExpiredExportJobs(db *gorm.DB, now time.Time) (int, error) {
 	} else {
 		now = now.UTC()
 	}
+	targetRequeueStatus := normalizeExportRequeueStatus(requeueStatus)
 
 	leCond, leArg := sitecal.TimestampAtOrBeforeExpr(db, "lease_expires_at", now)
 	var candidates []models.ExportJob
@@ -1275,7 +1526,7 @@ func RecoverExpiredExportJobs(db *gorm.DB, now time.Time) (int, error) {
 
 	recovered := 0
 	for _, candidate := range candidates {
-		won, err := recoverOneExpiredExportJob(db, candidate, now)
+		won, err := recoverOneExpiredExportJob(db, candidate, now, targetRequeueStatus)
 		if err != nil {
 			return recovered, err
 		}
@@ -1286,7 +1537,7 @@ func RecoverExpiredExportJobs(db *gorm.DB, now time.Time) (int, error) {
 	return recovered, nil
 }
 
-func recoverOneExpiredExportJob(db *gorm.DB, candidate models.ExportJob, now time.Time) (bool, error) {
+func recoverOneExpiredExportJob(db *gorm.DB, candidate models.ExportJob, now time.Time, requeueStatus string) (bool, error) {
 	var won bool
 	var lastErr error
 	for attempt := 0; attempt < 6; attempt++ {
@@ -1335,7 +1586,7 @@ func recoverOneExpiredExportJob(db *gorm.DB, candidate models.ExportJob, now tim
 				releaseSnapshot = true
 			case !current.GenerationStarted:
 				updates = map[string]any{
-					"status":           models.ExportStatusQueued,
+					"status":           requeueStatus,
 					"lease_owner":      "",
 					"lease_expires_at": nil,
 					"lease_fence":      gorm.Expr("lease_fence + 1"),

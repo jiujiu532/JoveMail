@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -309,5 +310,112 @@ func TestExportStoreDeleteOrphansProtectsReferencedAndFresh(t *testing.T) {
 	}
 	if _, err := os.Stat(orphanTmpPath); !os.IsNotExist(err) {
 		t.Fatalf("expected old orphan temp file to be removed, stat err=%v", err)
+	}
+}
+
+func TestExportStoreStorageIdentityProbeAndOrphanProtection(t *testing.T) {
+	store, err := New(filepath.Join(t.TempDir(), "exports"))
+	if err != nil {
+		t.Fatalf("New store failed: %v", err)
+	}
+
+	// 未初始化前 VerifyStorageIdentity 必须 fail-closed 且不自动建文件。
+	if err := store.VerifyStorageIdentity("1234567890abcdef1234567890abcdef"); err == nil {
+		t.Fatal("expected VerifyStorageIdentity to fail when identity file is missing")
+	}
+	idPath := filepath.Join(store.Root, StorageIdentityFilename)
+	if _, err := os.Stat(idPath); !os.IsNotExist(err) {
+		t.Fatalf("VerifyStorageIdentity must not create identity file, stat err=%v", err)
+	}
+
+	// 并发调用 EnsureStorageIdentity 应幂等返回完全一致的 32 位 hex ID。
+	const workers = 8
+	ids := make([]string, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(idx int) {
+			defer wg.Done()
+			ids[idx], errs[idx] = store.EnsureStorageIdentity()
+		}(i)
+	}
+	wg.Wait()
+
+	id := ids[0]
+	if len(id) != 32 {
+		t.Fatalf("storage identity = %q (len=%d), want 32-char hex", id, len(id))
+	}
+	for i := 0; i < workers; i++ {
+		if errs[i] != nil {
+			t.Fatalf("concurrent EnsureStorageIdentity[%d] failed: %v", i, errs[i])
+		}
+		if ids[i] != id {
+			t.Fatalf("concurrent EnsureStorageIdentity[%d] = %q, want %q", i, ids[i], id)
+		}
+	}
+
+	// 再次调用应保持持久化幂等。
+	id2, err := store.EnsureStorageIdentity()
+	if err != nil || id2 != id {
+		t.Fatalf("second EnsureStorageIdentity = (%q, %v), want %q", id2, err, id)
+	}
+
+	// VerifyStorageIdentity：匹配通过，空值/非法值/错配均 fail-closed。
+	if err := store.VerifyStorageIdentity(id); err != nil {
+		t.Fatalf("VerifyStorageIdentity with matching id failed: %v", err)
+	}
+	for _, badExpected := range []string{"", "   ", "too-short", strings.Repeat("f", 65), "bad$value$12345678", strings.Repeat("0", 32)} {
+		if err := store.VerifyStorageIdentity(badExpected); err == nil {
+			t.Fatalf("VerifyStorageIdentity(%q) should fail", badExpected)
+		}
+	}
+
+	// ProbeWritable 应通过且不遗留探针临时文件。
+	if err := store.ProbeWritable(); err != nil {
+		t.Fatalf("ProbeWritable failed: %v", err)
+	}
+	entries, err := os.ReadDir(store.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), tempFilePrefix) {
+			t.Fatalf("leftover probe/temp file found: %s", entry.Name())
+		}
+	}
+
+	// 在 minAge=0 且 referenced={} 时，孤儿导出产物会被清理，但根目录 .jovemail-storage-id 必须绝对保留。
+	old := time.Now().UTC().Add(-48 * time.Hour)
+	if err := os.Chtimes(idPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := store.CreateTemp(PurposeArtifacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tmp.Write([]byte("orphan-artifact")); err != nil {
+		t.Fatal(err)
+	}
+	orphanKey, err := store.NewKey(PurposeArtifacts, ".csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.CommitTemp(tmp, orphanKey); err != nil {
+		t.Fatal(err)
+	}
+
+	deleted, delErrs := store.DeleteOrphans(time.Now().UTC(), 0, map[string]struct{}{})
+	if len(delErrs) != 0 {
+		t.Fatalf("DeleteOrphans returned errs: %v", delErrs)
+	}
+	if deleted != 1 {
+		t.Fatalf("DeleteOrphans deleted = %d, want 1", deleted)
+	}
+	if _, err := store.Stat(orphanKey); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan artifact deleted, err=%v", err)
+	}
+	if err := store.VerifyStorageIdentity(id); err != nil {
+		t.Fatalf("storage identity file must survive DeleteOrphans(minAge=0, referenced={}): %v", err)
 	}
 }

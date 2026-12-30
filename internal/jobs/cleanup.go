@@ -125,6 +125,9 @@ func runCleanup(db *gorm.DB, now time.Time, cfg config.Config, store BlobStore, 
 		_, err := RunExpiredExportCleanup(db, now)
 		return err
 	})
+	run("worker_runtime", func() error {
+		return RunWorkerRuntimeCleanup(db, now)
+	})
 	// 导出私有对象清理与孤儿扫描同样采用安全独立步骤，引用查询失败时只记录告警、绝不误删。
 	_ = runMaintenanceStep("export_objects", func() error {
 		_, err := RunExportObjectGCCleanup(db, exportStore, now, defaultOrphanBlobMinAge)
@@ -463,6 +466,48 @@ func RunInboundSpoolCleanup(db *gorm.DB, now time.Time, retentionDays int) error
 			return nil
 		}
 	}
+}
+
+// RunWorkerRuntimeCleanup 清理 T17 跨进程事件发件箱中的过期记录，并收敛失联僵尸 Worker 实例与陈旧已停历史。
+func RunWorkerRuntimeCleanup(db *gorm.DB, now time.Time) error {
+	if db == nil {
+		return nil
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+
+	if db.Migrator().HasTable(&models.RuntimeEvent{}) {
+		eventCutoff := now.Add(-time.Hour)
+		cond, arg := sitecal.TimestampBeforeExpr(db, "created_at", eventCutoff)
+		if err := db.Where(cond, arg).Delete(&models.RuntimeEvent{}).Error; err != nil {
+			return err
+		}
+	}
+
+	if db.Migrator().HasTable(&models.WorkerInstance{}) {
+		staleHeartbeatCutoff := now.Add(-5 * time.Minute)
+		hbCond, hbArg := sitecal.TimestampBeforeExpr(db, "last_heartbeat_at", staleHeartbeatCutoff)
+		if err := db.Model(&models.WorkerInstance{}).
+			Where("status <> ? AND "+hbCond, models.WorkerInstanceStatusStopped, hbArg).
+			Updates(map[string]any{
+				"status":     models.WorkerInstanceStatusStopped,
+				"stopped_at": now,
+				"updated_at": now,
+			}).Error; err != nil {
+			return err
+		}
+
+		stoppedCutoff := now.Add(-7 * 24 * time.Hour)
+		updCond, updArg := sitecal.TimestampBeforeExpr(db, "updated_at", stoppedCutoff)
+		if err := db.Where("status = ? AND "+updCond, models.WorkerInstanceStatusStopped, updArg).
+			Delete(&models.WorkerInstance{}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func auditRetentionDays(value, fallback int) int {

@@ -293,6 +293,6 @@ export type BulkMetaRemoteConnectionResult = {
 export const HEALTHY_STATUSES = new Set(['healthy', 'ok', 'ready', 'synced']);
 export const REAUTH_STATUSES = new Set(['reauthorization_required', 'reauth_required']);
 export const REFRESH_JOB_ACTIVE_STATUSES = new Set(['queued', 'waiting_worker', 'pending', 'running']);
-export const REFRESH_JOB_STOPPABLE_STATUSES = new Set(['queued', 'pending', 'running']);
+export const REFRESH_JOB_STOPPABLE_STATUSES = new Set(['queued', 'waiting_worker', 'pending', 'running']);
 export const IMPORT_JOB_ACTIVE_STATUSES = new Set(['pending', 'running']);
 export const IMPORT_JOB_STOPPABLE_STATUSES = new Set(['running']);

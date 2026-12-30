@@ -28,8 +28,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// expectedAdminRouteScopes 是独立于 routeContracts 的管理/DNS/version-check 路由权限基准表（共 113 条：
-// 103 /api/admin/* + 9 /api/dns-* + 1 GET /api/version/check）。
+// expectedAdminRouteScopes 是独立于 routeContracts 的管理/DNS/version-check 路由权限基准表（共 114 条：
+// 104 /api/admin/* + 9 /api/dns-* + 1 GET /api/version/check）。
 // 用于打破 routeContracts 自证循环，确保每次路由权限改动均须显式对齐。
 var expectedAdminRouteScopes = map[routeContractKey]string{
 	// Root 专属版本更新检查（1 条）
@@ -78,7 +78,7 @@ var expectedAdminRouteScopes = map[routeContractKey]string{
 	{method: http.MethodGet, path: "/api/admin/site-domains"}:            models.AdminDomains,
 	{method: http.MethodPost, path: "/api/admin/site-domains/{id}/kick"}: models.AdminDomains,
 
-	// OAuth / Registration / Security / Quota Settings & Site Calendar（10 条 root）
+	// OAuth / Registration / Security / Quota Settings / Site Calendar / Workers（11 条 root）
 	{method: http.MethodGet, path: "/api/admin/oauth/providers"}:                   "root",
 	{method: http.MethodPatch, path: "/api/admin/oauth/providers/{provider}"}:      "root",
 	{method: http.MethodGet, path: "/api/admin/registration-settings"}:             "root",
@@ -89,6 +89,7 @@ var expectedAdminRouteScopes = map[routeContractKey]string{
 	{method: http.MethodGet, path: "/api/admin/quota-settings"}:                    "root",
 	{method: http.MethodPatch, path: "/api/admin/quota-settings"}:                  "root",
 	{method: http.MethodPost, path: "/api/admin/site-calendar/confirm"}:            "root",
+	{method: http.MethodGet, path: "/api/admin/workers/status"}:                    "root",
 
 	// Supply（4 条：含管理读与白名单配置历史）
 	{method: http.MethodGet, path: "/api/admin/mail-planes"}:                   models.AdminSupply,
@@ -275,15 +276,15 @@ func TestRouteRegistryMatchesGinBidirectionally(t *testing.T) {
 		t.Fatalf("Gin /api/* routes missing from routeContracts:\n%s", strings.Join(missing, "\n"))
 	}
 
-	// 核对 103 个 /api/admin/* + 9 个 /api/dns-* = 112 组，另加 GET /api/version/check = 113 条。
-	if adminPrefixCount != 103 || dnsPrefixCount != 9 || versionCheckCount != 1 {
-		t.Fatalf("admin route counts = admin:%d dns:%d version_check:%d, want 103/9/1", adminPrefixCount, dnsPrefixCount, versionCheckCount)
+	// 核对 104 个 /api/admin/* + 9 个 /api/dns-* = 113 组，另加 GET /api/version/check = 114 条。
+	if adminPrefixCount != 104 || dnsPrefixCount != 9 || versionCheckCount != 1 {
+		t.Fatalf("admin route counts = admin:%d dns:%d version_check:%d, want 104/9/1", adminPrefixCount, dnsPrefixCount, versionCheckCount)
 	}
-	if modulePermCount != 82 || rootOnlyCount != 28 || anyBusinessCount != 3 {
-		t.Fatalf("admin scope counts = module:%d root:%d any_business:%d, want 82/28/3", modulePermCount, rootOnlyCount, anyBusinessCount)
+	if modulePermCount != 82 || rootOnlyCount != 29 || anyBusinessCount != 3 {
+		t.Fatalf("admin scope counts = module:%d root:%d any_business:%d, want 82/29/3", modulePermCount, rootOnlyCount, anyBusinessCount)
 	}
-	if len(expectedAdminRouteScopes) != 113 {
-		t.Fatalf("expectedAdminRouteScopes len = %d, want 113", len(expectedAdminRouteScopes))
+	if len(expectedAdminRouteScopes) != 114 {
+		t.Fatalf("expectedAdminRouteScopes len = %d, want 114", len(expectedAdminRouteScopes))
 	}
 
 	// 独立基准表 expectedAdminRouteScopes ↔ routeContracts 双向一致性核对（打破自证循环）。

@@ -73,9 +73,29 @@ func isRetryableSQLiteLockErr(err error) bool {
 		strings.Contains(lower, "deadlock detected")
 }
 
-// RecoverExpiredRefreshJobs 扫描并分类恢复租约已过期的运行中刷新作业。
+func normalizeRefreshRequeueStatus(status string) string {
+	if strings.EqualFold(strings.TrimSpace(status), "waiting_worker") {
+		return "waiting_worker"
+	}
+	return "queued"
+}
+
+// RecoverExpiredRefreshJobs 扫描并分类恢复租约已过期的运行中刷新作业，有合格未开始项时回队为 queued。
 // 多个恢复者并发执行时，通过 lease_fence 条件 CAS 竞争唯一处置权，确保同一失租事件只处置一次。
 func RecoverExpiredRefreshJobs(ctx context.Context, db *gorm.DB, now time.Time, unknownIsolationTTL time.Duration) (int, error) {
+	return RecoverExpiredRefreshJobsWithRequeueStatus(ctx, db, now, unknownIsolationTTL, "queued")
+}
+
+// RecoverExpiredRefreshJobsWithRequeueStatus 扫描并分类恢复租约已过期的运行中刷新作业；
+// 当仍有合格 not_started 项时，按 requeueStatus（queued 或 waiting_worker）回队等待领取。
+// 本函数仅处置 remote_refresh_jobs，绝不触碰 export_jobs 或其他任务表。
+func RecoverExpiredRefreshJobsWithRequeueStatus(
+	ctx context.Context,
+	db *gorm.DB,
+	now time.Time,
+	unknownIsolationTTL time.Duration,
+	requeueStatus string,
+) (int, error) {
 	if db == nil || !db.Migrator().HasTable(&models.RemoteRefreshJob{}) {
 		return 0, nil
 	}
@@ -90,6 +110,7 @@ func RecoverExpiredRefreshJobs(ctx context.Context, db *gorm.DB, now time.Time, 
 	if unknownIsolationTTL <= 0 {
 		unknownIsolationTTL = remotesync.DefaultUnknownIsolationTTL
 	}
+	targetRequeueStatus := normalizeRefreshRequeueStatus(requeueStatus)
 
 	isPostgres := db.Dialector != nil && db.Name() == "postgres"
 	hasItemsTable := db.Migrator().HasTable(&models.RemoteRefreshJobItem{})
@@ -123,6 +144,7 @@ func RecoverExpiredRefreshJobs(ctx context.Context, db *gorm.DB, now time.Time, 
 			candidate,
 			now,
 			unknownIsolationTTL,
+			targetRequeueStatus,
 			isPostgres,
 			hasItemsTable,
 			hasLogsTable,
@@ -145,6 +167,7 @@ func recoverOneExpiredRefreshJob(
 	candidate models.RemoteRefreshJob,
 	now time.Time,
 	unknownIsolationTTL time.Duration,
+	requeueStatus string,
 	isPostgres bool,
 	hasItemsTable bool,
 	hasLogsTable bool,
@@ -328,7 +351,7 @@ func recoverOneExpiredRefreshJob(
 				return tx.Model(&models.RemoteRefreshJob{}).
 					Where("id = ?", job.ID).
 					Updates(map[string]any{
-						"status":       "queued",
+						"status":       requeueStatus,
 						"available_at": now,
 						"unknown":      totalUnknown,
 						"skipped":      totalSkipped,

@@ -305,6 +305,10 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.ExportJob{},
 		&models.ExportJobScopeTarget{},
 		&models.ExportObject{},
+		&models.StorageIdentity{},
+		&models.WorkerRoleState{},
+		&models.WorkerInstance{},
+		&models.RuntimeEvent{},
 	); err != nil {
 		return err
 	}
@@ -327,6 +331,9 @@ func AutoMigrate(db *gorm.DB) error {
 		return err
 	}
 	if err := EnsureExportSchema(db); err != nil {
+		return err
+	}
+	if err := EnsureWorkerRuntimeSchema(db); err != nil {
 		return err
 	}
 	if err := EnsureDNSChangeSetContextSchema(db); err != nil {

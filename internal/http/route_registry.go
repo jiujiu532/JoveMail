@@ -502,6 +502,7 @@ var routeContracts = []RouteContract{
 	adminRootRoute(http.MethodGet, "/api/admin/quota-settings", "admin_governance"),
 	adminRootRoute(http.MethodPatch, "/api/admin/quota-settings", "admin_governance"),
 	adminRootRoute(http.MethodPost, "/api/admin/site-calendar/confirm", "admin_governance"),
+	adminRootRoute(http.MethodGet, "/api/admin/workers/status", "admin_governance"),
 	adminPermRoute(http.MethodGet, "/api/admin/share-links", "admin_governance", models.AdminShares),
 	adminPermRoute(http.MethodPost, "/api/admin/share-links/{id}/revoke", "admin_governance", models.AdminShares),
 	adminPermRoute(http.MethodDelete, "/api/admin/share-links/{id}", "admin_governance", models.AdminShares),

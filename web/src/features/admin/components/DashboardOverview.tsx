@@ -27,6 +27,7 @@ import '../../../styles/dashboard.css';
 import { hasAdminPermission, isSiteRoot } from '../permissions';
 import { formatNumber, type ConfigRisk } from '../utils/adminFormatting';
 import { BreakdownPanel, DashboardAlert, SummaryMetric, TrendPanel } from './DashboardCards';
+import { RootWorkerOfflineBanner } from './RootWorkerOfflineBanner';
 
 type OverviewQuickTarget = {
   path: string;
@@ -155,6 +156,10 @@ export function DashboardOverview({
       </h2>
 
       {statsError && <DashboardAlert label={text.admin.dashboard.statsError} onRetry={onRetryStats} />}
+      <RootWorkerOfflineBanner
+        showTasksLink
+        onOpenTasks={onOpenPath ? () => onOpenPath('/admin/tasks') : undefined}
+      />
 
       <div className="admin-dashboard-metrics">
         <SummaryMetric

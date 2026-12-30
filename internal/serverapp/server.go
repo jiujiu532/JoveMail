@@ -2,9 +2,12 @@ package serverapp
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -75,7 +78,11 @@ func Run(ctx context.Context) error {
 		return fmt.Errorf("recover interrupted remote imports: %w", err)
 	}
 	// 导出任务只恢复租约已过期的 claimed/running 记录，绝不在重启时误伤 queued/waiting_worker 排队任务。
-	if _, err := jobs.RecoverExpiredExportJobs(database, startupAt); err != nil {
+	exportRequeueStatus := models.ExportStatusQueued
+	if cfg.IsRoleExternal(models.WorkerRoleExport) {
+		exportRequeueStatus = models.ExportStatusWaitingWorker
+	}
+	if _, err := jobs.RecoverExpiredExportJobsWithRequeueStatus(database, startupAt, exportRequeueStatus); err != nil {
 		return fmt.Errorf("recover expired export jobs: %w", err)
 	}
 	quota.SetStorageAddOn(cdk.SumUnexpiredStorageExtra)
@@ -123,6 +130,9 @@ func Run(ctx context.Context) error {
 	if exportStoreErr != nil {
 		return fmt.Errorf("export storage init failed: %w", exportStoreErr)
 	}
+	if err := bootstrapWorkerRuntime(database, cfg, store, exportStore, startupAt); err != nil {
+		return err
+	}
 	healthJob := jobs.NewDomainHealthJobWithStore(database, checker, hub, store)
 	healthJob.OnRunProgress = func(run models.DomainCheckRun) {
 		if hub == nil || run.ID == 0 {
@@ -158,6 +168,8 @@ func Run(ctx context.Context) error {
 	var activeCalendar atomic.Pointer[localday.Calendar]
 	var calendarServicesMu sync.Mutex
 	var calendarServicesStarted bool
+	var localSpoolProcessor *spool.Processor
+	var localReviewService *batchreview.Service
 	startCalendarServices := func(cal *localday.Calendar) error {
 		if cal == nil {
 			return db.ErrSiteCalendarNotConfigured
@@ -167,13 +179,28 @@ func Run(ctx context.Context) error {
 		if calendarServicesStarted {
 			return nil
 		}
+		if err := runCtx.Err(); err != nil {
+			return err
+		}
 		if err := db.RunCalendarBackfills(database, cal, time.Now()); err != nil {
 			return fmt.Errorf("site calendar backfills failed: %w", err)
 		}
 		// 所有后台作业与入站处理统一携带已确认站点日历上下文，避免每次事务重复查询 site_calendar。
 		calDB := db.WithCalendar(database, cal)
 		activeCalendar.Store(cal)
-		go (batchreview.Service{DB: calDB, Grace: cfg.BatchReviewGrace}).Run(runCtx)
+		if !cfg.IsRoleExternal(models.WorkerRoleReview) {
+			reviewSvc := batchreview.NewService(batchreview.Service{
+				DB:    calDB,
+				Grace: cfg.BatchReviewGrace,
+				OnTaskUpdated: func(task models.BatchTask) {
+					publishLocalBatchReviewTaskEvent(hub, task)
+				},
+			})
+			localReviewService = reviewSvc
+			go reviewSvc.Run(runCtx)
+		} else {
+			slog.Info("local batch review consumer disabled; delegated to external review worker")
+		}
 		jobs.StartCleanupWithStores(runCtx, calDB, cfg, store, exportStore)
 		jobs.StartDomainHealthMonitor(runCtx, healthJob)
 		jobs.StartMXAutoRetry(runCtx, checker)
@@ -181,19 +208,24 @@ func Run(ctx context.Context) error {
 		webhook.Start(runCtx, calDB, cfg)
 		emaildelivery.Start(runCtx, calDB, nil, httpapi.EmailDeliverySuccessCallback(cfg))
 		jobs.StartBillingMaintenance(runCtx, calDB, billingOpener)
-		processor := &spool.Processor{
-			DB:                 calDB,
-			Store:              store,
-			Hub:                hub,
-			Calendar:           cal,
-			Retention:          cfg.MessageRetention,
-			MaxMessageBytes:    cfg.MaxMessageBytes,
-			MaxAttachmentBytes: cfg.MaxAttachmentBytes,
-			EnqueueWebhook: func(tx *gorm.DB, msg models.Message) error {
-				return webhook.EnqueueMessage(db.WithCalendar(tx, cal), cfg, msg)
-			},
+		if !cfg.IsRoleExternal(models.WorkerRoleInbound) {
+			processor := &spool.Processor{
+				DB:                 calDB,
+				Store:              store,
+				Hub:                hub,
+				Calendar:           cal,
+				Retention:          cfg.MessageRetention,
+				MaxMessageBytes:    cfg.MaxMessageBytes,
+				MaxAttachmentBytes: cfg.MaxAttachmentBytes,
+				EnqueueWebhook: func(tx *gorm.DB, msg models.Message) error {
+					return webhook.EnqueueMessage(db.WithCalendar(tx, cal), cfg, msg)
+				},
+			}
+			localSpoolProcessor = processor
+			go processor.Start(runCtx)
+		} else {
+			slog.Info("local inbound spool consumer disabled; delegated to external inbound worker")
 		}
-		go processor.Start(runCtx)
 		calendarServicesStarted = true
 		slog.Info("site business calendar activated", "business_timezone", cal.Name())
 		return nil
@@ -244,53 +276,58 @@ func Run(ctx context.Context) error {
 	if secrets != nil {
 		handler.Secrets = secrets
 	}
-	refreshWorker := jobs.NewRefreshWorker(jobs.RefreshWorkerConfig{
-		DB: database,
-		OnProgress: func(job models.RemoteRefreshJob, _ *models.RemoteRefreshLog) {
-			if hub == nil || job.OwnerID == 0 {
-				return
-			}
-			rev := job.Revision
-			if rev < 1 {
-				rev = 1
-			}
-			hub.PublishTask([]string{fmt.Sprintf("app:user:%d", job.OwnerID)}, events.TaskEvent{
-				Side:     "app",
-				OwnerID:  job.OwnerID,
-				TaskRef:  fmt.Sprintf("app_remote_refresh_%d", job.ID),
-				Kind:     "remote_refresh",
-				Revision: rev,
-				Status:   mapServerRemoteRefreshStatus(job),
-			})
-		},
-		RunnerFactory: func() *remotesync.Runner {
-			runner := &remotesync.Runner{
-				DB:           database,
-				RefreshLocks: refreshLocks,
-				StorageGate:  quota.CheckStorageWrite,
-			}
-			if handler.Secrets != nil {
-				if ciph, ok := handler.Secrets.(*secret.Cipher); ok && ciph != nil {
-					runner.Secrets = ciph
+	var refreshWorker *jobs.RefreshWorker
+	if !cfg.IsRoleExternal(models.WorkerRoleRefresh) {
+		refreshWorker = jobs.NewRefreshWorker(jobs.RefreshWorkerConfig{
+			DB: database,
+			OnProgress: func(job models.RemoteRefreshJob, _ *models.RemoteRefreshLog) {
+				if hub == nil || job.OwnerID == 0 {
+					return
 				}
-			}
-			if runner.Secrets == nil && secrets != nil {
-				runner.Secrets = secrets
-			}
-			if runner.Secrets == nil && strings.TrimSpace(cfg.SecretEncryptionKey) != "" {
-				if ciph, err := secret.New(strings.TrimSpace(cfg.SecretEncryptionKey)); err == nil {
-					ciph.SetRejectLegacyPlaintext(!cfg.DevMode)
-					runner.Secrets = ciph
+				rev := job.Revision
+				if rev < 1 {
+					rev = 1
 				}
-			}
-			return runner
-		},
-	})
-	handler.RefreshNotify = refreshWorker.Notify
-	refreshWorker.Start(runCtx)
+				hub.PublishTask([]string{fmt.Sprintf("app:user:%d", job.OwnerID)}, events.TaskEvent{
+					Side:     "app",
+					OwnerID:  job.OwnerID,
+					TaskRef:  fmt.Sprintf("app_remote_refresh_%d", job.ID),
+					Kind:     "remote_refresh",
+					Revision: rev,
+					Status:   mapServerRemoteRefreshStatus(job),
+				})
+			},
+			RunnerFactory: func() *remotesync.Runner {
+				runner := &remotesync.Runner{
+					DB:           database,
+					RefreshLocks: refreshLocks,
+					StorageGate:  quota.CheckStorageWrite,
+				}
+				if handler.Secrets != nil {
+					if ciph, ok := handler.Secrets.(*secret.Cipher); ok && ciph != nil {
+						runner.Secrets = ciph
+					}
+				}
+				if runner.Secrets == nil && secrets != nil {
+					runner.Secrets = secrets
+				}
+				if runner.Secrets == nil && strings.TrimSpace(cfg.SecretEncryptionKey) != "" {
+					if ciph, err := secret.New(strings.TrimSpace(cfg.SecretEncryptionKey)); err == nil {
+						ciph.SetRejectLegacyPlaintext(!cfg.DevMode)
+						runner.Secrets = ciph
+					}
+				}
+				return runner
+			},
+		})
+		handler.RefreshNotify = refreshWorker.Notify
+		refreshWorker.Start(runCtx)
+	} else {
+		slog.Info("local remote refresh consumer disabled; delegated to external refresh worker")
+	}
 
 	var exportWorker *jobs.ExportWorker
-	if strings.ToLower(strings.TrimSpace(cfg.ExportWorkerMode)) != "external" {
+	if !cfg.IsRoleExternal(models.WorkerRoleExport) {
 		exportWorker = jobs.NewExportWorker(jobs.ExportWorkerConfig{
 			DB:    database,
 			Store: exportStore,
@@ -340,6 +377,23 @@ func Run(ctx context.Context) error {
 		})
 		handler.ExportNotify = exportWorker.Notify
 		exportWorker.Start(runCtx)
+	} else {
+		slog.Info("local export consumer disabled; delegated to external export worker")
+	}
+
+	var eventBridge *events.Bridge
+	var externalRecoveryWG sync.WaitGroup
+	if cfg.HasAnyExternalWorker() {
+		eventBridge = events.NewBridge(database, hub, newServerInstanceID(), time.Second)
+		eventBridge.Start(runCtx)
+
+		if cfg.IsRoleExternal(models.WorkerRoleRefresh) || cfg.IsRoleExternal(models.WorkerRoleExport) {
+			externalRecoveryWG.Add(1)
+			go func() {
+				defer externalRecoveryWG.Done()
+				runExternalLeaseRecoveryLoop(runCtx, database, cfg, 30*time.Second)
+			}()
+		}
 	}
 	server := &http.Server{
 		BaseContext: func(net.Listener) context.Context {
@@ -373,14 +427,19 @@ func Run(ctx context.Context) error {
 	case <-runCtx.Done():
 	}
 
-	// 关停前先取消后台领取上下文，再并行停接 SMTP/HTTP 并排空在途持久化刷新作业。
+	// 关停前先取消后台领取上下文，再并行停接 SMTP/HTTP 并排空本地消费者与跨进程事件桥接器。
 	stop()
+
+	calendarServicesMu.Lock()
+	spoolProc := localSpoolProcessor
+	reviewSvc := localReviewService
+	calendarServicesMu.Unlock()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	var shutdowns sync.WaitGroup
-	shutdowns.Add(3)
+	shutdowns.Add(2)
 	go func() {
 		defer shutdowns.Done()
 		if err := smtpServer.Shutdown(shutdownCtx); err != nil {
@@ -393,12 +452,33 @@ func Run(ctx context.Context) error {
 			slog.Warn("http shutdown failed", "error", err)
 		}
 	}()
-	go func() {
-		defer shutdowns.Done()
-		if err := refreshWorker.Drain(shutdownCtx); err != nil {
-			slog.Warn("refresh worker drain failed", "error", err)
-		}
-	}()
+	if spoolProc != nil {
+		shutdowns.Add(1)
+		go func() {
+			defer shutdowns.Done()
+			if err := spoolProc.Drain(shutdownCtx); err != nil {
+				slog.Warn("inbound spool processor drain failed", "error", err)
+			}
+		}()
+	}
+	if reviewSvc != nil {
+		shutdowns.Add(1)
+		go func() {
+			defer shutdowns.Done()
+			if err := reviewSvc.Drain(shutdownCtx); err != nil {
+				slog.Warn("batch review service drain failed", "error", err)
+			}
+		}()
+	}
+	if refreshWorker != nil {
+		shutdowns.Add(1)
+		go func() {
+			defer shutdowns.Done()
+			if err := refreshWorker.Drain(shutdownCtx); err != nil {
+				slog.Warn("refresh worker drain failed", "error", err)
+			}
+		}()
+	}
 	if exportWorker != nil {
 		shutdowns.Add(1)
 		go func() {
@@ -408,7 +488,17 @@ func Run(ctx context.Context) error {
 			}
 		}()
 	}
+	if eventBridge != nil {
+		shutdowns.Add(1)
+		go func() {
+			defer shutdowns.Done()
+			if err := eventBridge.Drain(shutdownCtx); err != nil {
+				slog.Warn("runtime event bridge drain failed", "error", err)
+			}
+		}()
+	}
 	shutdowns.Wait()
+	externalRecoveryWG.Wait()
 
 	if !listenDone {
 		serveErr = <-listenErr
@@ -484,4 +574,123 @@ func mapServerExportStatus(job models.ExportJob) string {
 	default:
 		return "failed"
 	}
+}
+
+// bootstrapWorkerRuntime 在唯一 Server 启动期登记私有存储卷身份，
+// 并同步 4 类可拆执行职责的模式与配置代次（切换模式时自动递增 config_epoch 并清空旧租约）。
+func bootstrapWorkerRuntime(
+	database *gorm.DB,
+	cfg config.Config,
+	store *mailstore.Store,
+	exportStore *exportstore.Store,
+	now time.Time,
+) error {
+	if store != nil {
+		mailID, err := store.EnsureStorageIdentity()
+		if err != nil {
+			return fmt.Errorf("ensure mail storage identity failed: %w", err)
+		}
+		if err := db.RegisterStorageIdentityRecord(database, models.StorageKindMail, mailID, now); err != nil {
+			return fmt.Errorf("register mail storage identity failed: %w", err)
+		}
+	}
+	if exportStore != nil {
+		exportID, err := exportStore.EnsureStorageIdentity()
+		if err != nil {
+			return fmt.Errorf("ensure export storage identity failed: %w", err)
+		}
+		if err := db.RegisterStorageIdentityRecord(database, models.StorageKindExport, exportID, now); err != nil {
+			return fmt.Errorf("register export storage identity failed: %w", err)
+		}
+	}
+	for _, role := range models.AllWorkerRoles() {
+		if _, err := db.SyncWorkerRoleMode(database, role, cfg.RoleMode(role), now); err != nil {
+			return fmt.Errorf("sync worker role %s mode failed: %w", role, err)
+		}
+	}
+	return nil
+}
+
+// runExternalLeaseRecoveryLoop 仅对已拆出给独立 Worker 的职责执行周期性失租只恢复（绝不领单执行）。
+func runExternalLeaseRecoveryLoop(ctx context.Context, database *gorm.DB, cfg config.Config, interval time.Duration) {
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	if ctx.Err() == nil {
+		runExternalLeaseRecoveryOnce(ctx, database, cfg, time.Now().UTC())
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			runExternalLeaseRecoveryOnce(ctx, database, cfg, time.Now().UTC())
+		}
+	}
+}
+
+func runExternalLeaseRecoveryOnce(ctx context.Context, database *gorm.DB, cfg config.Config, now time.Time) {
+	if database == nil {
+		return
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	if cfg.IsRoleExternal(models.WorkerRoleRefresh) {
+		if _, err := jobs.RecoverExpiredRefreshJobsWithRequeueStatus(ctx, database, now, 0, "waiting_worker"); err != nil && !errors.Is(err, context.Canceled) {
+			slog.Warn("external refresh lease recovery failed", "error", err)
+		}
+	}
+	if cfg.IsRoleExternal(models.WorkerRoleExport) {
+		if _, err := jobs.RecoverExpiredExportJobsWithRequeueStatus(database, now, models.ExportStatusWaitingWorker); err != nil && !errors.Is(err, context.Canceled) {
+			slog.Warn("external export lease recovery failed", "error", err)
+		}
+	}
+}
+
+func publishLocalBatchReviewTaskEvent(hub *events.Hub, task models.BatchTask) {
+	if hub == nil || task.OwnerID == 0 || task.ID == 0 {
+		return
+	}
+	var rev int64 = 1
+	if r := uint64(task.Revision); r > 0 && r <= math.MaxInt64 {
+		rev = int64(r)
+	}
+	hub.PublishTask([]string{fmt.Sprintf("app:user:%d", task.OwnerID)}, events.TaskEvent{
+		Side:     "app",
+		OwnerID:  task.OwnerID,
+		TaskRef:  fmt.Sprintf("app_batch_review_%d", task.ID),
+		Kind:     "batch_review",
+		Revision: rev,
+		Status:   mapServerBatchReviewStatus(task.Status),
+	})
+}
+
+func mapServerBatchReviewStatus(rawStatus string) string {
+	switch strings.ToLower(strings.TrimSpace(rawStatus)) {
+	case "draft":
+		return "queued"
+	case "running", "checking":
+		return "running"
+	case "partial":
+		return "partial"
+	case "stopped":
+		return "stopped"
+	case "completed":
+		return "completed"
+	default:
+		return "running"
+	}
+}
+
+func newServerInstanceID() string {
+	var raw [4]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return fmt.Sprintf("server-%08x", time.Now().UTC().UnixNano()&0xffffffff)
+	}
+	return "server-" + hex.EncodeToString(raw[:])
 }

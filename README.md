@@ -150,10 +150,11 @@ go run ./cmd/server
 curl -s http://127.0.0.1:3000/api/health
 ```
 
-仅处理入站 spool 时可另起：
+默认单机一体模式（`*_WORKER_MODE=local`）下，单个 `cmd/server` 进程即可完成全部入站、刷新、核对与导出执行。如需按职责拆出独立 Worker（`inbound` / `refresh` / `review` / `export`）或使用 `docker compose --profile worker up -d`，详见 [可选独立 Worker 与部署指南](docs/worker-deployment.md)：
 
 ```bash
-go run ./cmd/worker
+# 示例：仅当在 Server 显式配置了对应 *_WORKER_MODE=external 后才需启动独立 Worker
+WORKER_ROLES=inbound go run ./cmd/worker
 ```
 
 ### 3. 前端（开发）
@@ -185,7 +186,7 @@ go build -o jovemail ./cmd/server
 | 路径 | 说明 |
 | --- | --- |
 | `cmd/server` | HTTP + 可选 all-in-one（含 spool 等） |
-| `cmd/worker` | 入站 spool 处理器 |
+| `cmd/worker` | 可选独立 Worker（按 `WORKER_ROLES` 消费 `inbound`/`refresh`/`review`/`export`，默认单机一体无需启动） |
 | `cmd/openapi-snapshot` | 输出 OpenAPI JSON |
 | `internal/http` | Gin 路由与 handlers（第一方 / 远程分文件） |
 | `internal/apispec` | OpenAPI + `/api/docs.md` 生成 |

@@ -22,13 +22,15 @@ COPY --from=web /app/web/dist ./internal/frontend/dist
 ARG VERSION=1.1.0
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -tags embed_frontend -trimpath -ldflags="-s -w -X jovemail/internal/version.Version=${VERSION} -X jovemail/internal/version.Commit=${COMMIT} -X jovemail/internal/version.BuildTime=${BUILD_TIME}" -o /out/jovemail ./cmd/server
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -tags embed_frontend -trimpath -ldflags="-s -w -X jovemail/internal/version.Version=${VERSION} -X jovemail/internal/version.Commit=${COMMIT} -X jovemail/internal/version.BuildTime=${BUILD_TIME}" -o /out/jovemail ./cmd/server && \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -trimpath -ldflags="-s -w -X jovemail/internal/version.Version=${VERSION} -X jovemail/internal/version.Commit=${COMMIT} -X jovemail/internal/version.BuildTime=${BUILD_TIME}" -o /out/jovemail-worker ./cmd/worker
 
 FROM alpine:3.21
 RUN adduser -D -u 10001 app
 WORKDIR /app
 COPY --from=api /out/jovemail /usr/local/bin/jovemail
-RUN mkdir -p /app/storage && chown -R app:app /app
+COPY --from=api /out/jovemail-worker /usr/local/bin/jovemail-worker
+RUN mkdir -p /app/storage /app/storage/mail /app/storage/exports && chown -R app:app /app
 USER app
 ENV HTTP_ADDR=:3000 \
     SMTP_ADDR=:2525 \

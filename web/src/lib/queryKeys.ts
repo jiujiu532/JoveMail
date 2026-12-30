@@ -54,6 +54,9 @@ export const queryKeys = {
       ['app-exports', userId ?? 'anon', params.resource ?? 'all', params.page, params.perPage] as const
   },
   admin: {
+    workersRoot: ['admin-workers'] as const,
+    workerStatus: (userId?: number | null, authzScope?: string) =>
+      ['admin-workers', 'status', userId ?? 'anon', authzScope ?? 'anon'] as const,
     tasksRoot: ['admin-tasks'] as const,
     tasksListRoot: (userId: number | null | undefined, authzScope: string) =>
       ['admin-tasks', 'list', userId ?? 'anon', authzScope] as const,

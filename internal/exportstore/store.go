@@ -19,18 +19,23 @@ const (
 	PurposeSnapshots = "snapshots"
 	PurposeArtifacts = "artifacts"
 
+	// StorageIdentityFilename 是存储在导出私有目录根目录的身份标识文件，
+	// 由唯一 Server 初始化并登记到数据库，供独立 Worker 启动时 fail-closed 核验挂载卷一致性。
+	StorageIdentityFilename = ".jovemail-storage-id"
+
 	tempFilePrefix = ".tmp-"
 	maxExtLength   = 24
 )
 
 var (
-	ErrStoreNil          = errors.New("exportstore: nil store")
-	ErrInvalidPurpose    = errors.New("exportstore: invalid purpose")
-	ErrInvalidKey        = errors.New("exportstore: invalid object key")
-	ErrInvalidExtension  = errors.New("exportstore: invalid extension")
-	ErrPathEscape        = errors.New("exportstore: path escape detected")
-	ErrMissingReferences = errors.New("exportstore: missing referenced key set")
-	ErrTempFileClosed    = errors.New("exportstore: temp file closed or committed")
+	ErrStoreNil               = errors.New("exportstore: nil store")
+	ErrInvalidPurpose         = errors.New("exportstore: invalid purpose")
+	ErrInvalidKey             = errors.New("exportstore: invalid object key")
+	ErrInvalidExtension       = errors.New("exportstore: invalid extension")
+	ErrPathEscape             = errors.New("exportstore: path escape detected")
+	ErrMissingReferences      = errors.New("exportstore: missing referenced key set")
+	ErrTempFileClosed         = errors.New("exportstore: temp file closed or committed")
+	errInvalidStorageIdentity = errors.New("exportstore: invalid storage identity content")
 )
 
 // Store 管理与邮件正文、前端静态资源严格隔离的导出私有存储目录。
@@ -426,4 +431,176 @@ func randomHex16() (string, error) {
 		return "", fmt.Errorf("exportstore random bytes: %w", err)
 	}
 	return hex.EncodeToString(raw[:]), nil
+}
+
+// EnsureStorageIdentity 幂等确保导出存储根目录存在合法的存储卷身份文件并返回其 ID。
+// 仅应由唯一 Server 在启动期调用；并发初始化时若最终文件已被抢先创建则回读既有合法值。
+func (s *Store) EnsureStorageIdentity() (string, error) {
+	if s == nil || strings.TrimSpace(s.Root) == "" {
+		return "", ErrStoreNil
+	}
+	if err := os.MkdirAll(s.Root, 0o750); err != nil {
+		return "", fmt.Errorf("exportstore mkdir root: %w", err)
+	}
+	root, err := os.OpenRoot(s.Root)
+	if err != nil {
+		return "", fmt.Errorf("exportstore open root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	existing, readErr := readStorageIdentity(root)
+	if readErr == nil {
+		return existing, nil
+	}
+	missing := errors.Is(readErr, os.ErrNotExist)
+	if !missing && !errors.Is(readErr, errInvalidStorageIdentity) {
+		return "", fmt.Errorf("exportstore read storage identity: %w", readErr)
+	}
+
+	id, err := randomHex16()
+	if err != nil {
+		return "", err
+	}
+	suffix, err := randomHex16()
+	if err != nil {
+		return "", err
+	}
+	tmpName := tempFilePrefix + "id-" + suffix
+	f, err := root.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("exportstore create storage identity temp: %w", err)
+	}
+	_, writeErr := f.Write([]byte(id + "\n"))
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	if writeErr != nil {
+		_ = root.Remove(tmpName)
+		return "", fmt.Errorf("exportstore write storage identity temp: %w", writeErr)
+	}
+	if syncErr != nil {
+		_ = root.Remove(tmpName)
+		return "", fmt.Errorf("exportstore sync storage identity temp: %w", syncErr)
+	}
+	if closeErr != nil {
+		_ = root.Remove(tmpName)
+		return "", fmt.Errorf("exportstore close storage identity temp: %w", closeErr)
+	}
+
+	if missing {
+		// 优先使用硬链接实现原子“不存在才发布”，并发抢先创建时回读既有合法值，杜绝互相覆盖。
+		if linkErr := root.Link(tmpName, StorageIdentityFilename); linkErr == nil {
+			_ = root.Remove(tmpName)
+			return id, nil
+		} else if errors.Is(linkErr, os.ErrExist) {
+			_ = root.Remove(tmpName)
+			reread, rereadErr := readStorageIdentity(root)
+			if rereadErr != nil {
+				return "", fmt.Errorf("exportstore reread storage identity after race: %w", rereadErr)
+			}
+			return reread, nil
+		}
+		if reread, rereadErr := readStorageIdentity(root); rereadErr == nil {
+			_ = root.Remove(tmpName)
+			return reread, nil
+		}
+	}
+
+	if renameErr := root.Rename(tmpName, StorageIdentityFilename); renameErr != nil {
+		_ = root.Remove(tmpName)
+		if reread, rereadErr := readStorageIdentity(root); rereadErr == nil {
+			return reread, nil
+		}
+		return "", fmt.Errorf("exportstore publish storage identity: %w", renameErr)
+	}
+	return id, nil
+}
+
+// VerifyStorageIdentity 严格以 fail-closed 方式核验导出存储卷身份文件与数据库登记值完全一致。
+func (s *Store) VerifyStorageIdentity(expectedID string) error {
+	if s == nil || strings.TrimSpace(s.Root) == "" {
+		return ErrStoreNil
+	}
+	expected := strings.TrimSpace(expectedID)
+	if !isValidStorageIdentity(expected) {
+		return fmt.Errorf("exportstore expected storage identity is empty or invalid")
+	}
+	root, err := os.OpenRoot(s.Root)
+	if err != nil {
+		return fmt.Errorf("exportstore open root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	actual, err := readStorageIdentity(root)
+	if err != nil {
+		return fmt.Errorf("exportstore verify storage identity: %w", err)
+	}
+	if actual != expected {
+		return fmt.Errorf("exportstore storage identity mismatch: mount does not match server volume")
+	}
+	return nil
+}
+
+// ProbeWritable 通过在存储根目录内独占创建 1 字节临时探针、Sync、Close 后删除，核验真实写权限。
+func (s *Store) ProbeWritable() error {
+	if s == nil || strings.TrimSpace(s.Root) == "" {
+		return ErrStoreNil
+	}
+	root, err := os.OpenRoot(s.Root)
+	if err != nil {
+		return fmt.Errorf("exportstore open root for probe: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	suffix, err := randomHex16()
+	if err != nil {
+		return err
+	}
+	probeName := tempFilePrefix + "probe-" + suffix
+	f, err := root.OpenFile(probeName, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("exportstore probe create: %w", err)
+	}
+	_, writeErr := f.Write([]byte("1"))
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	removeErr := root.Remove(probeName)
+	if writeErr != nil {
+		return fmt.Errorf("exportstore probe write: %w", writeErr)
+	}
+	if syncErr != nil {
+		return fmt.Errorf("exportstore probe sync: %w", syncErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("exportstore probe close: %w", closeErr)
+	}
+	if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+		return fmt.Errorf("exportstore probe cleanup: %w", removeErr)
+	}
+	return nil
+}
+
+func readStorageIdentity(root *os.Root) (string, error) {
+	data, err := root.ReadFile(StorageIdentityFilename)
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(data))
+	if !isValidStorageIdentity(id) {
+		return "", errInvalidStorageIdentity
+	}
+	return id, nil
+}
+
+func isValidStorageIdentity(id string) bool {
+	if len(id) < 16 || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		b := id[i]
+		valid := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+		if !valid {
+			return false
+		}
+	}
+	return true
 }

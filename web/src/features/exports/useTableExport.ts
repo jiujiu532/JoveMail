@@ -202,22 +202,29 @@ export function useTableExport({
         const tasksPath = result.accepted.task_ref
           ? `${baseTasksPath}?task_ref=${encodeURIComponent(result.accepted.task_ref)}`
           : baseTasksPath;
-        toast.success(copy.toasts.asyncAcceptedTitle, {
-          description: copy.toasts.asyncAcceptedDescription(result.accepted.row_count),
-          duration: 8000,
-          action: {
-            label: copy.toasts.viewHistoryAction,
-            onClick: () => {
-              setHistoryOpen(true);
+        // 拆出导出职责且节点暂离线时，受理快照已锁定，仅提示等待节点恢复后自动开始（不暴露拓扑）
+        const isWaitingWorker = result.accepted.status === 'waiting_worker';
+        toast.success(
+          isWaitingWorker ? copy.toasts.asyncWaitingWorkerTitle : copy.toasts.asyncAcceptedTitle,
+          {
+            description: isWaitingWorker
+              ? copy.toasts.asyncWaitingWorkerDescription(result.accepted.row_count)
+              : copy.toasts.asyncAcceptedDescription(result.accepted.row_count),
+            duration: 8000,
+            action: {
+              label: copy.toasts.viewHistoryAction,
+              onClick: () => {
+                setHistoryOpen(true);
+              },
             },
-          },
-          cancel: {
-            label: copy.toasts.goToTasksAction,
-            onClick: () => {
-              navigateTasks(tasksPath);
+            cancel: {
+              label: copy.toasts.goToTasksAction,
+              onClick: () => {
+                navigateTasks(tasksPath);
+              },
             },
-          },
-        });
+          }
+        );
       } catch (error) {
         if (isClientVersionMismatchError(error)) {
           toast.error(error.message);

@@ -27,6 +27,75 @@ func RunMigrations(db *gorm.DB) error {
 	return runMigrations(db, migrationFiles.FS)
 }
 
+// ExpectedSchemaVersion 返回当前二进制内置迁移脚本的最高版本号（只读，不修改数据库）。
+func ExpectedSchemaVersion(db *gorm.DB) (uint64, error) {
+	if db == nil {
+		return 0, errors.New("database is nil")
+	}
+	dialect := migrationDialect(db)
+	migrations, err := readMigrations(migrationFiles.FS, dialect)
+	if err != nil {
+		return 0, err
+	}
+	if len(migrations) == 0 {
+		return 0, nil
+	}
+	return migrations[len(migrations)-1].Version, nil
+}
+
+// CheckSchemaReady 以严格只读方式核对数据库已应用迁移版本与当前二进制嵌入版本是否完全一致。
+// 独立 Worker 启动时必须调用本函数且绝不执行 AutoMigrate；缺版本、超前版本或未初始化一律 fail-closed 报错。
+func CheckSchemaReady(db *gorm.DB) (uint64, error) {
+	return checkSchemaReady(db, migrationFiles.FS)
+}
+
+func checkSchemaReady(db *gorm.DB, migrationFS fs.FS) (uint64, error) {
+	if db == nil {
+		return 0, errors.New("database is nil")
+	}
+	session := db.Session(&gorm.Session{NewDB: true})
+	dialect := migrationDialect(session)
+	migrations, err := readMigrations(migrationFS, dialect)
+	if err != nil {
+		return 0, err
+	}
+	if !session.Migrator().HasTable("schema_migrations") {
+		return 0, errors.New("schema_migrations table is missing; start server to run migrations first")
+	}
+	applied, err := appliedMigrationVersions(session)
+	if err != nil {
+		return 0, fmt.Errorf("read schema_migrations: %w", err)
+	}
+
+	expectedSet := make(map[uint64]bool, len(migrations))
+	var maxExpected uint64
+	var missing []uint64
+	for _, m := range migrations {
+		expectedSet[m.Version] = true
+		if m.Version > maxExpected {
+			maxExpected = m.Version
+		}
+		if !applied[m.Version] {
+			missing = append(missing, m.Version)
+		}
+	}
+	if len(missing) > 0 {
+		return 0, fmt.Errorf("database schema is behind worker binary (missing migrations: %v); upgrade or start server first", missing)
+	}
+
+	var unknown []uint64
+	for version := range applied {
+		if !expectedSet[version] {
+			unknown = append(unknown, version)
+		}
+	}
+	if len(unknown) > 0 {
+		sort.Slice(unknown, func(i, j int) bool { return unknown[i] < unknown[j] })
+		return 0, fmt.Errorf("database schema is ahead of worker binary (unknown migrations: %v); upgrade worker binary", unknown)
+	}
+	return maxExpected, nil
+}
+
 func runMigrations(db *gorm.DB, migrationFS fs.FS) error {
 	dialect := migrationDialect(db)
 	migrations, err := readMigrations(migrationFS, dialect)

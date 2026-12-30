@@ -95,6 +95,9 @@ export const ADMIN_QUERY_PERMISSION_MAP: Readonly<Record<string, AdminQueryAcces
   'admin-quota-settings': { kind: 'root' },
   'admin-global-policies': { kind: 'root' },
 
+  // 独立 Worker 运行态告警 (root)
+  'admin-workers': { kind: 'root' },
+
   // 站点任务与管理通用导出 (business-union / exports-union)
   'admin-tasks': { kind: 'business-union' },
   'admin-exports': { kind: 'exports-union' },

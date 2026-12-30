@@ -150,10 +150,11 @@ go run ./cmd/server
 curl -s http://127.0.0.1:3000/api/health
 ```
 
-Inbound spool only (optional separate process):
+In the default single-node all-in-one mode (`*_WORKER_MODE=local`), `cmd/server` handles inbound, refresh, batch review, and export in-process with zero extra services. To split any of the four roles (`inbound` / `refresh` / `review` / `export`) into standalone workers or run `docker compose --profile worker up -d`, see [Worker Deployment Guide (中文)](docs/worker-deployment.md):
 
 ```bash
-go run ./cmd/worker
+# Only needed after setting the matching *_WORKER_MODE=external on the single server
+WORKER_ROLES=inbound go run ./cmd/worker
 ```
 
 ### 3. Frontend (dev)
@@ -185,7 +186,7 @@ The server loads `web/dist` by default. To embed the frontend, copy the contents
 | Path | Role |
 | --- | --- |
 | `cmd/server` | HTTP + optional all-in-one (including spool) |
-| `cmd/worker` | Inbound spool processor |
+| `cmd/worker` | Optional standalone worker (`inbound`/`refresh`/`review`/`export` via `WORKER_ROLES`; unused in default all-in-one mode) |
 | `cmd/openapi-snapshot` | Emits OpenAPI JSON |
 | `internal/http` | Gin routes and handlers (first-party / remote split) |
 | `internal/apispec` | OpenAPI + `/api/docs.md` generators |

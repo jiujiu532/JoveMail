@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	appdb "jovemail/internal/db"
@@ -39,17 +41,49 @@ type Processor struct {
 	MaxMessageBytes    int64
 	MaxAttachmentBytes int64
 	WorkerID           string
+	// CheckEpoch 在领单前及物化提交前快速校验职责配置代次；返回 false 时立即跳过领单或放弃提交。
+	CheckEpoch func() bool
+	// CheckEpochTx 在领单与物化写事务内原子校验职责配置代次；返回 false 或报错一律中止回滚，
+	// 消除外部 Worker 心跳周期空窗内的旧写与抢单风险。
+	CheckEpochTx func(tx *gorm.DB) (bool, error)
+	// OnMessage 在邮件物化事务提交成功且推送本地 Hub 后调用（绝不在事务内或持锁调用），
+	// 供独立 inbound Worker 写入跨进程事件发件箱。
+	OnMessage func(recipient string, ev events.MessageEvent)
+
+	mu         sync.Mutex
+	draining   atomic.Bool
+	loopCancel context.CancelFunc
+	inFlight   sync.WaitGroup
 }
 
 func (p *Processor) Start(ctx context.Context) {
+	if p == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if p.WorkerID == "" {
 		p.WorkerID = "spool-" + uuid.NewString()[:8]
 	}
+	loopCtx, cancelLoop := context.WithCancel(ctx)
+	// 在途物化事务不受外层循环停止信号直接打断，配合 Drain 平滑收尾。
+	workCtx := context.WithoutCancel(ctx)
+	p.mu.Lock()
+	p.loopCancel = cancelLoop
+	p.mu.Unlock()
+	defer func() {
+		cancelLoop()
+		p.mu.Lock()
+		p.loopCancel = nil
+		p.mu.Unlock()
+	}()
+
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
-		for {
-			processed, err := p.ProcessOne(ctx)
+		for !p.draining.Load() && loopCtx.Err() == nil {
+			processed, err := p.ProcessOne(workCtx)
 			if err != nil {
 				slog.Warn("spool process failed", "error", err)
 				break
@@ -58,17 +92,114 @@ func (p *Processor) Start(ctx context.Context) {
 				break
 			}
 		}
+		if p.draining.Load() || loopCtx.Err() != nil {
+			return
+		}
 		select {
-		case <-ctx.Done():
+		case <-loopCtx.Done():
 			return
 		case <-ticker.C:
 		}
 	}
 }
 
-const claimLease = 2 * time.Minute
+// Drain 设置排空停止标记阻止继续领取新入站任务，并在 ctx 截止前等待当前在途 ProcessOne 完成。
+func (p *Processor) Drain(ctx context.Context) error {
+	if p == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	p.mu.Lock()
+	p.draining.Store(true)
+	cancelLoop := p.loopCancel
+	p.mu.Unlock()
+	if cancelLoop != nil {
+		cancelLoop()
+	}
 
-var errClaimLost = errors.New("spool claim expired or replaced")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.inFlight.Wait()
+	}()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+const (
+	claimLease            = 2 * time.Minute
+	maxSQLiteClaimRetries = 5
+)
+
+var (
+	errClaimLost        = errors.New("spool claim expired or replaced")
+	errClaimContention  = errors.New("spool claim contention")
+	errEpochStale       = errors.New("spool worker role epoch stale")
+	errEpochCheckFailed = errors.New("spool worker role epoch check failed")
+)
+
+func (p *Processor) verifyEpochTx(tx *gorm.DB) error {
+	if p == nil || p.CheckEpochTx == nil {
+		return nil
+	}
+	ok, err := p.CheckEpochTx(tx)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errEpochCheckFailed, err)
+	}
+	if !ok {
+		return errEpochStale
+	}
+	return nil
+}
+
+func (p *Processor) finishClaimChecked(db *gorm.DB, item *models.InboundSpoolItem, changes map[string]any) error {
+	if p != nil && p.CheckEpoch != nil && !p.CheckEpoch() {
+		return errClaimLost
+	}
+	if p == nil || p.CheckEpochTx == nil {
+		return finishClaim(db, item, changes)
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := p.verifyEpochTx(tx); err != nil {
+			if errors.Is(err, errEpochStale) {
+				return errClaimLost
+			}
+			return err
+		}
+		return finishClaim(tx, item, changes)
+	})
+}
+
+func (p *Processor) failItemChecked(db *gorm.DB, item *models.InboundSpoolItem, cause error) error {
+	status := models.SpoolStatusFailed
+	var next *time.Time
+	if item.MaxAttempts <= 0 || item.AttemptCount < item.MaxAttempts {
+		status = models.SpoolStatusPending
+		retryAt := db.NowFunc().Add(time.Duration(item.AttemptCount) * time.Minute)
+		next = &retryAt
+	}
+	return p.finishClaimChecked(db, item, map[string]any{
+		"status": status, "last_error": cause.Error(), "next_attempt_at": next,
+	})
+}
+
+func isSQLiteBusyErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "database is locked") ||
+		strings.Contains(lower, "database table is locked") ||
+		strings.Contains(lower, "sqlite_busy") ||
+		strings.Contains(lower, "database is deadlocked")
+}
 
 func claimable(tx *gorm.DB, now time.Time) *gorm.DB {
 	return tx.Where(
@@ -80,67 +211,131 @@ func claimable(tx *gorm.DB, now time.Time) *gorm.DB {
 }
 
 func (p *Processor) ProcessOne(ctx context.Context) (bool, error) {
-	if p.DB == nil || p.Store == nil {
+	if p == nil || p.DB == nil || p.Store == nil {
 		return false, fmt.Errorf("spool processor not configured")
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+
+	p.mu.Lock()
+	if p.draining.Load() {
+		p.mu.Unlock()
+		return false, nil
+	}
+	p.inFlight.Add(1)
+	p.mu.Unlock()
+	defer p.inFlight.Done()
+
+	if p.CheckEpoch != nil && !p.CheckEpoch() {
+		return false, nil
+	}
+
 	workerID := p.WorkerID
 	if workerID == "" {
 		workerID = "spool-" + uuid.NewString()[:8]
 	}
 	db := DeliveryDB(p.DB.WithContext(ctx))
+	isPostgres := db.Dialector != nil && strings.EqualFold(db.Name(), "postgres")
+	_, inOuterTx := db.Statement.ConnPool.(gorm.TxCommitter)
+	maxAttempts := 1
+	if !isPostgres && !inOuterTx {
+		maxAttempts = maxSQLiteClaimRetries + 1
+	}
+
 	var item models.InboundSpoolItem
-	err := db.Transaction(func(tx *gorm.DB) error {
-		now := tx.NowFunc()
-		if err := claimable(tx, now).Order("id asc").First(&item).Error; err != nil {
-			return err
+	var err error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
 		}
-		// 每次领取都递增次数，防止同名 Worker 重领后旧任务仍能写回。
-		result := claimable(tx.Model(&models.InboundSpoolItem{}), now).
-			Where("id = ?", item.ID).
-			Updates(map[string]any{
-				"status":        models.SpoolStatusProcessing,
-				"attempt_count": gorm.Expr("attempt_count + 1"),
-				"locked_at":     now,
-				"locked_by":     workerID,
-			})
-		if result.Error != nil {
-			return result.Error
+		if p.draining.Load() || (p.CheckEpoch != nil && !p.CheckEpoch()) {
+			return false, nil
 		}
-		if result.RowsAffected != 1 {
-			return gorm.ErrRecordNotFound
+		item = models.InboundSpoolItem{}
+		err = db.Transaction(func(tx *gorm.DB) error {
+			if err := p.verifyEpochTx(tx); err != nil {
+				return err
+			}
+			now := tx.NowFunc()
+			q := claimable(tx, now).Order("id asc")
+			if tx.Dialector != nil && strings.EqualFold(tx.Name(), "postgres") {
+				q = q.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
+			}
+			if err := q.First(&item).Error; err != nil {
+				return err
+			}
+			// 每次领取都递增次数，防止同名 Worker 重领后旧任务仍能写回。
+			result := claimable(tx.Model(&models.InboundSpoolItem{}), now).
+				Where("id = ?", item.ID).
+				Updates(map[string]any{
+					"status":        models.SpoolStatusProcessing,
+					"attempt_count": gorm.Expr("attempt_count + 1"),
+					"locked_at":     now,
+					"locked_by":     workerID,
+				})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return errClaimContention
+			}
+			return tx.First(&item, item.ID).Error
+		})
+		if err == nil || errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, errEpochStale) {
+			break
 		}
-		return tx.First(&item, item.ID).Error
-	})
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, errClaimContention) {
+			if attempt == maxAttempts-1 {
+				return false, nil
+			}
+			continue
+		}
+		if isPostgres || inOuterTx || !isSQLiteBusyErr(err) || attempt == maxAttempts-1 {
+			break
+		}
+		backoff := time.Duration(attempt+1) * 20 * time.Millisecond
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, errClaimContention) || errors.Is(err, errEpochStale) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
 
-	if err := p.materialize(db, &item); err != nil {
-		if errors.Is(err, errClaimLost) {
+	if err := p.materialize(ctx, db, &item); err != nil {
+		if errors.Is(err, errClaimLost) || errors.Is(err, errEpochCheckFailed) {
 			return true, err
 		}
 		if errors.Is(err, errRecipientPaused) {
 			// 停用期间只等恢复或原保留期截止，既不空转也不消耗失败重试名额。
-			return true, finishClaim(db, &item, map[string]any{
+			return true, p.finishClaimChecked(db, &item, map[string]any{
 				"status": models.SpoolStatusPending, "last_error": errRecipientPaused.Error(), "next_attempt_at": item.NextAttemptAt,
 				"max_attempts": gorm.Expr("CASE WHEN max_attempts > 0 THEN max_attempts + 1 ELSE max_attempts END"),
 			})
 		}
 		if errors.Is(err, errRecipientGone) {
 			// 物化事务已回滚。仅结束本次作业，不重试、不产生投递事件。
-			return true, finishClaim(db, &item, map[string]any{
+			return true, p.finishClaimChecked(db, &item, map[string]any{
 				"status": models.SpoolStatusCompleted, "last_error": "", "next_attempt_at": nil,
 			})
 		}
-		return true, errors.Join(err, failItem(db, &item, err))
+		return true, errors.Join(err, p.failItemChecked(db, &item, err))
 	}
 	return true, nil
 }
 
-func (p *Processor) materialize(db *gorm.DB, item *models.InboundSpoolItem) error {
+func (p *Processor) materialize(ctx context.Context, db *gorm.DB, item *models.InboundSpoolItem) error {
 	retention := item.Retention
 	if retention <= 0 {
 		retention = p.Retention
@@ -229,75 +424,119 @@ func (p *Processor) materialize(db *gorm.DB, item *models.InboundSpoolItem) erro
 		msg.FromAddress = "unknown@localhost"
 	}
 
-	err = db.Transaction(func(tx *gorm.DB) error {
-		// 文件读写期间可能已被重领。先锁定本次作业，避免旧处理器进入投递回调。
-		var claim models.InboundSpoolItem
-		err := activeClaim(tx, item).Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Take(&claim).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	// 进入物化提交事务前在事务外复核配置代次，防止回退一体后旧外部节点提交迟到结果，同时避免 SQLite 单连接池在事务内自锁。
+	isPostgres := db.Dialector != nil && strings.EqualFold(db.Name(), "postgres")
+	_, inOuterTx := db.Statement.ConnPool.(gorm.TxCommitter)
+	maxCommitAttempts := 1
+	if !isPostgres && !inOuterTx {
+		maxCommitAttempts = maxSQLiteClaimRetries + 1
+	}
+
+	for attempt := 0; attempt < maxCommitAttempts; attempt++ {
+		if p.CheckEpoch != nil && !p.CheckEpoch() {
 			return errClaimLost
 		}
-		if err != nil {
-			return err
-		}
-		root, err := LockRecipient(tx, item)
-		if err != nil {
-			return err
-		}
-		msg.RootDomain = root
-		msg.ExpiresAt = policy.ExpiresAt(base, item.MailboxExpiresAt).UTC()
-		if err := checkDeadline(item, msg.ExpiresAt, tx.NowFunc()); err != nil {
-			return err
-		}
-		if err := tx.Create(&msg).Error; err != nil {
-			return err
-		}
-		// SMTP 入队时已有接收证据，直接入队的作业在物化时补齐，不能覆盖更早的接收记录。
-		evidence := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "message_id"}}, DoNothing: true})
-		if err := models.RecordDeliveryEvidence(evidence, msg); err != nil {
-			return err
-		}
-		cal, calErr := appdb.ResolveSiteCalendarOrLegacy(tx, p.Calendar)
-		if calErr != nil {
-			return calErr
-		}
-		if err := appdb.IncrementMessageDailyStat(tx, cal, msg.CreatedAt, 1); err != nil {
-			return err
-		}
-		if err := createAttachments(tx, msg.ID, parsed.Attachments, storageKeys); err != nil {
-			return err
-		}
-		if err := runExtractors(tx, msg); err != nil {
-			slog.Warn("extractor failed", "message_id", msg.ID, "error", err)
-		}
-		if p.EnqueueWebhook != nil {
-			if err := checkDeadline(item, msg.ExpiresAt, tx.NowFunc()); err != nil {
+		attemptItem := *item
+		attemptMsg := msg
+		err = db.Transaction(func(tx *gorm.DB) error {
+			// 在物化提交事务内原子复核配置代次，消除外部 Worker 心跳周期空窗内的迟到提交。
+			if epochErr := p.verifyEpochTx(tx); epochErr != nil {
+				if errors.Is(epochErr, errEpochStale) {
+					return errClaimLost
+				}
+				return epochErr
+			}
+			// 文件读写期间可能已被重领。先锁定本次作业，避免旧处理器进入投递回调。
+			var claim models.InboundSpoolItem
+			err := activeClaim(tx, &attemptItem).Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Take(&claim).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errClaimLost
+			}
+			if err != nil {
 				return err
 			}
-			if err := p.EnqueueWebhook(tx, msg); err != nil {
+			root, err := LockRecipient(tx, &attemptItem)
+			if err != nil {
 				return err
 			}
+			attemptMsg.RootDomain = root
+			attemptMsg.ExpiresAt = policy.ExpiresAt(base, attemptItem.MailboxExpiresAt).UTC()
+			if err := checkDeadline(&attemptItem, attemptMsg.ExpiresAt, tx.NowFunc()); err != nil {
+				return err
+			}
+			if err := tx.Create(&attemptMsg).Error; err != nil {
+				return err
+			}
+			// SMTP 入队时已有接收证据，直接入队的作业在物化时补齐，不能覆盖更早的接收记录。
+			evidence := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "message_id"}}, DoNothing: true})
+			if err := models.RecordDeliveryEvidence(evidence, attemptMsg); err != nil {
+				return err
+			}
+			cal, calErr := appdb.ResolveSiteCalendarOrLegacy(tx, p.Calendar)
+			if calErr != nil {
+				return calErr
+			}
+			if err := appdb.IncrementMessageDailyStat(tx, cal, attemptMsg.CreatedAt, 1); err != nil {
+				return err
+			}
+			if err := createAttachments(tx, attemptMsg.ID, parsed.Attachments, storageKeys); err != nil {
+				return err
+			}
+			if err := runExtractors(tx, attemptMsg); err != nil {
+				slog.Warn("extractor failed", "message_id", attemptMsg.ID, "error", err)
+			}
+			if p.EnqueueWebhook != nil {
+				if err := checkDeadline(&attemptItem, attemptMsg.ExpiresAt, tx.NowFunc()); err != nil {
+					return err
+				}
+				if err := p.EnqueueWebhook(tx, attemptMsg); err != nil {
+					return err
+				}
+			}
+			// 最后一次条件更新失去租约或写入期间到期时，连同 Webhook 一起回滚。
+			if err := finishClaim(tx, &attemptItem, map[string]any{
+				"status": models.SpoolStatusCompleted, "message_id": attemptMsg.ID,
+				"last_error": "", "next_attempt_at": nil,
+			}); err != nil {
+				return err
+			}
+			return checkDeadline(&attemptItem, attemptMsg.ExpiresAt, tx.NowFunc())
+		})
+		if err == nil {
+			*item = attemptItem
+			msg = attemptMsg
+			break
 		}
-		// 最后一次条件更新失去租约或写入期间到期时，连同 Webhook 一起回滚。
-		if err := finishClaim(tx, item, map[string]any{
-			"status": models.SpoolStatusCompleted, "message_id": msg.ID,
-			"last_error": "", "next_attempt_at": nil,
-		}); err != nil {
-			return err
+		if isPostgres || inOuterTx || !isSQLiteBusyErr(err) || attempt == maxCommitAttempts-1 {
+			break
 		}
-		return checkDeadline(item, msg.ExpiresAt, tx.NowFunc())
-	})
+		backoff := time.Duration(attempt+1) * 20 * time.Millisecond
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 	if err != nil {
 		return err
 	}
-	// 仅提交后提示本进程的订阅者，独立 Worker 的结果通过持久化列表补读。
-	if p.Hub != nil && checkDeadline(item, msg.ExpiresAt, db.NowFunc()) == nil {
-		p.Hub.Publish(msg.Recipient, events.MessageEvent{
+	// 仅提交后提示本进程的订阅者，并触发跨进程事件桥接回调（绝不在事务内或持锁调用）。
+	if checkDeadline(item, msg.ExpiresAt, db.NowFunc()) == nil {
+		ev := events.MessageEvent{
 			ID:        msg.ID,
 			Recipient: msg.Recipient,
 			Subject:   msg.Subject,
 			From:      msg.FromAddress,
 			CreatedAt: msg.CreatedAt.Format(time.RFC3339),
-		})
+		}
+		if p.Hub != nil {
+			p.Hub.Publish(msg.Recipient, ev)
+		}
+		if p.OnMessage != nil {
+			p.OnMessage(msg.Recipient, ev)
+		}
 	}
 	return nil
 }
@@ -330,19 +569,6 @@ func finishClaim(tx *gorm.DB, item *models.InboundSpoolItem, changes map[string]
 		return errClaimLost
 	}
 	return nil
-}
-
-func failItem(db *gorm.DB, item *models.InboundSpoolItem, cause error) error {
-	status := models.SpoolStatusFailed
-	var next *time.Time
-	if item.MaxAttempts <= 0 || item.AttemptCount < item.MaxAttempts {
-		status = models.SpoolStatusPending
-		retryAt := db.NowFunc().Add(time.Duration(item.AttemptCount) * time.Minute)
-		next = &retryAt
-	}
-	return finishClaim(db, item, map[string]any{
-		"status": status, "last_error": cause.Error(), "next_attempt_at": next,
-	})
 }
 
 func createAttachments(tx *gorm.DB, messageID string, parsed []mailparser.ParsedAttachment, storageKeys map[int]string) error {

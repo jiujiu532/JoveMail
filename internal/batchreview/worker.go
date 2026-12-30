@@ -4,11 +4,46 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
-	"gorm.io/gorm"
+	appdb "jovemail/internal/db"
 	"jovemail/internal/models"
+
+	"gorm.io/gorm"
 )
+
+// DefaultLeaseTTL 为 review 扫描职责的角色级选主租约默认时长。
+const DefaultLeaseTTL = 15 * time.Second
+
+type reviewRuntime struct {
+	mu         sync.Mutex
+	draining   atomic.Bool
+	loopCancel context.CancelFunc
+	inFlight   sync.WaitGroup
+	leaseHeld  bool
+	leaseFence int64
+}
+
+var reviewRuntimeInitMu sync.Mutex
+
+func (s *Service) ensureRuntime() *reviewRuntime {
+	reviewRuntimeInitMu.Lock()
+	defer reviewRuntimeInitMu.Unlock()
+	if s.runtime == nil {
+		s.runtime = &reviewRuntime{}
+	}
+	return s.runtime
+}
+
+func (s Service) nowUTC() time.Time {
+	if s.DB != nil && s.DB.Config != nil && s.DB.NowFunc != nil {
+		return s.DB.NowFunc().UTC()
+	}
+	return time.Now().UTC()
+}
 
 func active(status string) bool { return status == "running" || status == "checking" }
 
@@ -216,37 +251,198 @@ func (s Service) Refresh(owner, id uint, now time.Time) error {
 	})
 }
 
+// RunOnce 执行一次批量核对活动任务全扫；
+// 当启用 UseRoleLease 时先尝试获取/续期 review 角色选主租约，未获租约（被活节点持有或配置代次已回退）
+// 直接返回 (false, nil) 跳过全扫。底层仍保留 BatchTask.Revision 乐观锁防止旧写覆盖。
+func (s *Service) RunOnce(ctx context.Context) (bool, error) {
+	if s == nil || s.DB == nil {
+		return false, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+
+	rt := s.ensureRuntime()
+	rt.mu.Lock()
+	if rt.draining.Load() {
+		rt.mu.Unlock()
+		return false, nil
+	}
+	rt.inFlight.Add(1)
+	rt.mu.Unlock()
+	defer rt.inFlight.Done()
+
+	acquireLease := func() (bool, error) {
+		ttl := s.LeaseTTL
+		if ttl <= 0 {
+			ttl = DefaultLeaseTTL
+		}
+		fence, acquired, err := appdb.TryAcquireWorkerRoleLease(
+			s.DB.WithContext(ctx),
+			models.WorkerRoleReview,
+			s.InstanceID,
+			s.RoleMode,
+			s.RoleEpoch,
+			ttl,
+			s.nowUTC(),
+		)
+		if err != nil {
+			return false, err
+		}
+		if !acquired {
+			rt.mu.Lock()
+			rt.leaseHeld = false
+			rt.mu.Unlock()
+			return false, nil
+		}
+		rt.mu.Lock()
+		rt.leaseHeld = true
+		rt.leaseFence = fence
+		rt.mu.Unlock()
+		return true, nil
+	}
+
+	if s.UseRoleLease {
+		acquired, err := acquireLease()
+		if err != nil || !acquired {
+			return false, err
+		}
+	}
+
+	scanSvc := *s
+	scanSvc.DB = s.DB.WithContext(ctx)
+	var cursor uint
+	scanned := false
+	for ctx.Err() == nil && !rt.draining.Load() {
+		if cursor > 0 && s.UseRoleLease {
+			acquired, err := acquireLease()
+			if err != nil {
+				return scanned, err
+			}
+			if !acquired {
+				return scanned, nil
+			}
+		}
+		var tasks []models.BatchTask
+		err := scanSvc.DB.Select("id,owner_id").
+			Where("status IN ? AND id > ?", []string{"running", "checking"}, cursor).
+			Order("id").
+			Limit(pageSize).
+			Find(&tasks).Error
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("batch tasks unavailable")
+			}
+			return scanned, err
+		}
+		for _, t := range tasks {
+			if ctx.Err() != nil || rt.draining.Load() {
+				return scanned, ctx.Err()
+			}
+			cursor = t.ID
+			scanned = true
+			if err := scanSvc.Refresh(t.OwnerID, t.ID, scanSvc.nowUTC()); err != nil &&
+				!errors.Is(err, ErrConflict) &&
+				!errors.Is(err, gorm.ErrRecordNotFound) &&
+				ctx.Err() == nil {
+				slog.Warn("batch task refresh deferred", "task_id", t.ID)
+			}
+		}
+		if len(tasks) < pageSize {
+			break
+		}
+	}
+	if s.UseRoleLease {
+		return true, nil
+	}
+	return scanned, nil
+}
+
+// Drain 停止新的扫描轮次，等待当前在途 RunOnce 完成，并在启用角色租约时立即释放选主租约加速备用节点接管。
+func (s *Service) Drain(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rt := s.ensureRuntime()
+	rt.mu.Lock()
+	rt.draining.Store(true)
+	cancelLoop := rt.loopCancel
+	rt.mu.Unlock()
+	if cancelLoop != nil {
+		cancelLoop()
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		rt.inFlight.Wait()
+	}()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+
+	if s.UseRoleLease && s.DB != nil && strings.TrimSpace(s.InstanceID) != "" {
+		rt.mu.Lock()
+		held := rt.leaseHeld
+		fence := rt.leaseFence
+		rt.leaseHeld = false
+		rt.mu.Unlock()
+		if held {
+			if err := appdb.ReleaseWorkerRoleLease(s.DB.WithContext(ctx), models.WorkerRoleReview, s.InstanceID, fence, s.nowUTC()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // 全站共用后台循环，按主键推进；单个任务故障不阻塞后面的任务。
-func (s Service) Run(ctx context.Context) {
-	s.DB = s.DB.WithContext(ctx)
+// 使用指针接收者确保未通过 NewService 预初始化的 &Service{} 也能在 Run 与 Drain 间共享运行态与租约句柄。
+func (s *Service) Run(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rt := s.ensureRuntime()
+	loopCtx, cancelLoop := context.WithCancel(ctx)
+	// 在途一轮扫描不因排空取消循环而被强行掐断，配合 Drain 等待当前批次平稳收尾。
+	workCtx := context.WithoutCancel(ctx)
+
+	rt.mu.Lock()
+	rt.loopCancel = cancelLoop
+	rt.mu.Unlock()
+	defer func() {
+		cancelLoop()
+		rt.mu.Lock()
+		rt.loopCancel = nil
+		rt.mu.Unlock()
+	}()
+
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	for {
-		var cursor uint
-		for ctx.Err() == nil {
-			var tasks []models.BatchTask
-			err := s.DB.Select("id,owner_id").Where("status IN ? AND id > ?", []string{"running", "checking"}, cursor).Order("id").Limit(pageSize).Find(&tasks).Error
-			if err != nil {
-				if ctx.Err() == nil {
-					slog.Warn("batch tasks unavailable")
-				}
-				break
-			}
-			for _, t := range tasks {
-				if ctx.Err() != nil {
-					return
-				}
-				cursor = t.ID
-				if err := s.Refresh(t.OwnerID, t.ID, time.Now().UTC()); err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, gorm.ErrRecordNotFound) && ctx.Err() == nil {
-					slog.Warn("batch task refresh deferred", "task_id", t.ID)
-				}
-			}
-			if len(tasks) < pageSize {
-				break
-			}
+		if loopCtx.Err() != nil || rt.draining.Load() {
+			return
+		}
+		if _, err := s.RunOnce(workCtx); err != nil && loopCtx.Err() == nil && !rt.draining.Load() {
+			slog.Warn("batch tasks unavailable")
+		}
+		if loopCtx.Err() != nil || rt.draining.Load() {
+			return
 		}
 		select {
-		case <-ctx.Done():
+		case <-loopCtx.Done():
 			return
 		case <-ticker.C:
 		}

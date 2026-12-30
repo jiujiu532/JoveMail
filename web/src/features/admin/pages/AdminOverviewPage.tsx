@@ -9,7 +9,7 @@ import { navigateViaRouter } from '../../../lib/routerBridge';
 import type { DomainCheckRun } from '../../../types';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { DashboardOverview } from '../components/DashboardOverview';
-import { hasAdminPermission } from '../permissions';
+import { hasAdminPermission, isSiteRoot } from '../permissions';
 import { fetchDomainCheckRuns, fetchDomainCheckSettings } from '../services/adminService';
 import { configRisks } from '../utils/adminFormatting';
 import {
@@ -22,6 +22,7 @@ export function AdminOverviewPage() {
   const text = useText();
   const queryClient = useQueryClient();
   const sessionUser = useSessionUser();
+  const isRoot = isSiteRoot(sessionUser);
   const canViewDomains = hasAdminPermission(sessionUser, 'domains');
   const [dateRange, setDateRange] = useState<DateRangeValue>(() => createPresetDateRange(30));
   const stats = useAdminStatsQuery();
@@ -67,6 +68,9 @@ export function AdminOverviewPage() {
     if (canViewDomains) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.admin.domainCheckSettings });
       void queryClient.invalidateQueries({ queryKey: queryKeys.admin.domainCheckRunsRoot });
+    }
+    if (isRoot) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.admin.workersRoot });
     }
   };
 

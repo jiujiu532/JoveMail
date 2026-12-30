@@ -64,7 +64,13 @@ type Config struct {
 	DisablePendingDomainDataProtection bool
 	MailStorageRoot                    string
 	ExportStorageRoot                  string
+	InboundWorkerMode                  string
+	RefreshWorkerMode                  string
+	ReviewWorkerMode                   string
 	ExportWorkerMode                   string
+	WorkerRoles                        string
+	WorkerID                           string
+	AllowSQLiteExternalWorker          bool
 	SecretEncryptionKey                string
 	// MicrosoftOAuthClientID is filled when Outlook connection creation omits client_id.
 	// Existing RemoteConnection.ClientID is never rewritten by this default.
@@ -126,7 +132,13 @@ func Load() Config {
 		DisablePendingDomainDataProtection: getBool("DISABLE_PENDING_DOMAIN_DATA_PROTECTION", false),
 		MailStorageRoot:                    getEnv("MAIL_STORAGE_ROOT", "storage/mail"),
 		ExportStorageRoot:                  getEnv("EXPORT_STORAGE_ROOT", "storage/exports"),
+		InboundWorkerMode:                  strings.ToLower(strings.TrimSpace(getEnv("INBOUND_WORKER_MODE", "local"))),
+		RefreshWorkerMode:                  strings.ToLower(strings.TrimSpace(getEnv("REFRESH_WORKER_MODE", "local"))),
+		ReviewWorkerMode:                   strings.ToLower(strings.TrimSpace(getEnv("REVIEW_WORKER_MODE", "local"))),
 		ExportWorkerMode:                   strings.ToLower(strings.TrimSpace(getEnv("EXPORT_WORKER_MODE", "local"))),
+		WorkerRoles:                        getEnv("WORKER_ROLES", "inbound"),
+		WorkerID:                           strings.TrimSpace(getEnv("WORKER_ID", "")),
+		AllowSQLiteExternalWorker:          getBool("ALLOW_SQLITE_EXTERNAL_WORKER", false),
 		SecretEncryptionKey:                getEnv("SECRET_ENCRYPTION_KEY", ""),
 		MicrosoftOAuthClientID:             getEnv("MICROSOFT_OAUTH_CLIENT_ID", DefaultMicrosoftOAuthClientID),
 		GitHubOAuth:                        gitHubOAuth,
@@ -195,8 +207,18 @@ func (c Config) Validate() []error {
 	if c.InboundSpoolRetentionDays <= 0 {
 		errs = append(errs, fmt.Errorf("INBOUND_SPOOL_RETENTION_DAYS must be greater than 0"))
 	}
-	if mode := strings.ToLower(strings.TrimSpace(c.ExportWorkerMode)); mode != "" && mode != "local" && mode != "external" {
-		errs = append(errs, fmt.Errorf("EXPORT_WORKER_MODE unsupported: %q", c.ExportWorkerMode))
+	for _, item := range []struct {
+		name string
+		val  string
+	}{
+		{"INBOUND_WORKER_MODE", c.InboundWorkerMode},
+		{"REFRESH_WORKER_MODE", c.RefreshWorkerMode},
+		{"REVIEW_WORKER_MODE", c.ReviewWorkerMode},
+		{"EXPORT_WORKER_MODE", c.ExportWorkerMode},
+	} {
+		if mode := strings.ToLower(strings.TrimSpace(item.val)); mode != "" && mode != "local" && mode != "external" {
+			errs = append(errs, fmt.Errorf("%s unsupported: %q", item.name, item.val))
+		}
 	}
 	if strings.TrimSpace(c.ExportStorageRoot) != "" {
 		if strings.TrimSpace(c.MailStorageRoot) != "" && pathsOverlap(c.ExportStorageRoot, c.MailStorageRoot) {
@@ -205,6 +227,149 @@ func (c Config) Validate() []error {
 		if strings.TrimSpace(c.FrontendDist) != "" && pathsOverlap(c.ExportStorageRoot, c.FrontendDist) {
 			errs = append(errs, fmt.Errorf("EXPORT_STORAGE_ROOT must not overlap FRONTEND_DIST"))
 		}
+	}
+	return errs
+}
+
+// RoleMode 返回指定可拆职责的规范化运行模式（local | external，缺省为 local）。
+func (c Config) RoleMode(role string) string {
+	var raw string
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "inbound":
+		raw = c.InboundWorkerMode
+	case "refresh":
+		raw = c.RefreshWorkerMode
+	case "review":
+		raw = c.ReviewWorkerMode
+	case "export":
+		raw = c.ExportWorkerMode
+	default:
+		return "local"
+	}
+	if strings.EqualFold(strings.TrimSpace(raw), "external") {
+		return "external"
+	}
+	return "local"
+}
+
+// IsRoleExternal 判断指定职责是否已显式拆出给独立 Worker 消费。
+func (c Config) IsRoleExternal(role string) bool {
+	return c.RoleMode(role) == "external"
+}
+
+// HasAnyExternalWorker 判断当前站点是否至少拆出了一个独立 Worker 职责。
+func (c Config) HasAnyExternalWorker() bool {
+	return c.IsRoleExternal("inbound") ||
+		c.IsRoleExternal("refresh") ||
+		c.IsRoleExternal("review") ||
+		c.IsRoleExternal("export")
+}
+
+// IsPostgresDatabase 判断配置是否指向 PostgreSQL 数据库。
+func (c Config) IsPostgresDatabase() bool {
+	driver := strings.ToLower(strings.TrimSpace(c.DatabaseDriver))
+	if strings.HasPrefix(strings.TrimSpace(c.DatabaseURL), "postgres://") || strings.HasPrefix(strings.TrimSpace(c.DatabaseURL), "postgresql://") {
+		driver = "postgres"
+	}
+	return isPostgresDriver(driver)
+}
+
+// ParseWorkerRoles 解析并去重 WORKER_ROLES（逗号分隔，仅允许 inbound/refresh/review/export）。
+func (c Config) ParseWorkerRoles() ([]string, error) {
+	raw := strings.TrimSpace(c.WorkerRoles)
+	if raw == "" {
+		return nil, fmt.Errorf("WORKER_ROLES must specify at least one role (inbound, refresh, review, export)")
+	}
+	parts := strings.Split(raw, ",")
+	seen := make(map[string]struct{}, len(parts))
+	roles := make([]string, 0, len(parts))
+	for _, part := range parts {
+		role := strings.ToLower(strings.TrimSpace(part))
+		if role == "" {
+			continue
+		}
+		switch role {
+		case "inbound", "refresh", "review", "export":
+		default:
+			return nil, fmt.Errorf("WORKER_ROLES contains unsupported role %q", role)
+		}
+		if _, dup := seen[role]; dup {
+			continue
+		}
+		seen[role] = struct{}{}
+		roles = append(roles, role)
+	}
+	if len(roles) == 0 {
+		return nil, fmt.Errorf("WORKER_ROLES must specify at least one role (inbound, refresh, review, export)")
+	}
+	return roles, nil
+}
+
+// ValidateWorker 面向独立 cmd/worker 进程执行最小依赖校验：
+// 绝不要求 HTTP_ADDR、SMTP_ADDR、PUBLIC_BASE_URL、SESSION_SECRET、INBOX_TOKEN_SECRET；
+// 仅在启用 refresh 时要求 SECRET_ENCRYPTION_KEY，避免向无关职责泄露凭据。
+func (c Config) ValidateWorker() []error {
+	var errs []error
+	roles, roleErr := c.ParseWorkerRoles()
+	if roleErr != nil {
+		errs = append(errs, roleErr)
+	}
+	roleSet := make(map[string]bool, len(roles))
+	for _, r := range roles {
+		roleSet[r] = true
+	}
+
+	driver := strings.ToLower(strings.TrimSpace(c.DatabaseDriver))
+	if strings.HasPrefix(strings.TrimSpace(c.DatabaseURL), "postgres://") || strings.HasPrefix(strings.TrimSpace(c.DatabaseURL), "postgresql://") {
+		driver = "postgres"
+	}
+	switch driver {
+	case "sqlite", "sqlite3", "postgres", "postgresql", "":
+	default:
+		errs = append(errs, fmt.Errorf("DATABASE_DRIVER unsupported: %q", c.DatabaseDriver))
+	}
+	if strings.TrimSpace(c.DatabaseURL) == "" {
+		errs = append(errs, fmt.Errorf("DATABASE_URL must not be empty"))
+	}
+	if !isPostgresDriver(driver) && !c.AllowSQLiteExternalWorker && !c.DevMode {
+		errs = append(errs, fmt.Errorf("standalone worker requires PostgreSQL in production (set ALLOW_SQLITE_EXTERNAL_WORKER=true only for single-host local SQLite)"))
+	}
+	if c.DBMaxOpenConns < 1 {
+		errs = append(errs, fmt.Errorf("DB_MAX_OPEN_CONNS must be at least 1"))
+	}
+	if c.DBMaxIdleConns < 0 {
+		errs = append(errs, fmt.Errorf("DB_MAX_IDLE_CONNS must not be negative"))
+	}
+	if isPostgresDriver(driver) && c.DBMaxIdleConns > c.DBMaxOpenConns {
+		errs = append(errs, fmt.Errorf("DB_MAX_IDLE_CONNS must be less than or equal to DB_MAX_OPEN_CONNS"))
+	}
+
+	if roleSet["inbound"] {
+		if strings.TrimSpace(c.MailStorageRoot) == "" {
+			errs = append(errs, fmt.Errorf("MAIL_STORAGE_ROOT is required for inbound worker"))
+		}
+		if c.MaxMessageBytes <= 0 {
+			errs = append(errs, fmt.Errorf("MAX_MESSAGE_BYTES must be greater than 0"))
+		}
+		if c.MaxAttachmentBytes < 0 || c.MaxAttachmentBytes > c.MaxMessageBytes {
+			errs = append(errs, fmt.Errorf("MAX_ATTACHMENT_BYTES must be between 0 and MAX_MESSAGE_BYTES"))
+		}
+		if c.MessageRetention <= 0 {
+			errs = append(errs, fmt.Errorf("MESSAGE_RETENTION_HOURS must be greater than 0"))
+		}
+	}
+	if roleSet["export"] {
+		if strings.TrimSpace(c.ExportStorageRoot) == "" {
+			errs = append(errs, fmt.Errorf("EXPORT_STORAGE_ROOT is required for export worker"))
+		}
+	}
+	if roleSet["inbound"] && roleSet["export"] && strings.TrimSpace(c.MailStorageRoot) != "" && strings.TrimSpace(c.ExportStorageRoot) != "" {
+		if pathsOverlap(c.ExportStorageRoot, c.MailStorageRoot) {
+			errs = append(errs, fmt.Errorf("EXPORT_STORAGE_ROOT must not overlap MAIL_STORAGE_ROOT"))
+		}
+	}
+	if roleSet["refresh"] && !c.DevMode && strings.TrimSpace(c.SecretEncryptionKey) == "" {
+		errs = append(errs, fmt.Errorf("SECRET_ENCRYPTION_KEY is required for refresh worker in production"))
 	}
 	return errs
 }

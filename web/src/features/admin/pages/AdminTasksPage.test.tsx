@@ -667,4 +667,104 @@ describe('AdminTasksPage (A02)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(streamState.connectUrls).toEqual([]);
   });
+
+  it('T17: shows root worker offline banner on A02 (without self-link) for root while non-root admin makes zero /api/admin/workers/status requests', async () => {
+    const rootRequestedUrls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      rootRequestedUrls.push(url);
+      if (url === '/api/admin/workers/status') {
+        return ok({
+          checked_at: '2026-12-30T10:00:00Z',
+          has_external_roles: true,
+          has_offline_external_roles: true,
+          offline_roles: ['export', 'refresh'],
+          roles: [
+            {
+              role: 'export',
+              mode: 'external',
+              config_epoch: 2,
+              online: false,
+              healthy_instances: 0,
+              draining_instances: 0,
+              waiting_jobs: 4,
+            },
+            {
+              role: 'refresh',
+              mode: 'external',
+              config_epoch: 2,
+              online: false,
+              healthy_instances: 0,
+              draining_instances: 0,
+              waiting_jobs: 2,
+            },
+          ],
+        });
+      }
+      if (url.startsWith('/api/admin/tasks?')) {
+        return ok({
+          items: [makeDomainCheckSummary()],
+          page: 1,
+          per_page: 50,
+          total: 1,
+          total_pages: 1,
+          summary: { total: 1, active: 0, completed: 0, attention: 1, stopped: 0 },
+        } satisfies ConsoleTaskPage);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    // 1. 站长 Root 访问 A02：看到离线告警条且无自跳链接
+    mountPage(
+      makeAdmin({
+        id: 1,
+        email: 'root@example.test',
+        is_root: true,
+        admin_permissions: [],
+      })
+    );
+    await waitForCondition(
+      () =>
+        Boolean(container.querySelector('[data-root-worker-offline-banner="true"]')) &&
+        Boolean(container.querySelector('[data-task-view-detail="admin_domain_check_401"]'))
+    );
+
+    expect(rootRequestedUrls).toContain('/api/admin/workers/status');
+    const banner = container.querySelector('[data-root-worker-offline-banner="true"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain('后台数据导出');
+    expect(banner?.textContent).toContain('外部邮箱刷新');
+    expect(banner?.textContent).toContain('6');
+    expect(container.querySelector('[data-root-worker-tasks-link="true"]')).toBeNull();
+
+    // 2. 非 Root 委派管理员（持 domains + orders + exports）访问 A02：绝不请求 /api/admin/workers/status 且零告警 DOM
+    const nonRootRequestedUrls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      nonRootRequestedUrls.push(url);
+      if (url.startsWith('/api/admin/tasks?')) {
+        return ok({
+          items: [makeDomainCheckSummary(), makeAdminExportSummary()],
+          page: 1,
+          per_page: 50,
+          total: 2,
+          total_pages: 1,
+          summary: { total: 2, active: 0, completed: 1, attention: 1, stopped: 0 },
+        } satisfies ConsoleTaskPage);
+      }
+      throw new Error(`Unexpected fetch for non-root admin: ${url}`);
+    });
+
+    mountPage(
+      makeAdmin({
+        id: 50,
+        is_root: false,
+        admin_permissions: ['domains', 'orders', 'exports'],
+      })
+    );
+    await waitForCondition(() => Boolean(container.querySelector('[data-task-view-detail="admin_export_701"]')));
+
+    expect(nonRootRequestedUrls.some((url) => url.includes('/api/admin/workers/status'))).toBe(false);
+    expect(container.querySelector('[data-root-worker-offline-banner="true"]')).toBeNull();
+  });
 });

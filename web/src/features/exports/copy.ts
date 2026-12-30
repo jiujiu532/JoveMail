@@ -168,6 +168,7 @@ export function getExportCopy(language: Language) {
         EXPORT_EMPTY_RESULT: '当前筛选或选择下没有可导出记录。',
         EXPORT_SCOPE_CHANGED: '当前页选中项已变化，请刷新列表后重新勾选。',
         EXPORT_NOT_READY: '导出文件尚未生成完成，请稍后刷新查看。',
+        WORKER_UNAVAILABLE: '当前暂无可用执行节点，任务已排队等待。',
       }
     : {
         EXPORT_PERMISSION_REVOKED: 'Export or module permission was revoked; this file cannot be downloaded.',
@@ -180,6 +181,7 @@ export function getExportCopy(language: Language) {
         EXPORT_EMPTY_RESULT: 'No records match the current filter or selection.',
         EXPORT_SCOPE_CHANGED: 'Selected rows changed on this page. Refresh and select again.',
         EXPORT_NOT_READY: 'The export file is not ready yet. Please refresh shortly.',
+        WORKER_UNAVAILABLE: 'No execution worker is currently available; the task is waiting in queue.',
       };
 
   return {
@@ -257,6 +259,13 @@ export function getExportCopy(language: Language) {
         isZh
           ? `已按受理时刻快照锁定 ${rowCount.toLocaleString('zh-CN')} 条记录，完成后可在导出记录或任务中心下载。`
           : `Snapshot locked for ${rowCount.toLocaleString('en-US')} rows. Download when ready from Export History or Task Center.`,
+      asyncWaitingWorkerTitle: isZh
+        ? '导出任务已受理，正在等待执行节点'
+        : 'Export accepted, waiting for worker',
+      asyncWaitingWorkerDescription: (rowCount: number) =>
+        isZh
+          ? `已按受理时刻快照锁定 ${rowCount.toLocaleString('zh-CN')} 条记录，执行节点恢复后将自动开始生成，完成后可在导出记录或任务中心下载。`
+          : `Snapshot locked for ${rowCount.toLocaleString('en-US')} rows. Generation will start automatically once a worker is available; download when ready from Export History or Task Center.`,
       viewHistoryAction: isZh ? '查看导出记录' : 'View export history',
       goToTasksAction: isZh ? '前往任务中心' : 'Open Task Center',
       downloadSuccess: (filename: string) =>

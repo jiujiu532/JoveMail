@@ -1,4 +1,5 @@
 import { AdminPageFrame } from '../components/AdminPageFrame';
+import { RootWorkerOfflineBanner } from '../components/RootWorkerOfflineBanner';
 import { TaskCenterWorkbench, useTaskCenterCopy } from '../../tasks';
 
 export type AdminTasksPageProps = {
@@ -11,6 +12,7 @@ export function AdminTasksPage({ reconnectBaseDelayMs }: AdminTasksPageProps = {
 
   return (
     <AdminPageFrame title={copy.pages.admin.title} description={copy.pages.admin.hint}>
+      <RootWorkerOfflineBanner showTasksLink={false} />
       <TaskCenterWorkbench side="admin" reconnectBaseDelayMs={reconnectBaseDelayMs} />
     </AdminPageFrame>
   );

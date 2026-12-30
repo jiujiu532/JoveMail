@@ -327,6 +327,10 @@ func parseRefreshJobID(c *gin.Context) (uint, bool) {
 }
 
 func (h *Handler) notifyOrRunRefreshWorker() {
+	// 刷新职责已外置给独立 Worker 时，严禁唯一 Server 启动进程内回退执行器代跑。
+	if h.Config.IsRoleExternal(models.WorkerRoleRefresh) {
+		return
+	}
 	if h.RefreshNotify != nil {
 		h.RefreshNotify()
 		return
@@ -480,7 +484,7 @@ func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 			if reqID != "" {
 				fingerprint = computeRefreshJobFingerprint(family, actualIDs, payload.OnlyFailed, concurrency)
 			}
-			job, err := persistQueuedRefreshJobTx(tx, user.ID, family, reqID, fingerprint, concurrency, connections, now)
+			job, err := h.persistQueuedRefreshJobTx(tx, user.ID, family, reqID, fingerprint, concurrency, connections, now)
 			if err != nil {
 				return err
 			}
@@ -579,7 +583,7 @@ func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 		now := time.Now().UTC()
 		var createdJob models.RemoteRefreshJob
 		err := h.DB.Transaction(func(tx *gorm.DB) error {
-			job, txErr := persistQueuedRefreshJobTx(tx, user.ID, family, reqID, fingerprint, concurrency, connections, now)
+			job, txErr := h.persistQueuedRefreshJobTx(tx, user.ID, family, reqID, fingerprint, concurrency, connections, now)
 			if txErr != nil {
 				return txErr
 			}
@@ -673,7 +677,7 @@ func matchExistingPreviewIdempotentJob(
 	return existing.RequestFingerprint == expectedFP, nil
 }
 
-func persistQueuedRefreshJobTx(
+func (h *Handler) persistQueuedRefreshJobTx(
 	tx *gorm.DB,
 	ownerID uint,
 	family, reqID, fingerprint string,
@@ -682,12 +686,16 @@ func persistQueuedRefreshJobTx(
 	now time.Time,
 ) (models.RemoteRefreshJob, error) {
 	nowUTC := now.UTC()
+	initialStatus := "queued"
+	if h != nil && h.Config.IsRoleExternal(models.WorkerRoleRefresh) {
+		initialStatus = "waiting_worker"
+	}
 	job := models.RemoteRefreshJob{
 		OwnerID:            ownerID,
 		Family:             family,
 		RequestID:          reqID,
 		RequestFingerprint: fingerprint,
-		Status:             "queued",
+		Status:             initialStatus,
 		Total:              len(connections),
 		HasPersistedItems:  true,
 		AvailableAt:        &nowUTC,
@@ -1060,7 +1068,7 @@ func (h *Handler) stopRemoteRefreshJob(c *gin.Context) {
 
 		tryStopQueued := func() (bool, error) {
 			res := tx.Model(&models.RemoteRefreshJob{}).
-				Where("id = ? AND owner_id = ? AND family = ? AND status IN ?", id, user.ID, family, []string{"queued", "pending"}).
+				Where("id = ? AND owner_id = ? AND family = ? AND status IN ?", id, user.ID, family, []string{"queued", "pending", "waiting_worker"}).
 				Updates(map[string]any{
 					"status":         "stopped",
 					"stop_requested": true,

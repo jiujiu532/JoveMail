@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	appdb "jovemail/internal/db"
 	"jovemail/internal/models"
 	"jovemail/internal/remotesync"
 
@@ -675,4 +676,606 @@ func TestRecoverExpiredRefreshJobsStopSubmittedBeforeLeaseLossNeverRequeues(t *t
 	if worked || called.Load() {
 		t.Fatal("stopped job was unexpectedly claimed or executed after recovery")
 	}
+}
+
+func TestT17RefreshWorkerClaimsWaitingWorkerAndRequeuesWithWaitingMode(t *testing.T) {
+	db := openRefreshRecoveryTestDB(t, false)
+	now := time.Now().UTC()
+
+	conn1 := models.RemoteConnection{
+		OwnerID: 50, AccessMode: models.RemoteAccessModeSelfBound,
+		ProviderKind: "gmail_imap", Address: "wait1@gmail.com", Status: "healthy",
+	}
+	conn2 := models.RemoteConnection{
+		OwnerID: 50, AccessMode: models.RemoteAccessModeSelfBound,
+		ProviderKind: "gmail_imap", Address: "wait2@gmail.com", Status: "healthy",
+	}
+	if err := db.Create(&conn1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&conn2).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 直接处于 waiting_worker 状态的持久化刷新作业可被 RefreshWorker 正常领取并执行。
+	waitingJob := models.RemoteRefreshJob{
+		OwnerID: 50, Family: models.RemoteFamilyGmail, Status: "waiting_worker", Total: 1,
+		HasPersistedItems: true, AvailableAt: &now, Revision: 1, Concurrency: 5,
+	}
+	if err := db.Create(&waitingJob).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.RemoteRefreshJobItem{
+		JobID: waitingJob.ID, OwnerID: 50, Family: models.RemoteFamilyGmail,
+		ConnectionID: conn1.ID, Address: conn1.Address, Ordinal: 1,
+		State: models.RemoteRefreshItemNotStarted,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var synced []uint
+	worker := NewRefreshWorker(RefreshWorkerConfig{
+		DB:                db,
+		InstanceID:        "refresh-ext-1",
+		WaitingWorkerMode: true,
+		SyncFunc: func(_ context.Context, connID, _ uint) (remotesync.Result, error) {
+			synced = append(synced, connID)
+			return remotesync.Result{ConnectionID: connID, Status: "healthy", Complete: true}, nil
+		},
+	})
+	worked, err := worker.RunOnce(t.Context())
+	if err != nil || !worked {
+		t.Fatalf("expected worker to claim waiting_worker job: worked=%v err=%v", worked, err)
+	}
+	if len(synced) != 1 || synced[0] != conn1.ID {
+		t.Fatalf("unexpected synced connections: %v", synced)
+	}
+	var gotWaiting models.RemoteRefreshJob
+	if err := db.First(&gotWaiting, waitingJob.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotWaiting.Status != "completed" || gotWaiting.Succeeded != 1 {
+		t.Fatalf("waiting_worker job not completed: %+v", gotWaiting)
+	}
+
+	// 2. WaitingWorkerMode=true 时，失租恢复通过 RecoverExpiredRefreshJobsWithRequeueStatus 回队为 waiting_worker。
+	expired := now.Add(-10 * time.Second)
+	started := now.Add(-time.Minute)
+	expiredJob := models.RemoteRefreshJob{
+		OwnerID: 50, Family: models.RemoteFamilyGmail, Status: "running", Total: 1,
+		HasPersistedItems: true, LeaseOwner: "dead-ext", LeaseFence: 1, LeaseExpiresAt: &expired,
+		Revision: 2, Concurrency: 1, StartedAt: &started,
+	}
+	if err := db.Create(&expiredJob).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.RemoteRefreshJobItem{
+		JobID: expiredJob.ID, OwnerID: 50, Family: models.RemoteFamilyGmail,
+		ConnectionID: conn1.ID, Address: conn1.Address, Ordinal: 1,
+		State: models.RemoteRefreshItemNotStarted,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := worker.RecoverOnce(t.Context())
+	if err != nil || recovered != 1 {
+		t.Fatalf("RecoverOnce with WaitingWorkerMode: n=%d err=%v", recovered, err)
+	}
+	var gotRequeued models.RemoteRefreshJob
+	if err := db.First(&gotRequeued, expiredJob.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotRequeued.Status != "waiting_worker" || gotRequeued.LeaseOwner != "" || gotRequeued.LeaseExpiresAt != nil {
+		t.Fatalf("expected requeued status=waiting_worker, got %+v", gotRequeued)
+	}
+
+	// 3. WaitingWorkerMode=true 时，优雅排空释放剩余未开始项的作业应回队为 waiting_worker。
+	// 先把 expiredJob 标 stopped 防止干扰。
+	if err := db.Model(&models.RemoteRefreshJob{}).Where("id = ?", expiredJob.ID).Update("status", "stopped").Error; err != nil {
+		t.Fatal(err)
+	}
+	drainJob := models.RemoteRefreshJob{
+		OwnerID: 50, Family: models.RemoteFamilyGmail, Status: "waiting_worker", Total: 2,
+		HasPersistedItems: true, AvailableAt: &now, Revision: 1, Concurrency: 1,
+	}
+	if err := db.Create(&drainJob).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&[]models.RemoteRefreshJobItem{
+		{JobID: drainJob.ID, OwnerID: 50, Family: models.RemoteFamilyGmail, ConnectionID: conn1.ID, Address: conn1.Address, Ordinal: 1, State: models.RemoteRefreshItemNotStarted},
+		{JobID: drainJob.ID, OwnerID: 50, Family: models.RemoteFamilyGmail, ConnectionID: conn2.ID, Address: conn2.Address, Ordinal: 2, State: models.RemoteRefreshItemNotStarted},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var drainWorker *RefreshWorker
+	drainWorker = NewRefreshWorker(RefreshWorkerConfig{
+		DB:                db,
+		InstanceID:        "refresh-drain-ext",
+		WaitingWorkerMode: true,
+		SyncFunc: func(_ context.Context, connID, _ uint) (remotesync.Result, error) {
+			// 第一项执行中触发排空，完成后剩余未开始项应被平稳回队为 waiting_worker。
+			drainWorker.draining.Store(true)
+			return remotesync.Result{ConnectionID: connID, Status: "healthy", Complete: true}, nil
+		},
+	})
+	worked, err = drainWorker.RunOnce(t.Context())
+	if err != nil || !worked {
+		t.Fatalf("drainWorker.RunOnce: worked=%v err=%v", worked, err)
+	}
+	var gotDrained models.RemoteRefreshJob
+	if err := db.First(&gotDrained, drainJob.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotDrained.Status != "waiting_worker" || gotDrained.Succeeded != 1 || gotDrained.LeaseOwner != "" {
+		t.Fatalf("expected drained job requeued as waiting_worker with succeeded=1, got %+v", gotDrained)
+	}
+}
+
+func TestT17RefreshWorkerCheckEpochBlocksClaimAndCancelsInFlight(t *testing.T) {
+	t.Run("stale_epoch_rejects_claim_and_recovery", func(t *testing.T) {
+		db := openRefreshRecoveryTestDB(t, false)
+		now := time.Now().UTC()
+		conn := models.RemoteConnection{
+			OwnerID: 60, AccessMode: models.RemoteAccessModeSelfBound,
+			ProviderKind: "gmail_imap", Address: "epoch@gmail.com", Status: "healthy",
+		}
+		if err := db.Create(&conn).Error; err != nil {
+			t.Fatal(err)
+		}
+		job := models.RemoteRefreshJob{
+			OwnerID: 60, Family: models.RemoteFamilyGmail, Status: "waiting_worker", Total: 1,
+			HasPersistedItems: true, AvailableAt: &now, Revision: 1, Concurrency: 5,
+		}
+		if err := db.Create(&job).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&models.RemoteRefreshJobItem{
+			JobID: job.ID, OwnerID: 60, Family: models.RemoteFamilyGmail,
+			ConnectionID: conn.ID, Address: conn.Address, Ordinal: 1,
+			State: models.RemoteRefreshItemNotStarted,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		var syncCalled atomic.Bool
+		worker := NewRefreshWorker(RefreshWorkerConfig{
+			DB:                db,
+			InstanceID:        "refresh-stale",
+			WaitingWorkerMode: true,
+			CheckEpoch:        func() bool { return false },
+			SyncFunc: func(context.Context, uint, uint) (remotesync.Result, error) {
+				syncCalled.Store(true)
+				return remotesync.Result{Complete: true}, nil
+			},
+		})
+		worked, err := worker.RunOnce(t.Context())
+		if err != nil || worked {
+			t.Fatalf("stale epoch should reject claim: worked=%v err=%v", worked, err)
+		}
+		if syncCalled.Load() {
+			t.Fatal("SyncFunc must not run when CheckEpoch is false")
+		}
+		var got models.RemoteRefreshJob
+		if err := db.First(&got, job.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != "waiting_worker" || got.LeaseOwner != "" || got.LeaseFence != 0 {
+			t.Fatalf("job should remain untouched on stale epoch: %+v", got)
+		}
+	})
+
+	t.Run("mid_flight_epoch_invalidation_cancels_context_and_stops_dispatch", func(t *testing.T) {
+		db := openRefreshRecoveryTestDB(t, false)
+		now := time.Now().UTC()
+		conn1 := models.RemoteConnection{
+			OwnerID: 61, AccessMode: models.RemoteAccessModeSelfBound,
+			ProviderKind: "gmail_imap", Address: "mid1@gmail.com", Status: "healthy",
+		}
+		conn2 := models.RemoteConnection{
+			OwnerID: 61, AccessMode: models.RemoteAccessModeSelfBound,
+			ProviderKind: "gmail_imap", Address: "mid2@gmail.com", Status: "healthy",
+		}
+		if err := db.Create(&conn1).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&conn2).Error; err != nil {
+			t.Fatal(err)
+		}
+		job := models.RemoteRefreshJob{
+			OwnerID: 61, Family: models.RemoteFamilyGmail, Status: "waiting_worker", Total: 2,
+			HasPersistedItems: true, AvailableAt: &now, Revision: 1, Concurrency: 1,
+		}
+		if err := db.Create(&job).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&[]models.RemoteRefreshJobItem{
+			{JobID: job.ID, OwnerID: 61, Family: models.RemoteFamilyGmail, ConnectionID: conn1.ID, Address: conn1.Address, Ordinal: 1, State: models.RemoteRefreshItemNotStarted},
+			{JobID: job.ID, OwnerID: 61, Family: models.RemoteFamilyGmail, ConnectionID: conn2.ID, Address: conn2.Address, Ordinal: 2, State: models.RemoteRefreshItemNotStarted},
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		var epochOK atomic.Bool
+		epochOK.Store(true)
+		var ctxCanceled atomic.Bool
+		var callCount atomic.Int32
+
+		worker := NewRefreshWorker(RefreshWorkerConfig{
+			DB:         db,
+			InstanceID: "refresh-mid-stale",
+			LeaseTTL:   60 * time.Millisecond, // 心跳周期 20ms，快速触发代次失效检测。
+			CheckEpoch: func() bool { return epochOK.Load() },
+			SyncFunc: func(itemCtx context.Context, connID, _ uint) (remotesync.Result, error) {
+				callCount.Add(1)
+				// 第一项执行中模拟 Server 回退 local 令旧代次失效。
+				epochOK.Store(false)
+				select {
+				case <-itemCtx.Done():
+					ctxCanceled.Store(true)
+				case <-time.After(2 * time.Second):
+				}
+				return remotesync.Result{ConnectionID: connID, Status: "healthy", Complete: true}, nil
+			},
+		})
+		worked, err := worker.RunOnce(t.Context())
+		if err != nil || !worked {
+			t.Fatalf("RunOnce returned worked=%v err=%v", worked, err)
+		}
+		if !ctxCanceled.Load() {
+			t.Fatal("expected heartbeat to cancel in-flight item context when CheckEpoch turns false")
+		}
+		if callCount.Load() != 1 {
+			t.Fatalf("expected second item not dispatched after epoch invalidation, calls=%d", callCount.Load())
+		}
+		var items []models.RemoteRefreshJobItem
+		if err := db.Where("job_id = ?", job.ID).Order("ordinal asc").Find(&items).Error; err != nil {
+			t.Fatal(err)
+		}
+		if items[0].State != models.RemoteRefreshItemRunning || items[1].State != models.RemoteRefreshItemNotStarted {
+			t.Fatalf("stale epoch worker must not commit item1 or dispatch item2: %+v", items)
+		}
+		var gotJob models.RemoteRefreshJob
+		if err := db.First(&gotJob, job.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if gotJob.Status != "running" || gotJob.Succeeded != 0 || gotJob.FinishedAt != nil {
+			t.Fatalf("stale epoch worker must not finalize job: %+v", gotJob)
+		}
+	})
+}
+
+func TestT17RecoverExpiredRefreshJobsNeverTouchesExportJobs(t *testing.T) {
+	db := openRefreshRecoveryTestDB(t, false)
+	if err := db.AutoMigrate(&models.ExportJob{}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	expired := now.Add(-10 * time.Minute)
+	started := now.Add(-15 * time.Minute)
+
+	conn := models.RemoteConnection{
+		OwnerID: 70, AccessMode: models.RemoteAccessModeSelfBound,
+		ProviderKind: "microsoft_graph", Address: "iso@outlook.com", Status: "healthy",
+	}
+	if err := db.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 失租的刷新任务（应被刷新恢复路径回队）。
+	refreshJob := models.RemoteRefreshJob{
+		OwnerID: 70, Family: models.RemoteFamilyOutlook, Status: "running", Total: 1,
+		HasPersistedItems: true, LeaseOwner: "dead-refresh", LeaseFence: 1, LeaseExpiresAt: &expired,
+		Revision: 2, Concurrency: 5, StartedAt: &started,
+	}
+	if err := db.Create(&refreshJob).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.RemoteRefreshJobItem{
+		JobID: refreshJob.ID, OwnerID: 70, Family: models.RemoteFamilyOutlook,
+		ConnectionID: conn.ID, Address: conn.Address, Ordinal: 1,
+		State: models.RemoteRefreshItemNotStarted,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. 失租且 generation_started=true 的 running 导出任务，以及 claimed/waiting_worker 导出任务。
+	exportRunning := models.ExportJob{
+		Scope: models.ExportScopeAdmin, InitiatorID: 70, Dataset: models.ExportResourceAdminOrders,
+		RequiredModule: models.AdminOrders, RequestID: "exp-run-1", RequestFingerprint: "fp-1",
+		AcceptedAt: started, QueuedAt: started, ScopeMode: models.ExportScopeModeMatching,
+		Format: models.ExportFormatCSV, ColumnsJSON: `[]`, RowCount: 100,
+		Status: models.ExportStatusRunning, GenerationStarted: true,
+		LeaseOwner: "dead-export-1", LeaseFence: 3, LeaseExpiresAt: &expired,
+		StartedAt: &started, FileStatus: models.ExportFileStatusNone, Revision: 4,
+	}
+	exportClaimed := models.ExportJob{
+		Scope: models.ExportScopeAdmin, InitiatorID: 70, Dataset: models.ExportResourceAdminOrders,
+		RequiredModule: models.AdminOrders, RequestID: "exp-claim-1", RequestFingerprint: "fp-2",
+		AcceptedAt: started, QueuedAt: started, ScopeMode: models.ExportScopeModeMatching,
+		Format: models.ExportFormatCSV, ColumnsJSON: `[]`, RowCount: 50,
+		Status: models.ExportStatusClaimed, GenerationStarted: false,
+		LeaseOwner: "dead-export-2", LeaseFence: 2, LeaseExpiresAt: &expired,
+		FileStatus: models.ExportFileStatusNone, Revision: 2,
+	}
+	if err := db.Create(&exportRunning).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&exportClaimed).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 执行刷新恢复（默认 queued 与显式 waiting_worker 均验证）。
+	recovered, err := RecoverExpiredRefreshJobsWithRequeueStatus(t.Context(), db, now, 5*time.Minute, "waiting_worker")
+	if err != nil || recovered != 1 {
+		t.Fatalf("RecoverExpiredRefreshJobsWithRequeueStatus: n=%d err=%v", recovered, err)
+	}
+	// 再次执行默认 RecoverExpiredRefreshJobs 也不应影响任何导出任务。
+	if n, err := RecoverExpiredRefreshJobs(t.Context(), db, now, 5*time.Minute); err != nil || n != 0 {
+		t.Fatalf("second RecoverExpiredRefreshJobs: n=%d err=%v", n, err)
+	}
+
+	var gotRefresh models.RemoteRefreshJob
+	if err := db.First(&gotRefresh, refreshJob.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotRefresh.Status != "waiting_worker" {
+		t.Fatalf("expected refresh job requeued to waiting_worker, got %+v", gotRefresh)
+	}
+
+	// 硬要求验证：刷新恢复路径绝不触碰 export_jobs 中任何 running(generation_started=true) 或 claimed 任务！
+	var gotExpRun, gotExpClaim models.ExportJob
+	if err := db.First(&gotExpRun, exportRunning.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&gotExpClaim, exportClaimed.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotExpRun.Status != models.ExportStatusRunning || !gotExpRun.GenerationStarted ||
+		gotExpRun.LeaseOwner != "dead-export-1" || gotExpRun.LeaseFence != 3 || gotExpRun.Revision != 4 {
+		t.Fatalf("RecoverExpiredRefreshJobs illegally mutated running export job: %+v", gotExpRun)
+	}
+	if gotExpClaim.Status != models.ExportStatusClaimed || gotExpClaim.GenerationStarted ||
+		gotExpClaim.LeaseOwner != "dead-export-2" || gotExpClaim.LeaseFence != 2 || gotExpClaim.Revision != 2 {
+		t.Fatalf("RecoverExpiredRefreshJobs illegally mutated claimed export job: %+v", gotExpClaim)
+	}
+}
+
+func TestT17RefreshWorkerCheckEpochTxBlocksClaimCompleteFinalizeAndRecover(t *testing.T) {
+	t.Run("stale_tx_epoch_blocks_claim_and_recover_while_memory_flag_true", func(t *testing.T) {
+		db := openRefreshRecoveryTestDB(t, false)
+		if err := db.AutoMigrate(&models.WorkerRoleState{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := appdb.EnsureWorkerRuntimeSchema(db); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		extState, err := appdb.SyncWorkerRoleMode(db, models.WorkerRoleRefresh, models.WorkerModeExternal, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 立即切回 local，模拟 10 秒心跳尚未触发、内存 CheckEpoch 仍为 true。
+		if _, err := appdb.SyncWorkerRoleMode(db, models.WorkerRoleRefresh, models.WorkerModeLocal, now.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+
+		conn := models.RemoteConnection{
+			OwnerID: 81, AccessMode: models.RemoteAccessModeSelfBound,
+			ProviderKind: "gmail_imap", Address: "tx-claim@gmail.com", Status: "healthy",
+		}
+		if err := db.Create(&conn).Error; err != nil {
+			t.Fatal(err)
+		}
+		waitingJob := models.RemoteRefreshJob{
+			OwnerID: 81, Family: models.RemoteFamilyGmail, Status: "waiting_worker", Total: 1,
+			HasPersistedItems: true, AvailableAt: &now, Revision: 1, Concurrency: 2,
+		}
+		if err := db.Create(&waitingJob).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&models.RemoteRefreshJobItem{
+			JobID: waitingJob.ID, OwnerID: 81, Family: models.RemoteFamilyGmail,
+			ConnectionID: conn.ID, Address: conn.Address, Ordinal: 1,
+			State: models.RemoteRefreshItemNotStarted,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		expired := now.Add(-10 * time.Second)
+		started := now.Add(-time.Minute)
+		expiredJob := models.RemoteRefreshJob{
+			OwnerID: 81, Family: models.RemoteFamilyGmail, Status: "running", Total: 1,
+			HasPersistedItems: true, LeaseOwner: "dead", LeaseFence: 1, LeaseExpiresAt: &expired,
+			Revision: 1, Concurrency: 1, StartedAt: &started,
+		}
+		if err := db.Create(&expiredJob).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		var syncCalled atomic.Bool
+		worker := NewRefreshWorker(RefreshWorkerConfig{
+			DB:                db,
+			InstanceID:        "refresh-tx-stale",
+			WaitingWorkerMode: true,
+			CheckEpoch:        func() bool { return true },
+			CheckEpochTx: func(tx *gorm.DB) (bool, error) {
+				return appdb.VerifyWorkerRoleEpochTx(tx, models.WorkerRoleRefresh, models.WorkerModeExternal, extState.ConfigEpoch)
+			},
+			SyncFunc: func(context.Context, uint, uint) (remotesync.Result, error) {
+				syncCalled.Store(true)
+				return remotesync.Result{Complete: true}, nil
+			},
+		})
+
+		if worked, runErr := worker.RunOnce(t.Context()); runErr != nil || worked {
+			t.Fatalf("stale CheckEpochTx RunOnce expected (false, nil), got (%v, %v)", worked, runErr)
+		}
+		if n, recErr := worker.RecoverOnce(t.Context()); recErr != nil || n != 0 {
+			t.Fatalf("stale CheckEpochTx RecoverOnce expected (0, nil), got (%d, %v)", n, recErr)
+		}
+		if syncCalled.Load() {
+			t.Fatal("SyncFunc must not run when CheckEpochTx rejects claim")
+		}
+		var gotWaiting models.RemoteRefreshJob
+		if err := db.First(&gotWaiting, waitingJob.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if gotWaiting.Status != "waiting_worker" || gotWaiting.LeaseOwner != "" {
+			t.Fatalf("waiting job mutated despite CheckEpochTx rejection: %+v", gotWaiting)
+		}
+	})
+
+	t.Run("mid_sync_epoch_rollback_blocks_complete_and_finalize_in_tx", func(t *testing.T) {
+		db := openRefreshRecoveryTestDB(t, false)
+		if err := db.AutoMigrate(&models.WorkerRoleState{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := appdb.EnsureWorkerRuntimeSchema(db); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		extState, err := appdb.SyncWorkerRoleMode(db, models.WorkerRoleRefresh, models.WorkerModeExternal, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		conn := models.RemoteConnection{
+			OwnerID: 82, AccessMode: models.RemoteAccessModeSelfBound,
+			ProviderKind: "gmail_imap", Address: "tx-complete@gmail.com", Status: "healthy",
+		}
+		if err := db.Create(&conn).Error; err != nil {
+			t.Fatal(err)
+		}
+		job := models.RemoteRefreshJob{
+			OwnerID: 82, Family: models.RemoteFamilyGmail, Status: "waiting_worker", Total: 1,
+			HasPersistedItems: true, AvailableAt: &now, Revision: 1, Concurrency: 1,
+		}
+		if err := db.Create(&job).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&models.RemoteRefreshJobItem{
+			JobID: job.ID, OwnerID: 82, Family: models.RemoteFamilyGmail,
+			ConnectionID: conn.ID, Address: conn.Address, Ordinal: 1,
+			State: models.RemoteRefreshItemNotStarted,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		worker := NewRefreshWorker(RefreshWorkerConfig{
+			DB:                db,
+			InstanceID:        "refresh-tx-mid",
+			WaitingWorkerMode: true,
+			LeaseTTL:          30 * time.Second,
+			CheckEpoch:        func() bool { return true }, // 内存标志在心跳空窗期内仍为 true
+			CheckEpochTx: func(tx *gorm.DB) (bool, error) {
+				return appdb.VerifyWorkerRoleEpochTx(tx, models.WorkerRoleRefresh, models.WorkerModeExternal, extState.ConfigEpoch)
+			},
+			SyncFunc: func(_ context.Context, connID, _ uint) (remotesync.Result, error) {
+				// 同步即将写回完成前，Server 原子切回 local 并推进 config_epoch。
+				if _, syncErr := appdb.SyncWorkerRoleMode(db, models.WorkerRoleRefresh, models.WorkerModeLocal, now.Add(time.Second)); syncErr != nil {
+					t.Errorf("SyncWorkerRoleMode rollback failed: %v", syncErr)
+				}
+				return remotesync.Result{ConnectionID: connID, Status: "healthy", Complete: true}, nil
+			},
+		})
+
+		worked, runErr := worker.RunOnce(t.Context())
+		if runErr != nil || !worked {
+			t.Fatalf("RunOnce expected (true, nil), got (%v, %v)", worked, runErr)
+		}
+
+		var gotJob models.RemoteRefreshJob
+		if err := db.First(&gotJob, job.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if gotJob.Status != "running" || gotJob.Succeeded != 0 || gotJob.FinishedAt != nil {
+			t.Fatalf("stale CheckEpochTx must prevent item completion and job finalization: %+v", gotJob)
+		}
+		var logCount int64
+		if err := db.Model(&models.RemoteRefreshLog{}).Where("job_id = ?", job.ID).Count(&logCount).Error; err != nil {
+			t.Fatal(err)
+		}
+		if logCount != 0 {
+			t.Fatalf("expected 0 refresh logs committed after CheckEpochTx rollback, got %d", logCount)
+		}
+	})
+
+	t.Run("loop_ctx_cancel_stops_dispatch_immediately_and_requeues_remaining", func(t *testing.T) {
+		db := openRefreshRecoveryTestDB(t, false)
+		now := time.Now().UTC()
+		conn1 := models.RemoteConnection{
+			OwnerID: 83, AccessMode: models.RemoteAccessModeSelfBound,
+			ProviderKind: "gmail_imap", Address: "loop1@gmail.com", Status: "healthy",
+		}
+		conn2 := models.RemoteConnection{
+			OwnerID: 83, AccessMode: models.RemoteAccessModeSelfBound,
+			ProviderKind: "gmail_imap", Address: "loop2@gmail.com", Status: "healthy",
+		}
+		if err := db.Create(&conn1).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&conn2).Error; err != nil {
+			t.Fatal(err)
+		}
+		job := models.RemoteRefreshJob{
+			OwnerID: 83, Family: models.RemoteFamilyGmail, Status: "waiting_worker", Total: 2,
+			HasPersistedItems: true, AvailableAt: &now, Revision: 1, Concurrency: 1,
+		}
+		if err := db.Create(&job).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&[]models.RemoteRefreshJobItem{
+			{JobID: job.ID, OwnerID: 83, Family: models.RemoteFamilyGmail, ConnectionID: conn1.ID, Address: conn1.Address, Ordinal: 1, State: models.RemoteRefreshItemNotStarted},
+			{JobID: job.ID, OwnerID: 83, Family: models.RemoteFamilyGmail, ConnectionID: conn2.ID, Address: conn2.Address, Ordinal: 2, State: models.RemoteRefreshItemNotStarted},
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		firstStarted := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		var calls atomic.Int32
+		worker := NewRefreshWorker(RefreshWorkerConfig{
+			DB:                db,
+			InstanceID:        "refresh-loop-stop",
+			WaitingWorkerMode: true,
+			PollInterval:      10 * time.Millisecond,
+			RecoverInterval:   time.Hour,
+			SyncFunc: func(_ context.Context, connID, _ uint) (remotesync.Result, error) {
+				if calls.Add(1) == 1 {
+					close(firstStarted)
+					<-releaseFirst
+				}
+				return remotesync.Result{ConnectionID: connID, Status: "healthy", Complete: true}, nil
+			},
+		})
+
+		loopCtx, cancelLoop := context.WithCancel(t.Context())
+		worker.Start(loopCtx)
+
+		select {
+		case <-firstStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for first refresh item to start")
+		}
+
+		// 仅取消外层 loopCtx（尚未调用 Drain），放行第一项后应立即停止派发第二项并回队为 waiting_worker。
+		cancelLoop()
+		close(releaseFirst)
+
+		drainCtx, cancelDrain := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancelDrain()
+		if err := worker.Drain(drainCtx); err != nil {
+			t.Fatalf("Drain failed: %v", err)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("expected second item not dispatched after loopCtx cancel, calls=%d", calls.Load())
+		}
+		var gotJob models.RemoteRefreshJob
+		if err := db.First(&gotJob, job.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if gotJob.Status != "waiting_worker" || gotJob.Succeeded != 1 {
+			t.Fatalf("expected job requeued as waiting_worker with succeeded=1, got %+v", gotJob)
+		}
+	})
 }
