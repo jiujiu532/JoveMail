@@ -5891,6 +5891,87 @@
   font-weight: 400;
 }
 
+/* DNS 服务商「添加账号」右侧滑出抽屉（对齐 Q11，兼容 1440px 桌面右侧抽屉与 390px 窄屏全宽无横向溢出） */
+.modal-backdrop.dns-account-drawer-backdrop {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: stretch end;
+  overflow: hidden;
+  padding: 0;
+  background: var(--scrim-soft);
+  backdrop-filter: none;
+}
+
+.modal-panel.dns-account-drawer {
+  --drawer-inset: clamp(1rem, 4vw, 1.25rem);
+  width: min(100%, 34rem);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  max-height: 100dvh;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  animation: dns-account-drawer-in 220ms var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+@keyframes dns-account-drawer-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+.dns-account-drawer .modal-header {
+  padding: 1rem var(--drawer-inset) 0.9rem;
+}
+
+.dns-account-drawer .modal-body {
+  align-content: start;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 1.1rem var(--drawer-inset);
+}
+
+.dns-account-drawer .dns-field-grid {
+  align-content: start;
+  min-width: 0;
+}
+
+.dns-account-drawer .modal-footer {
+  padding: 0.85rem var(--drawer-inset) max(0.85rem, env(safe-area-inset-bottom));
+}
+
+@media (max-width: 40rem) {
+  .modal-panel.dns-account-drawer {
+    width: 100%;
+    border-left: 0;
+  }
+
+  .dns-account-drawer .dns-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 横屏或高缩放时允许整层抽屉滚动，解除吸顶/吸底避免挤压表单录入区 */
+@media (max-height: 34rem) {
+  .dns-account-drawer .modal-header,
+  .dns-account-drawer .modal-footer {
+    position: static;
+  }
+
+  .dns-account-drawer .modal-body {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-panel.dns-account-drawer {
+    animation: none;
+  }
+}
+
 /* ---- W4: 批量收件核对、计费密钥三态与后台弹窗精修 ---- */
 
 /* 彩色竖条只读统计胶囊（严格只读，不绑定筛选点击态） */

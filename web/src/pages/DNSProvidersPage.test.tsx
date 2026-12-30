@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '../store';
+import { waitForAlertDialogUnmount } from '../test/modalHelpers';
 import { DNSProvidersPage } from './DNSProvidersPage';
 
 const success = (data: unknown) => Response.json({ success: true, data });
@@ -103,13 +104,36 @@ describe('DNSProvidersPage (A09 / D03 / D04)', () => {
     );
     expect(historyButtons.some((label) => label?.includes('重读现状'))).toBe(true);
 
-    // 点击「添加账号」打开模态抽屉，输入未保存敏感凭据后关闭必弹二次确认且确认关闭后清空密码框
+    // 点击「添加账号」打开右侧抽屉，校验抽屉及遮罩类名；输入未保存敏感凭据后按 Escape/取消必弹二次确认且确认关闭后清空密码框
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-dns-add-account-cta="true"]')!.click();
     });
-    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
-    const secretInput = document.querySelector<HTMLInputElement>('[role="dialog"] input[type="password"]')!;
+    const drawerDialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(drawerDialog).toBeTruthy();
+    expect(drawerDialog?.classList.contains('modal-panel')).toBe(true);
+    expect(drawerDialog?.classList.contains('dns-account-drawer')).toBe(true);
+    expect(drawerDialog?.style.maxHeight).toBe('100dvh');
+    expect(drawerDialog?.parentElement?.classList.contains('modal-backdrop')).toBe(true);
+    expect(drawerDialog?.parentElement?.classList.contains('dns-account-drawer-backdrop')).toBe(true);
+
+    const secretInput = drawerDialog!.querySelector<HTMLInputElement>('input[type="password"]')!;
     setInputValue(secretInput, 'cf-unsaved-secret-123');
+
+    // 有未保存草稿时按 Escape 触发未保存放弃确认，选择「继续编辑」后抽屉与输入内容均保留
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    const keepEditingBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')).find(
+      (b) => b.textContent?.includes('继续编辑')
+    )!;
+    expect(keepEditingBtn).toBeTruthy();
+    expect(document.querySelector('.dns-account-drawer[role="dialog"]')).toBeTruthy();
+    await act(async () => keepEditingBtn.click());
+    await waitForAlertDialogUnmount();
+    expect(document.querySelector<HTMLInputElement>('.dns-account-drawer input[type="password"]')!.value).toBe(
+      'cf-unsaved-secret-123'
+    );
+
     const cancelModalBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(
       (b) => b.textContent?.trim() === '取消'
     )!;
@@ -120,13 +144,21 @@ describe('DNSProvidersPage (A09 / D03 / D04)', () => {
     )!;
     expect(confirmDiscard).toBeTruthy();
     await act(async () => confirmDiscard.click());
+    await waitForAlertDialogUnmount();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
 
-    // 重新打开弹窗：敏感凭据必须已清空
+    // 重新打开抽屉：敏感凭据必须已清空；无未保存修改时按 Escape 直接关闭
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-dns-add-account-cta="true"]')!.click();
     });
-    expect(document.querySelector<HTMLInputElement>('[role="dialog"] input[type="password"]')!.value).toBe('');
+    const reopenedDrawer = document.querySelector<HTMLElement>('.dns-account-drawer[role="dialog"]');
+    expect(reopenedDrawer).toBeTruthy();
+    expect(reopenedDrawer!.querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe('');
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it('A09: keeps unique add CTA across empty, no-match, and populated states and shows dash stats while loading', async () => {

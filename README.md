@@ -41,7 +41,7 @@
 - **本地域收信**：SMTP 接入 → spool 耐久落盘 → 解析入库 → 控制台与 API 读取；支持保留期与 blob 安全删除顺序。
 - **批量核对**支持从本站已建域名邮箱选箱或粘贴地址清单，先预览再开轮。精准模式需要本轮归属证据，快速模式检查本轮新信。证据不足时显示待人工核对或核对不完整。任务专用 Key 只能读取指定任务的 `GET /api/batch-tasks/{id}/results`。
 - **保留期**按本站接收时间计算。自然截止后默认补核 120 秒（`BATCH_REVIEW_GRACE_SECONDS`），只处理截止前收到的邮件。实体邮箱投递记录保留 366 天以核对覆盖和重投，包含归属与消息标识、接收时间和去重指纹，不保留正文、验证码或附件。任务结论可单独删除。
-- **建箱与计费**支持单只或批量。公共域和私有域共用持有、每日创建和单批上限。私有域免费，公共域可选仅套餐、仅余额或套餐优先后余额补差。免费抵扣按站点自然月重置。货币余额、API 次数与外部付款订单分开记账。
+- **建箱与计费**支持单只或批量。公共域和私有域共用持有、每日创建和单批上限。私有域免费，公共域可选仅套餐、仅余额或套餐优先后余额补差。免费抵扣按持久站点业务时区的自然月重置。货币余额、API 次数与外部付款订单分开记账。
 - **API Key 自动化**按操作和资源授权。新建默认只允许列出个人域名邮箱、列信和读信。领取未读、下载、删除和购箱需另行授权，站内高级库存按单次租约授权。个人 Key 共用账号调用额度和 API 次数钱包。计次请求正常完成或成功受理计一次，空结果和批量同样计一次，未受理失败不扣次。
 - **Gmail / Outlook 远程连接**：连接管理、批量刷新任务、实时取信、文件夹搜索；管理面强制 `family=gmail|outlook`。
 - **清空邮件**时可用 `jovemail mail clear verify@example.com --mailbox-id 45 --yes` 锁定确认过的邮箱。请将 `45` 替换为实际邮箱编号，私域泛收使用 `0`。API Key 省略 `mailbox_id` 时按执行当时的地址操作。遇到 409 请刷新并重新确认。
@@ -49,7 +49,9 @@
 - **分享链接**：第一方邮箱与远程连接可分别分享（远程 `resource_type=remote_connection`），不与本地域 mailbox 语义混用。
 - **Webhook 与通知**：入站后投递 webhook；控制台事件流使用 `text/event-stream`。
 - **DNS / MX 运维**：域名健康检查与 DNS ChangeSet（默认禁止危险删除策略）。
-- **人类可读 API 文档**：`/api/docs.md` 与控制台「API 文档」页统一 8 章任务场景骨架；OpenAPI 驱动前端类型生成。
+- **站点业务时区**：安装时由站长确认并持久化为只读配置；日/月额度重置、统计与日历任务统一按站点业务时区归桶，不受宿主机或浏览器时区变化影响，界面显示与秒级筛选跟随浏览器本地时区。
+- **双视角任务中心与快照导出**：个人工作台（`/app/tasks`）与管理后台（`/admin/tasks`）分视角汇聚刷新、批量核对、站点巡检与后台导出进度；通用导出（XLSX / CSV）在受理时按一致读视图冻结授权快照，下载前复核当前权限与过期时间。
+- **人类可读 API 文档与 API 调试**：官网 `/docs` 与 `/api/docs.md` 统一承载完整 8 章任务场景与公开接口参考；个人工作台 `/app/api-debug` 提供独立的「API 调试」工作台（仅支持公开与 API Key 端点试调，不含 Session/管理接口，章节可直达官网 `/docs`）。公开 OpenAPI 与控制台内部双契约共同驱动前端类型生成，内部写请求通过 `X-Console-Contract` 握手头确保前后端同版配套。
 - **安全底线**：远程凭据 AES-GCM（`SECRET_ENCRYPTION_KEY`）；响应/日志/OpenAPI 示例不回传 secret、refresh token；远程错误走公开脱敏文案。
 
 ## 项目功能流程
@@ -69,7 +71,7 @@ flowchart LR
   CONSOLE --> FP["域名邮箱：本站 MX 收信"]
   CONSOLE --> RM["高级邮箱：自绑与租用账号收信"]
   CONSOLE --> EXT["外部邮箱：管理自绑账号"]
-  CONSOLE --> AUTO["API Key / Webhook / 文档"]
+  CONSOLE --> AUTO["API Key / Webhook / API 调试 / 文档"]
 ```
 
 </details>
@@ -178,7 +180,7 @@ go build -o jovemail ./cmd/server
 
 默认从 `web/dist` 加载前端。若要嵌入二进制，先将 `web/dist` 的内容复制到 `internal/frontend/dist`，再给 `go build` 加上 `-tags embed_frontend`，参见 `Dockerfile`。
 
-- **构建版本**：Go 默认值来自 `internal/version/version.go`。`npm --prefix web run gen:api` 使用 `web/package.json` 中的前端包版本填写 OpenAPI 快照的 `info.version`。在仓库根目录运行 `go test ./internal/version -count=1`，可检查这些版本及锁文件的两处根版本是否一致。
+- **构建版本**：Go 默认值来自 `internal/version/version.go`。`npm --prefix web run gen:api` 使用 `web/package.json` 中的前端包版本，同时填写公开 `openapi-snapshot.json` 与内部 `console-contract-snapshot.json` 的 `info.version`。在仓库根目录运行 `go test ./internal/version -count=1`，可检查根目录 `VERSION`、`web/package.json`、锁文件两处根版本及两份契约快照的 `info.version`（共 6 项）是否与 Go 默认版本一致。
 - **发行信息**：顶部徽标对应根目录 `VERSION`，源码默认值不表示已发布版本。公开发行请以发布记录为准，运行实例可查 `GET /api/version`。需要指定构建版本时，可给 `go build` 加上 `-ldflags="-X jovemail/internal/version.Version=<版本号>"`，或在镜像构建时传入 `VERSION`、`COMMIT`、`BUILD_TIME`。
 
 ## 项目结构
@@ -187,7 +189,7 @@ go build -o jovemail ./cmd/server
 | --- | --- |
 | `cmd/server` | HTTP + 可选 all-in-one（含 spool 等） |
 | `cmd/worker` | 可选独立 Worker（按 `WORKER_ROLES` 消费 `inbound`/`refresh`/`review`/`export`，默认单机一体无需启动） |
-| `cmd/openapi-snapshot` | 输出 OpenAPI JSON |
+| `cmd/openapi-snapshot` | 输出公开 OpenAPI 与控制台内部契约 JSON（`--scope public\|internal`） |
 | `internal/http` | Gin 路由与 handlers（第一方 / 远程分文件） |
 | `internal/apispec` | OpenAPI + `/api/docs.md` 生成 |
 | `internal/smtp` + `internal/spool` | 入站耐久与物化 |
@@ -196,17 +198,18 @@ go build -o jovemail ./cmd/server
 | `internal/secret` | AES-GCM 密封 |
 | `internal/db` + `internal/models` | 迁移双轨 + GORM 模型 |
 | `web/` | Vite React 控制台（产品 UI） |
-| `openapi-snapshot.json` | OpenAPI 快照（前端 codegen 输入） |
+| `openapi-snapshot.json`、`console-contract-snapshot.json` | 公开与内部双契约快照（分别生成 `web/src/types/generated.ts` 与 `internal.generated.ts`） |
 
 ## API 与文档
 
 | 入口 | 说明 |
 | --- | --- |
-| 控制台 → API 文档 | 8 章场景 + 试调（试调过滤 Session 专用端点） |
-| `GET /api/docs.md` | 同结构 Markdown |
-| `GET /api/openapi.json` | OpenAPI |
+| 官网 `/docs` | 完整 8 章任务场景与公开接口参考 |
+| 个人工作台 `/app/api-debug`（API 调试） | 独立接口试调工作台，仅支持公开与 API Key 端点（不含 Session/管理接口），章节可直达官网 `/docs` |
+| `GET /api/docs.md` | 与官网 `/docs` 同结构的 8 章 Markdown |
+| `GET /api/openapi.json` | 公开 OpenAPI 文档 |
 | `GET /api/skill.md` | Agent/技能向说明 |
-| `GET /api/version` | 版本元数据 |
+| `GET /api/version` | 版本元数据与控制台契约握手标识 |
 
 常用自动化：
 
@@ -228,9 +231,11 @@ curl -s "$BASE/api/emails/next?email=user@your.domain" \
 
 ```bash
 cd web
-npm run gen:api      # 刷新 openapi-snapshot.json + src/types/generated.ts
-npm run check:api    # 生成后要求工作区干净
+npm run gen:api      # 经 cmd/openapi-snapshot --scope public|internal 刷新双契约快照与类型（openapi-snapshot.json、console-contract-snapshot.json、src/types/generated.ts、src/types/internal.generated.ts）
+npm run check:api    # 重新生成并校验上述四份产物与工作区完全一致
 ```
+
+控制台内部写请求通过 `X-Console-Contract` 握手头确保前后端同版配套（错版或缺头返回 `409 CLIENT_VERSION_MISMATCH` 且零副作用）；公开 API Key 自动化调用不受该握手头限制。
 
 ## 配置与安全要点
 
@@ -269,7 +274,7 @@ npm test
 npm run build
 ```
 
-CI（GitHub Actions）在 push / PR 到 `main` 时会跑：Go 测试与构建、Web 测试与构建、OpenAPI 契约检查（`check:api`）。
+CI（GitHub Actions，见 `.github/workflows/ci.yml`）在 `push` 到 `main`、`dev`、`feat/**`、`fix/**`、`refactor/**` 及 `pull_request` 到 `main`、`dev` 时触发（仅文档/脚本等 `paths-ignore` 路径变更时跳过），包含 5 个并行 Job：`Go test, race & build`、`Go lint (golangci-lint)`、`PostgreSQL 16 integration & race`（零跳过门禁）、`Web test & build`、`OpenAPI contract`（`check:api` 四文件双契约校验）。
 
 ## 许可证
 

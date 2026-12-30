@@ -41,7 +41,7 @@ To fetch mail in Advanced Mail with `X-API-Key`, use a key that belongs to an ac
 - **Local receive path**: SMTP accept → durable spool write → parse → store → console/API read; retention and safe blob delete ordering.
 - **Batch review** lets you select existing local domain mailboxes or paste a list and preview it before starting a round. Precise mode needs evidence linking mail to the expected event. Quick mode checks new arrivals in that round. Ambiguous or incomplete results are flagged. A task key can only read `GET /api/batch-tasks/{id}/results` for its assigned task.
 - **Retention** starts at local server acceptance. A 120-second grace period (`BATCH_REVIEW_GRACE_SECONDS`) lets processing finish for mail received by the deadline. For 366 days, delivery evidence for local mailbox records retains ownership and message identifiers, acceptance time and a replay fingerprint. It excludes message bodies, codes and attachments. Task results can be deleted independently.
-- **Mailbox limits and billing** share holding, daily creation and per-batch limits across public and private domains. Private domains are free. Public domains support plan only, wallet only, or plan first with the wallet covering the difference. Included credits reset each local calendar month. Cash balances, API calls and external orders have separate accounting.
+- **Mailbox limits and billing** share holding, daily creation and per-batch limits across public and private domains. Private domains are free. Public domains support plan only, wallet only, or plan first with the wallet covering the difference. Included credits reset each site calendar month (bound to the persisted site business timezone). Cash balances, API calls and external orders have separate accounting.
 - **API keys** delegate operations and resources. The default allows listing personal domain mailboxes and listing and reading their messages. Claiming unread messages, downloads, deletion and purchases require separate grants. Rental access is tied to an individual lease. Keys share account call quotas and the API wallet. Each completed or accepted metered request costs one call, including empty results and batches. Rejected requests are free.
 - **Gmail / Outlook connections**: connection management, bulk refresh jobs, live fetch, folder search; management APIs require `family=gmail|outlook`.
 - **Clearing mail** with `jovemail mail clear verify@example.com --mailbox-id 45 --yes` targets the mailbox you confirmed. Replace `45` with its ID, or use `0` for private catch-all mail. Omitting `mailbox_id` with an API key targets the address at execution time. Refresh and confirm again after a 409 response.
@@ -49,7 +49,9 @@ To fetch mail in Advanced Mail with `X-API-Key`, use a key that belongs to an ac
 - **Share links**: first-party mailbox shares and remote shares (`resource_type=remote_connection`) are separate; do not reuse local mailbox share semantics for remote.
 - **Webhooks & notifications**: webhook delivery after inbound; console event streams use `text/event-stream`.
 - **DNS / MX ops**: domain health checks and DNS ChangeSets (dangerous deletes restricted by default).
-- **Human-readable API docs**: `/api/docs.md` and the console API page share an 8-chapter task-scenario skeleton; OpenAPI drives frontend codegen.
+- **Site business timezone**: confirmed once during installation and persisted as read-only; daily/monthly quota resets, stats, and calendar jobs follow the site business timezone regardless of host or browser timezone changes, while UI display and second-level range filters follow the browser timezone.
+- **Dual-perspective task center & snapshot exports**: separate personal (`/app/tasks`) and admin (`/admin/tasks`) task centers aggregate refresh, batch review, site inspection, and background export jobs; general exports (XLSX / CSV) freeze an authorized consistent-read snapshot at acceptance and re-verify current permissions and expiry before download.
+- **Human-readable API docs & API Debug**: public `/docs` and `/api/docs.md` share the full 8-chapter task-scenario guide and public API reference; the personal workspace `/app/api-debug` provides a standalone **API Debug** workbench for public and API-key endpoints only (excluding session/admin routes), with direct links back to `/docs` chapters. Public OpenAPI and console internal contracts drive frontend codegen, and internal write requests carry `X-Console-Contract` to keep frontend and server versions aligned.
 - **Security baseline**: remote credentials sealed with AES-GCM (`SECRET_ENCRYPTION_KEY`); secrets and refresh tokens never appear in responses, logs, or OpenAPI examples; remote provider errors use public sanitized messages.
 
 ## Product flows
@@ -69,7 +71,7 @@ flowchart LR
   CONSOLE --> FP["Domain Mail: local MX mail"]
   CONSOLE --> RM["Advanced Mail: linked and rented accounts"]
   CONSOLE --> EXT["External Accounts: manage linked accounts"]
-  CONSOLE --> AUTO["API Key / Webhook / docs"]
+  CONSOLE --> AUTO["API Key / Webhook / API Debug / docs"]
 ```
 
 </details>
@@ -178,7 +180,7 @@ go build -o jovemail ./cmd/server
 
 The server loads `web/dist` by default. To embed the frontend, copy the contents of `web/dist` to `internal/frontend/dist` first, then add `-tags embed_frontend` to `go build` as shown in the `Dockerfile`.
 
-- **Build versions**: Go defaults to the version in `internal/version/version.go`. `npm --prefix web run gen:api` sets the OpenAPI snapshot's `info.version` to the frontend package version in `web/package.json`. Run `go test ./internal/version -count=1` from the repository root to check these values and both root version fields in the lockfile.
+- **Build versions**: Go defaults to the version in `internal/version/version.go`. `npm --prefix web run gen:api` writes the frontend package version from `web/package.json` into `info.version` for both `openapi-snapshot.json` and `console-contract-snapshot.json`. Run `go test ./internal/version -count=1` from the repository root to verify that root `VERSION`, `web/package.json`, both root fields in `web/package-lock.json`, and both contract snapshots (6 fields total) all match the Go default version.
 - **Releases**: The badge above reflects the root `VERSION` file. Source defaults do not indicate a published release. Check the release history for published versions and `GET /api/version` for a running instance. To override a build version, add `-ldflags="-X jovemail/internal/version.Version=<version>"` to `go build` or pass `VERSION`, `COMMIT` and `BUILD_TIME` when building an image.
 
 ## Layout
@@ -187,7 +189,7 @@ The server loads `web/dist` by default. To embed the frontend, copy the contents
 | --- | --- |
 | `cmd/server` | HTTP + optional all-in-one (including spool) |
 | `cmd/worker` | Optional standalone worker (`inbound`/`refresh`/`review`/`export` via `WORKER_ROLES`; unused in default all-in-one mode) |
-| `cmd/openapi-snapshot` | Emits OpenAPI JSON |
+| `cmd/openapi-snapshot` | Emits public OpenAPI and console internal contract JSON (`--scope public\|internal`) |
 | `internal/http` | Gin routes and handlers (first-party / remote split) |
 | `internal/apispec` | OpenAPI + `/api/docs.md` generators |
 | `internal/smtp` + `internal/spool` | Ingress durability and materialization |
@@ -196,17 +198,18 @@ The server loads `web/dist` by default. To embed the frontend, copy the contents
 | `internal/secret` | AES-GCM seal/open |
 | `internal/db` + `internal/models` | Dual-track migrations + GORM models |
 | `web/` | Vite React console (product UI) |
-| `openapi-snapshot.json` | OpenAPI snapshot (frontend codegen input) |
+| `openapi-snapshot.json`, `console-contract-snapshot.json` | Public & internal contract snapshots (inputs for `web/src/types/generated.ts` and `internal.generated.ts`) |
 
 ## API & docs
 
 | Entry | Purpose |
 | --- | --- |
-| Console → API Docs | 8-chapter scenarios + try-it (session-only endpoints filtered) |
-| `GET /api/docs.md` | Same structure as Markdown |
-| `GET /api/openapi.json` | OpenAPI |
+| Public `/docs` | Full 8-chapter task scenarios and public API reference |
+| Workspace `/app/api-debug` (**API Debug**) | Standalone try-it workbench for public and API-key endpoints only (no session/admin routes), with direct links to `/docs` chapters |
+| `GET /api/docs.md` | Same 8-chapter structure as Markdown |
+| `GET /api/openapi.json` | Public OpenAPI document |
 | `GET /api/skill.md` | Agent / skill-oriented notes |
-| `GET /api/version` | Version metadata |
+| `GET /api/version` | Version metadata and console contract handshake identifier |
 
 Common automation:
 
@@ -228,9 +231,11 @@ Frontend type generation:
 
 ```bash
 cd web
-npm run gen:api      # refresh openapi-snapshot.json + src/types/generated.ts
-npm run check:api    # regenerate and require a clean git tree
+npm run gen:api      # invokes cmd/openapi-snapshot --scope public|internal to refresh openapi-snapshot.json, console-contract-snapshot.json, src/types/generated.ts, and src/types/internal.generated.ts
+npm run check:api    # regenerate and require all 4 contract/type artifacts to match git HEAD
 ```
+
+Console internal write requests send the `X-Console-Contract` handshake header so frontend and server versions stay aligned (missing or mismatched versions return `409 CLIENT_VERSION_MISMATCH` with zero side effects); public API-key automation calls do not require this header.
 
 ## Configuration & security
 
@@ -269,7 +274,7 @@ npm test
 npm run build
 ```
 
-CI (GitHub Actions) on push/PR to `main` runs: Go test & build, web test & build, and OpenAPI contract check (`check:api`).
+CI (GitHub Actions, `.github/workflows/ci.yml`) triggers on `push` to `main`, `dev`, `feat/**`, `fix/**`, and `refactor/**`, and on `pull_request` to `main` and `dev` (skipping docs/script-only paths in `paths-ignore`). It runs 5 parallel jobs: `Go test, race & build`, `Go lint (golangci-lint)`, `PostgreSQL 16 integration & race` (zero-skip gate), `Web test & build`, and `OpenAPI contract` (`check:api` across all 4 contract/type artifacts).
 
 ## License
 

@@ -76,6 +76,23 @@
   min-width: 0;
 }
 
+/* 覆盖 .select-dropdown-sm 默认 width: 100%，确保 Row 1 下拉筛选与时间范围、搜索框紧凑同行 */
+.dwb-toolbar-left .select-dropdown,
+.dwb-toolbar-left .select-dropdown-sm,
+.dwb-toolbar-maint .select-dropdown,
+.dwb-toolbar-maint .select-dropdown-sm {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.dwb-toolbar-left .select-dropdown-sm .select-dropdown-trigger {
+  height: 2rem;
+  min-height: 2rem;
+  min-width: 7rem;
+  max-width: 15rem;
+  white-space: nowrap;
+}
+
 .dwb-toolbar-right {
   display: flex;
   flex: 0 1 auto;
@@ -424,10 +441,12 @@
   background: var(--panel);
 }
 
-.dwb-toolbar-maint .select-dropdown-trigger {
+.dwb-toolbar-maint .select-dropdown-trigger,
+.dwb-toolbar-maint .select-dropdown-sm .select-dropdown-trigger {
   height: 1.75rem;
   min-height: 1.75rem;
   font-size: 0.75rem;
+  white-space: nowrap;
 }
 
 /* 刷新中表体柔和视觉提示（保留已有行，不闪烁白屏） */
@@ -1336,6 +1355,17 @@
 
   .dwb-search-box {
     flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .dwb-toolbar-left .select-dropdown,
+  .dwb-toolbar-left .select-dropdown-sm {
+    flex: 1 1 8.5rem;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .dwb-toolbar-left .select-dropdown-sm .select-dropdown-trigger {
     max-width: none;
   }
 

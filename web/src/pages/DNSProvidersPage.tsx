@@ -1748,10 +1748,12 @@ function AddDnsAccountDialog({
       <DialogShell
         open={open}
         titleId={titleId}
+        backdropClassName="modal-backdrop dns-account-drawer-backdrop"
+        className="modal-panel dns-account-drawer"
+        style={{ maxHeight: '100dvh' }}
         onClose={requestClose}
         closeOnBackdrop={!discardConfirmOpen}
         closeOnEscape={!discardConfirmOpen}
-        style={{ width: 'min(100%, 34rem)' }}
       >
         <div className="modal-header">
           <div>

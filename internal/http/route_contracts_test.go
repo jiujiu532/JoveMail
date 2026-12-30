@@ -303,7 +303,7 @@ func TestRouteRegistryMatchesGinBidirectionally(t *testing.T) {
 		}
 	}
 
-	// 以独立基准表驱动全量 99 条管理/DNS/version-check 路由的 canManageRoute 矩阵核查。
+	// 以独立基准表驱动全量 114 条管理/DNS/version-check 路由的 canManageRoute 矩阵核查。
 	root := &models.User{ID: 1, Role: models.UserRoleAdmin, IsRoot: true, Enabled: true}
 	ordinary := &models.User{ID: 2, Role: models.UserRoleUser, Enabled: true}
 	disabledRoot := &models.User{ID: 3, Role: models.UserRoleAdmin, IsRoot: true, Enabled: false}
@@ -366,7 +366,7 @@ func TestRouteRegistryMatchesGinBidirectionally(t *testing.T) {
 	}
 }
 
-// TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests 经由真实 NewRouter 全量探测全部 99 条管理/DNS/version-check 路由，
+// TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests 经由真实 NewRouter 全量探测全部 114 条管理/DNS/version-check 路由，
 // 验证匿名、普通用户、以及仅有 exports 权限的管理员访问时一律返回 404（绝不暴露 200/400/409/500）。
 func TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests(t *testing.T) {
 	db := httpTestDB(t)
@@ -428,7 +428,7 @@ func TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests(t *testing.T) {
 	})
 
 	for _, principal := range principals {
-		// 重置测试限流器避免 99 条全量探测触发 IP 级限流干扰 404 断言。
+		// 重置测试限流器避免 114 条全量探测触发 IP 级限流干扰 404 断言。
 		h.RateLimiter = ratelimit.New()
 		for _, key := range keys {
 			target := concretePath(key.path)
