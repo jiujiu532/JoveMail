@@ -352,7 +352,8 @@ func TestRemoteImportJobVerifyLiveSuccessRejectDegradedStorageAndQuotaRecovery(t
 	}
 
 	// 并发名额回收专项验证（顺序无关）：配额 2、并发 10，2 条失效 + 2 条有效。
-	// 无论 4 条 goroutine 以 24 种调度顺序中的哪一种抢占名额，失效账号删库释放后两条有效账号都必须全部入库且零误判 quota_exceeded。
+	// 无论 4 条 goroutine 以 24 种调度顺序中的哪一种抢占名额，两条有效账号都必须全部入库且零误判 quota_exceeded；
+	// 若有效账号已先占满 2/2 配额且在途验活归零，剩余失效账号按配额上限记 quota_exceeded（不超额插库探测）。
 	t.Run("concurrent_quota_recovery_on_invalid_reject", func(t *testing.T) {
 		ch, cu, _ := newRemoteImportHandlerTest(t)
 		freePlan := models.Plan{
@@ -399,8 +400,15 @@ func TestRemoteImportJobVerifyLiveSuccessRejectDegradedStorageAndQuotaRecovery(t
 			t.Fatalf("concurrent create = %d body=%s", cw.Code, cw.Body.String())
 		}
 		cDone := waitImportJobTerminal(t, ch.DB, decodeImportJob(t, cw.Body.Bytes()).ID)
-		if cDone.Status != "completed" || cDone.Total != 4 || cDone.Processed != 4 || cDone.Created != 2 || cDone.Rejected != 2 || cDone.Failed != 0 {
-			t.Fatalf("concurrent quota recovery counters = %+v, want created=2 rejected=2 failed=0", cDone)
+		if cDone.Status != "completed" ||
+			cDone.Total != 4 ||
+			cDone.Processed != 4 ||
+			cDone.Created != 2 ||
+			cDone.Skipped != 0 ||
+			cDone.Degraded != 0 ||
+			cDone.StorageStopped != 0 ||
+			cDone.Rejected+cDone.Failed != 2 {
+			t.Fatalf("concurrent quota recovery counters = %+v, want created=2 and rejected+failed=2", cDone)
 		}
 		var stored int64
 		if err := ch.DB.Model(&models.RemoteConnection{}).Where("owner_id = ?", cu.ID).Count(&stored).Error; err != nil {
@@ -408,6 +416,134 @@ func TestRemoteImportJobVerifyLiveSuccessRejectDegradedStorageAndQuotaRecovery(t
 		}
 		if stored != 2 {
 			t.Fatalf("concurrent quota recovery stored = %d, want 2", stored)
+		}
+		var cLogs []models.RemoteImportLog
+		if err := ch.DB.Where("job_id = ?", cDone.ID).Find(&cLogs).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(cLogs) != 4 {
+			t.Fatalf("concurrent quota recovery logs len = %d, want 4", len(cLogs))
+		}
+		cByAddr := make(map[string]models.RemoteImportLog, len(cLogs))
+		for _, row := range cLogs {
+			cByAddr[row.Address] = row
+		}
+		for _, addr := range []string{"good-1@outlook.com", "good-2@outlook.com"} {
+			row, exists := cByAddr[addr]
+			if !exists || row.Status != "created" || row.ConnectionID == nil {
+				t.Fatalf("valid account %s log = %+v, want created with connection_id", addr, row)
+			}
+		}
+		var rejectedLogs, quotaLogs int
+		for _, addr := range []string{"invalid-1@outlook.com", "invalid-2@outlook.com"} {
+			row, exists := cByAddr[addr]
+			if !exists || row.ConnectionID != nil {
+				t.Fatalf("invalid account %s log = %+v, want nil connection_id", addr, row)
+			}
+			switch row.Status {
+			case "rejected_invalid":
+				if row.Error != "reauthorization required" {
+					t.Fatalf("invalid account %s rejected error = %q", addr, row.Error)
+				}
+				rejectedLogs++
+			case "quota_exceeded":
+				if row.Error != "远程邮箱连接数已达当前套餐上限" {
+					t.Fatalf("invalid account %s quota error = %q", addr, row.Error)
+				}
+				quotaLogs++
+			default:
+				t.Fatalf("invalid account %s unexpected status = %+v", addr, row)
+			}
+		}
+		if rejectedLogs != cDone.Rejected || quotaLogs != cDone.Failed {
+			t.Fatalf("invalid logs breakdown rejected=%d quota=%d, counters=%+v", rejectedLogs, quotaLogs, cDone)
+		}
+	})
+
+	// 确定性全量名额回收验证：配额 2、并发 10，3 条失效 + 1 条有效。
+	// 因有效账号最多仅占 1/2 槽位、永不永久占满配额，无论何种调度顺序均必触发等待回收并固定得到 created=1、rejected=3、failed=0。
+	t.Run("concurrent_quota_recovery_all_invalid_rejected", func(t *testing.T) {
+		ch, cu, _ := newRemoteImportHandlerTest(t)
+		freePlan := models.Plan{
+			Code:      models.PlanCodeFree,
+			Name:      "Free",
+			IsActive:  true,
+			QuotaJSON: `{"remote_connections":2}`,
+		}
+		if err := ch.DB.Create(&freePlan).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := quota.CreateInitialPlanBenefitVersion(ch.DB, &freePlan, 0, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		ch.remoteImportSyncFunc = func(ctx context.Context, connID, ownerID uint) (remotesync.Result, error) {
+			var conn models.RemoteConnection
+			if err := ch.DB.First(&conn, connID).Error; err != nil {
+				return remotesync.Result{}, err
+			}
+			if strings.HasPrefix(conn.Address, "invalid-") {
+				time.Sleep(20 * time.Millisecond)
+				return remotesync.Result{}, &remotesync.GraphTokenError{
+					StatusCode:  http.StatusBadRequest,
+					Code:        "invalid_grant",
+					Description: "expired",
+				}
+			}
+			return remotesync.Result{ConnectionID: connID, Status: "healthy", Imported: 1, Complete: true}, nil
+		}
+		cBody, _ := json.Marshal(map[string]any{
+			"family":      "outlook",
+			"verify_live": true,
+			"concurrency": 10,
+			"connections": []map[string]any{
+				{"line": 1, "provider_kind": "microsoft_graph", "address": "invalid-1@outlook.com", "secret": "bad-1"},
+				{"line": 2, "provider_kind": "microsoft_graph", "address": "invalid-2@outlook.com", "secret": "bad-2"},
+				{"line": 3, "provider_kind": "microsoft_graph", "address": "invalid-3@outlook.com", "secret": "bad-3"},
+				{"line": 4, "provider_kind": "microsoft_graph", "address": "good-1@outlook.com", "secret": "good-1"},
+			},
+		})
+		cc, cw := remoteContext(http.MethodPost, "/api/remote-connections/import-jobs", cBody, cu)
+		ch.createRemoteImportJob(cc)
+		if cw.Code != http.StatusCreated {
+			t.Fatalf("concurrent create = %d body=%s", cw.Code, cw.Body.String())
+		}
+		cDone := waitImportJobTerminal(t, ch.DB, decodeImportJob(t, cw.Body.Bytes()).ID)
+		if cDone.Status != "completed" ||
+			cDone.Total != 4 ||
+			cDone.Processed != 4 ||
+			cDone.Created != 1 ||
+			cDone.Rejected != 3 ||
+			cDone.Failed != 0 ||
+			cDone.Skipped != 0 ||
+			cDone.Degraded != 0 ||
+			cDone.StorageStopped != 0 {
+			t.Fatalf("deterministic quota recovery counters = %+v, want created=1 rejected=3 failed=0", cDone)
+		}
+		var stored int64
+		if err := ch.DB.Model(&models.RemoteConnection{}).Where("owner_id = ?", cu.ID).Count(&stored).Error; err != nil {
+			t.Fatal(err)
+		}
+		if stored != 1 {
+			t.Fatalf("deterministic quota recovery stored = %d, want 1", stored)
+		}
+		var cLogs []models.RemoteImportLog
+		if err := ch.DB.Where("job_id = ?", cDone.ID).Find(&cLogs).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(cLogs) != 4 {
+			t.Fatalf("deterministic quota recovery logs len = %d, want 4", len(cLogs))
+		}
+		cByAddr := make(map[string]models.RemoteImportLog, len(cLogs))
+		for _, row := range cLogs {
+			cByAddr[row.Address] = row
+		}
+		if row, exists := cByAddr["good-1@outlook.com"]; !exists || row.Status != "created" || row.ConnectionID == nil {
+			t.Fatalf("deterministic good-1 log = %+v, want created", row)
+		}
+		for _, addr := range []string{"invalid-1@outlook.com", "invalid-2@outlook.com", "invalid-3@outlook.com"} {
+			if row, exists := cByAddr[addr]; !exists || row.Status != "rejected_invalid" || row.ConnectionID != nil || row.Error != "reauthorization required" {
+				t.Fatalf("deterministic %s log = %+v, want rejected_invalid", addr, row)
+			}
 		}
 	})
 }
