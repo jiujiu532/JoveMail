@@ -1,8 +1,9 @@
-import { useEffect, useId, useMemo, useRef } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowUpRight,
+  Download,
   Info,
   Loader2,
   ShieldAlert,
@@ -15,10 +16,13 @@ import { DialogShell, EmptyState } from '../../components/shared';
 import { Badge, Button } from '../../components/ui';
 import { queryKeys } from '../../lib/queryKeys';
 import { useAppStore } from '../../store';
+import { downloadConsoleExport } from '../exports/api';
 import { fetchAdminTaskDetail, fetchAppTaskDetail, stopConsoleTask } from './api';
 import {
   formatTaskDuration,
+  formatTaskFileSize,
   formatTaskLocalDateTime,
+  taskExportFileStatusBadgeVariant,
   taskStatusBadgeVariant,
   useTaskCenterCopy,
 } from './copy';
@@ -27,6 +31,8 @@ import type {
   ConsoleTaskDetail,
   TaskBatchReviewDetail,
   TaskDomainCheckDetail,
+  TaskExportDetail,
+  TaskExportFileStatus,
   TaskRemoteImportDetail,
   TaskRemoteRefreshDetail,
   TaskSide,
@@ -141,15 +147,144 @@ function asDomainCheckDetail(detail: unknown): TaskDomainCheckDetail {
   };
 }
 
-function isInaccessibleError(error: unknown): boolean {
-  if (error instanceof ApiError) {
-    return error.status === 404 || error.status === 403;
+const VALID_EXPORT_FILE_STATUSES = new Set<TaskExportFileStatus>([
+  'ready',
+  'expired',
+  'revoked',
+  'unavailable',
+  'none',
+]);
+
+function parseExportFileStatus(
+  value: unknown,
+  fallback?: TaskExportFileStatus
+): TaskExportFileStatus {
+  if (typeof value === 'string' && VALID_EXPORT_FILE_STATUSES.has(value as TaskExportFileStatus)) {
+    return value as TaskExportFileStatus;
   }
+  if (fallback && VALID_EXPORT_FILE_STATUSES.has(fallback)) {
+    return fallback;
+  }
+  return 'none';
+}
+
+function isExportExpiredByClock(expiresAt: string | null | undefined): boolean {
+  if (!expiresAt) return false;
+  const ms = Date.parse(expiresAt);
+  return !Number.isNaN(ms) && ms <= Date.now();
+}
+
+function resolveEffectiveExportFileStatus(
+  fileStatus: TaskExportFileStatus,
+  expiresAt: string | null | undefined
+): TaskExportFileStatus {
+  if (fileStatus === 'ready' && isExportExpiredByClock(expiresAt)) {
+    return 'expired';
+  }
+  return fileStatus;
+}
+
+function asExportDetail(task: ConsoleTaskDetail): TaskExportDetail {
+  const raw = asObject(task.detail);
+  const exportIdRaw = raw.export_id;
+  const exportId =
+    typeof exportIdRaw === 'string' && exportIdRaw.trim()
+      ? exportIdRaw.trim()
+      : typeof exportIdRaw === 'number' && Number.isFinite(exportIdRaw)
+        ? String(exportIdRaw)
+        : String(task.source_id);
+
+  const dataset =
+    typeof raw.dataset === 'string' && raw.dataset.trim()
+      ? raw.dataset.trim()
+      : typeof raw.resource === 'string' && raw.resource.trim()
+        ? raw.resource.trim()
+        : task.dataset ?? '';
+
+  const format =
+    typeof raw.format === 'string' && raw.format.trim()
+      ? raw.format.trim()
+      : task.format ?? '';
+
+  const scopeMode = typeof raw.scope_mode === 'string' ? raw.scope_mode.trim() : '';
+
+  const rowCount =
+    typeof raw.row_count === 'number' && Number.isFinite(raw.row_count)
+      ? raw.row_count
+      : task.total;
+
+  const writtenRows =
+    typeof raw.written_rows === 'number' && Number.isFinite(raw.written_rows)
+      ? raw.written_rows
+      : task.processed;
+
+  const fileStatus = parseExportFileStatus(raw.file_status, task.file_status);
+
+  const artifactFilename =
+    typeof raw.artifact_filename === 'string' && raw.artifact_filename.trim()
+      ? raw.artifact_filename.trim()
+      : task.artifact_filename;
+
+  const artifactSizeBytes =
+    typeof raw.artifact_size_bytes === 'number' && Number.isFinite(raw.artifact_size_bytes)
+      ? raw.artifact_size_bytes
+      : typeof raw.file_size_bytes === 'number' && Number.isFinite(raw.file_size_bytes)
+        ? raw.file_size_bytes
+        : task.artifact_size_bytes;
+
+  const retentionHours =
+    typeof raw.retention_hours === 'number' && Number.isFinite(raw.retention_hours)
+      ? raw.retention_hours
+      : undefined;
+
+  const expiresAt =
+    typeof raw.expires_at === 'string'
+      ? raw.expires_at
+      : raw.expires_at === null
+        ? null
+        : (task.expires_at ?? null);
+
+  const downloadPath =
+    typeof raw.download_path === 'string' && raw.download_path.trim()
+      ? raw.download_path.trim()
+      : task.download_path;
+
+  const reasonCode =
+    typeof raw.reason_code === 'string' && raw.reason_code.trim()
+      ? raw.reason_code.trim()
+      : task.public_reason;
+
+  return {
+    export_id: exportId,
+    dataset,
+    format,
+    scope_mode: scopeMode,
+    row_count: rowCount,
+    written_rows: writtenRows,
+    file_status: fileStatus,
+    artifact_filename: artifactFilename,
+    artifact_size_bytes: artifactSizeBytes,
+    retention_hours: retentionHours,
+    expires_at: expiresAt,
+    download_path: downloadPath,
+    downloadable: Boolean(raw.downloadable),
+    reason_code: reasonCode,
+    resumable: Boolean(raw.resumable),
+  };
+}
+
+function getHttpErrorStatus(error: unknown): number | null {
+  if (error instanceof ApiError) return error.status;
   if (error && typeof error === 'object' && 'status' in error) {
     const status = (error as { status?: unknown }).status;
-    return status === 404 || status === 403;
+    return typeof status === 'number' ? status : null;
   }
-  return false;
+  return null;
+}
+
+function isInaccessibleError(error: unknown): boolean {
+  const status = getHttpErrorStatus(error);
+  return status === 404 || status === 403;
 }
 
 /**
@@ -255,10 +390,20 @@ export function TaskDetailDrawer({
 
   const detail = detailQuery.data;
 
+  const exportDetail = useMemo(
+    () => (detail && detail.kind === 'export' ? asExportDetail(detail) : null),
+    [detail]
+  );
+
+  const exportEffectiveFileStatus = exportDetail
+    ? resolveEffectiveExportFileStatus(exportDetail.file_status, exportDetail.expires_at)
+    : null;
+
   const canStop =
     Boolean(detail) &&
     side === 'app' &&
     detail!.side === 'app' &&
+    detail!.kind !== 'export' &&
     detail!.available_actions.includes('stop') &&
     !detail!.stop_requested &&
     (detail!.kind !== 'batch_review' || (detail!.round_id != null && detail!.round_id > 0));
@@ -304,6 +449,15 @@ export function TaskDetailDrawer({
                   <Badge variant={taskStatusBadgeVariant(detail.status)} size="sm">
                     {copy.getStatusLabel(detail.status)}
                   </Badge>
+                  {exportEffectiveFileStatus ? (
+                    <Badge
+                      variant={taskExportFileStatusBadgeVariant(exportEffectiveFileStatus)}
+                      size="sm"
+                      data-task-drawer-file-status={exportEffectiveFileStatus}
+                    >
+                      {copy.getExportFileStatusLabel(exportEffectiveFileStatus)}
+                    </Badge>
+                  ) : null}
                   {detail.stop_requested ? (
                     <Badge variant="warning" size="sm">
                       {copy.breakdown.stopRequestedTag}
@@ -425,7 +579,7 @@ export function TaskDetailDrawer({
                 </div>
               </div>
 
-              {detail.public_reason ? (
+              {detail.public_reason && detail.kind !== 'export' ? (
                 <div className="flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-2 text-xs text-[var(--foreground)]">
                   <Info size={14} className="shrink-0 mt-0.5 text-[var(--muted)]" aria-hidden="true" />
                   <span>
@@ -488,6 +642,27 @@ export function TaskDetailDrawer({
             ) : detail.kind === 'domain_check' ? (
               <DomainCheckDetailSection
                 domainDetail={asDomainCheckDetail(detail.detail)}
+              />
+            ) : detail.kind === 'export' && exportDetail ? (
+              <ExportDetailSection
+                side={side}
+                detail={detail}
+                exportDetail={exportDetail}
+                onDownloadAccessInvalidated={() => {
+                  void queryClient.invalidateQueries({ queryKey });
+                  void queryClient.invalidateQueries({
+                    queryKey:
+                      side === 'admin'
+                        ? queryKeys.admin.tasksRoot
+                        : queryKeys.tasks.listRoot(userId),
+                  });
+                  void queryClient.invalidateQueries({
+                    queryKey:
+                      side === 'admin'
+                        ? queryKeys.admin.exportsRoot
+                        : queryKeys.exports.listRoot(userId),
+                  });
+                }}
               />
             ) : null}
           </>
@@ -896,6 +1071,232 @@ function DomainCheckDetailSection({
             </table>
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+function ExportDetailSection({
+  side,
+  detail,
+  exportDetail,
+  onDownloadAccessInvalidated,
+}: {
+  side: TaskSide;
+  detail: ConsoleTaskDetail;
+  exportDetail: TaskExportDetail;
+  onDownloadAccessInvalidated: () => void;
+}) {
+  const language = useAppStore((state) => state.language);
+  const copy = useTaskCenterCopy();
+  const [downloading, setDownloading] = useState(false);
+
+  const effectiveFileStatus = resolveEffectiveExportFileStatus(
+    exportDetail.file_status,
+    exportDetail.expires_at
+  );
+
+  // 仅当任务允许下载、导出详情标记可下载且文件处于未过期 ready 状态时渲染受控下载按钮
+  const canDownload =
+    detail.available_actions.includes('download') &&
+    exportDetail.downloadable &&
+    exportDetail.file_status === 'ready' &&
+    effectiveFileStatus === 'ready';
+
+  const isInterruptedNotResumable =
+    exportDetail.reason_code === 'EXPORT_GENERATION_INTERRUPTED' ||
+    detail.public_reason === 'EXPORT_GENERATION_INTERRUPTED' ||
+    (detail.source_status === 'interrupted' && !exportDetail.resumable);
+
+  const effectiveReasonCode =
+    exportDetail.reason_code ||
+    detail.public_reason ||
+    (effectiveFileStatus === 'expired' ? 'EXPORT_FILE_EXPIRED' : '');
+
+  const handleDownload = async () => {
+    if (!canDownload || downloading) return;
+    setDownloading(true);
+    try {
+      const result = await downloadConsoleExport(
+        side,
+        exportDetail.export_id || String(detail.source_id),
+        {
+          fallbackFilename: exportDetail.artifact_filename || detail.artifact_filename,
+        }
+      );
+      toast.success(copy.drawer.export.downloadSuccess(result.filename));
+    } catch (err) {
+      const status = getHttpErrorStatus(err);
+      if (status === 410 || status === 403 || status === 404) {
+        toast.error(
+          status === 410
+            ? copy.drawer.export.downloadExpired
+            : copy.drawer.export.downloadForbidden
+        );
+        onDownloadAccessInvalidated();
+        return;
+      }
+      const message =
+        err instanceof Error && err.message ? err.message : copy.drawer.export.downloadFailed;
+      toast.error(message);
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const expiresDisplay = formatTaskLocalDateTime(exportDetail.expires_at, language);
+  const expiresWithRetention =
+    exportDetail.retention_hours && exportDetail.retention_hours > 0
+      ? `${expiresDisplay} (${copy.drawer.export.retentionHoursValue(exportDetail.retention_hours)})`
+      : expiresDisplay;
+
+  return (
+    <div
+      className="grid gap-3 border-t border-[var(--border)] pt-3"
+      data-export-detail-section="true"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-sm font-semibold m-0">{copy.drawer.export.sectionTitle}</h3>
+          <Badge
+            variant={taskExportFileStatusBadgeVariant(effectiveFileStatus)}
+            size="sm"
+            data-export-detail-file-status={effectiveFileStatus}
+          >
+            {copy.getExportFileStatusLabel(effectiveFileStatus)}
+          </Badge>
+        </div>
+
+        {canDownload ? (
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            data-export-drawer-download="true"
+            disabled={downloading}
+            onClick={() => {
+              void handleDownload();
+            }}
+          >
+            {downloading ? (
+              <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Download size={13} aria-hidden="true" />
+            )}
+            <span>{downloading ? copy.actions.downloading : copy.actions.downloadFile}</span>
+          </Button>
+        ) : null}
+      </div>
+
+      {/* 生成中断不可续跑提示（严禁提供续跑或万能重试按钮） */}
+      {isInterruptedNotResumable ? (
+        <div
+          role="alert"
+          data-export-not-resumable="true"
+          className="flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-[var(--foreground)]"
+        >
+          <AlertTriangle
+            size={15}
+            className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400"
+            aria-hidden="true"
+          />
+          <div className="grid gap-1">
+            <strong className="font-semibold">{copy.drawer.export.notResumableTitle}</strong>
+            <p className="m-0 text-[var(--muted)]">
+              {copy.getPublicReasonText('EXPORT_GENERATION_INTERRUPTED')}
+            </p>
+          </div>
+        </div>
+      ) : effectiveReasonCode ? (
+        <div
+          role="note"
+          data-export-reason-code={effectiveReasonCode}
+          className="flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--panel-subtle,var(--panel))] px-3 py-2 text-xs text-[var(--foreground)]"
+        >
+          <Info size={14} className="shrink-0 mt-0.5 text-[var(--muted)]" aria-hidden="true" />
+          <span>{copy.getPublicReasonText(effectiveReasonCode)}</span>
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+        <div
+          data-export-meta="dataset"
+          className="rounded-md border border-[var(--border)] bg-[var(--panel)] px-2.5 py-2"
+        >
+          <div className="text-[var(--muted)]">{copy.drawer.export.dataset}</div>
+          <div className="font-medium text-[var(--foreground)] mt-0.5">
+            {exportDetail.dataset ? copy.getExportDatasetLabel(exportDetail.dataset) : copy.dash}
+          </div>
+        </div>
+        <div
+          data-export-meta="format"
+          className="rounded-md border border-[var(--border)] bg-[var(--panel)] px-2.5 py-2"
+        >
+          <div className="text-[var(--muted)]">{copy.drawer.export.format}</div>
+          <div className="font-mono font-semibold text-[var(--foreground)] mt-0.5">
+            {exportDetail.format ? exportDetail.format.toUpperCase() : copy.dash}
+          </div>
+        </div>
+        <div
+          data-export-meta="scope_mode"
+          className="rounded-md border border-[var(--border)] bg-[var(--panel)] px-2.5 py-2"
+        >
+          <div className="text-[var(--muted)]">{copy.drawer.export.scopeMode}</div>
+          <div className="text-[var(--foreground)] mt-0.5">
+            {exportDetail.scope_mode
+              ? copy.getExportScopeModeLabel(exportDetail.scope_mode)
+              : copy.dash}
+          </div>
+        </div>
+        <div
+          data-export-meta="rows"
+          className="rounded-md border border-[var(--border)] bg-[var(--panel)] px-2.5 py-2"
+        >
+          <div className="text-[var(--muted)]">{copy.drawer.export.rows}</div>
+          <div className="font-mono font-semibold text-[var(--foreground)] mt-0.5">
+            {exportDetail.row_count.toLocaleString(language)} /{' '}
+            {exportDetail.written_rows.toLocaleString(language)}
+          </div>
+        </div>
+        <div
+          data-export-meta="filename"
+          className="col-span-2 rounded-md border border-[var(--border)] bg-[var(--panel)] px-2.5 py-2"
+        >
+          <div className="text-[var(--muted)]">{copy.drawer.export.filename}</div>
+          <div className="font-mono text-[var(--foreground)] break-all mt-0.5">
+            {exportDetail.artifact_filename || copy.dash}
+          </div>
+        </div>
+        <div
+          data-export-meta="size"
+          className="rounded-md border border-[var(--border)] bg-[var(--panel)] px-2.5 py-2"
+        >
+          <div className="text-[var(--muted)]">{copy.drawer.export.fileSize}</div>
+          <div className="font-mono text-[var(--foreground)] mt-0.5">
+            {formatTaskFileSize(exportDetail.artifact_size_bytes, language)}
+          </div>
+        </div>
+        <div
+          data-export-meta="finished_at"
+          className="rounded-md border border-[var(--border)] bg-[var(--panel)] px-2.5 py-2"
+        >
+          <div className="text-[var(--muted)]">{copy.drawer.export.finishedAt}</div>
+          <div className="text-[var(--foreground)] mt-0.5">
+            {formatTaskLocalDateTime(detail.finished_at, language)}
+          </div>
+        </div>
+        <div
+          data-export-meta="expires_at"
+          className="col-span-2 sm:col-span-4 rounded-md border border-[var(--border)] bg-[var(--panel)] px-2.5 py-2"
+        >
+          <div className="text-[var(--muted)]">
+            {copy.drawer.export.expiresAt}
+            {exportDetail.retention_hours && exportDetail.retention_hours > 0
+              ? ` / ${copy.drawer.export.retentionHours}`
+              : ''}
+          </div>
+          <div className="text-[var(--foreground)] mt-0.5">{expiresWithRetention}</div>
+        </div>
       </div>
     </div>
   );

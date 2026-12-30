@@ -20,6 +20,7 @@ import (
 	"jovemail/internal/domain"
 	"jovemail/internal/emaildelivery"
 	"jovemail/internal/events"
+	"jovemail/internal/exportstore"
 	"jovemail/internal/frontend"
 	"jovemail/internal/jobs"
 	"jovemail/internal/localday"
@@ -71,16 +72,23 @@ type Handler struct {
 		Read(key string) ([]byte, error)
 		Delete(key string) error
 	}
-	Secrets interface {
+	ExportStore *exportstore.Store
+	Secrets     interface {
 		Seal(plain string) (string, error)
 		Open(payload string) (string, error)
 	}
 	BillingOpener      *billing.RuntimeOpener
 	RemoteRefreshLocks *remotesync.RefreshCoordinator
 	// RefreshNotify 在持久刷新作业入队后唤醒后台 RefreshWorker（未注入时由句柄内联执行器兜底）。
-	RefreshNotify       func()
-	Clock               localday.Clock
-	OnCalendarConfirmed func(*localday.Calendar) error
+	RefreshNotify func()
+	// ExportNotify 在持久快照导出任务入队后唤醒后台 ExportWorker（未注入时依赖外部节点或测试驱动）。
+	ExportNotify func()
+	// 以下三个可选字段供测试覆盖同步/异步分流阈值与单表行数上限，默认零值时使用生产常量。
+	ExportSyncMaxRows         int
+	ExportMaxRows             int
+	ExportXLSXMaxRowsPerSheet int
+	Clock                     localday.Clock
+	OnCalendarConfirmed       func(*localday.Calendar) error
 
 	siteCalendar         atomic.Pointer[cachedSiteCalendar]
 	calendarActivatingMu sync.Mutex
@@ -151,6 +159,7 @@ func NewRouter(h *Handler) *gin.Engine {
 	h.registerAdminDomainRoutes(adminGroup)
 	h.registerAdminCommercialRoutes(adminGroup)
 	h.registerAdminGovernanceRoutes(adminGroup)
+	h.registerExportRoutes(api, adminGroup)
 
 	embeddedFrontend, hasEmbeddedFrontend := frontend.Embedded()
 	mountFrontend(router, h.Config.FrontendDist, embeddedFrontend, hasEmbeddedFrontend)
@@ -393,6 +402,20 @@ func (h *Handler) registerTaskCenterRoutes(api *gin.RouterGroup) {
 
 	adminAnyBusinessStreamGroup := api.Group("", h.perAPIRateLimit(1.0/6, 3), h.requireAdminAnyBusinessPermMiddleware())
 	adminAnyBusinessStreamGroup.GET("/admin/tasks/stream", h.streamAdminTasks)
+}
+
+// registerExportRoutes 注册个人端与管理端统一快照导出路由（两面严格独立，不接自绑外部邮箱导出）。
+func (h *Handler) registerExportRoutes(api, adminGroup *gin.RouterGroup) {
+	appExportsGroup := api.Group("", h.perAPIRateLimit(2, 10))
+	appExportsGroup.POST("/app/exports", h.createAppExport)
+	appExportsGroup.GET("/app/exports", h.listAppExports)
+	appExportsGroup.GET("/app/exports/:exportId", h.getAppExport)
+	appExportsGroup.GET("/app/exports/:exportId/download", h.downloadAppExport)
+
+	adminGroup.POST("/admin/exports", h.createAdminExport)
+	adminGroup.GET("/admin/exports", h.listAdminExports)
+	adminGroup.GET("/admin/exports/:exportId", h.getAdminExport)
+	adminGroup.GET("/admin/exports/:exportId/download", h.downloadAdminExport)
 }
 
 // registerBillingRoutes 注册个人订单、余额、人工认领与账单时间线路由。

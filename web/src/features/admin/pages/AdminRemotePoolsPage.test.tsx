@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../../lib/queryKeys';
+import zhCN from '../../../locales/zh-CN';
 import { useAppStore } from '../../../store';
 import { AdminMailSupplyPage } from './AdminMailSupplyPage';
 import { AdminRemotePoolsPage } from './AdminRemotePoolsPage';
@@ -67,6 +68,7 @@ describe('AdminRemotePoolsPage (A04 Remote Inventory Workbench)', () => {
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    localStorage.clear();
     window.history.replaceState({}, '', '/');
     useAppStore.setState({ language: 'zh-CN' });
     client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -99,6 +101,7 @@ describe('AdminRemotePoolsPage (A04 Remote Inventory Workbench)', () => {
     act(() => root.unmount());
     container.remove();
     client.clear();
+    localStorage.clear();
     vi.unstubAllGlobals();
     vi.clearAllMocks();
   });
@@ -271,5 +274,295 @@ describe('AdminRemotePoolsPage (A04 Remote Inventory Workbench)', () => {
     await settle();
     expect(container.querySelector('#admin-remote-inventory')).not.toBeNull();
     expect(container.querySelector('#supply-section-planes')).toBeNull();
+  });
+
+  it('T16: enforces inventory + exports permission gate and hides export button on revocation', async () => {
+    // 仅有 inventory 权限、无 exports 权限时不展示导出按钮
+    await render();
+    expect(container.querySelector('[data-export-split="toolbar"]')).toBeNull();
+
+    // 同时持有 inventory + exports 时展示工具栏分体导出按钮
+    act(() => {
+      client.setQueryData(queryKeys.me, {
+        user: { id: 9, role: 'admin', enabled: true, admin_permissions: ['inventory', 'exports'] },
+      });
+    });
+    await settle();
+    expect(container.querySelector('[data-export-split="toolbar"]')).not.toBeNull();
+
+    // 撤掉 exports 权限后按钮立即消失
+    act(() => {
+      client.setQueryData(queryKeys.me, {
+        user: { id: 9, role: 'admin', enabled: true, admin_permissions: ['inventory'] },
+      });
+    });
+    await settle();
+    expect(container.querySelector('[data-export-split="toolbar"]')).toBeNull();
+
+    // 缺少 inventory 权限仅持有 exports 时整个库存台不可见
+    act(() => {
+      client.setQueryData(queryKeys.me, {
+        user: { id: 9, role: 'admin', enabled: true, admin_permissions: ['orders', 'exports'] },
+      });
+    });
+    await settle();
+    expect(container.querySelector('#admin-remote-inventory')).toBeNull();
+    expect(container.querySelector('[data-export-split]')).toBeNull();
+  });
+
+  it('T16: exports matching xlsx and csv with masked_address whitelist, visible column order, and excludes hidden columns and uncommitted draft', async () => {
+    client.setQueryData(queryKeys.me, {
+      user: { id: 9, role: 'admin', enabled: true, admin_permissions: ['inventory', 'exports'] },
+    });
+
+    const exportBodies: Record<string, unknown>[] = [];
+    const exportListUrls: string[] = [];
+    fetchSpy.mockImplementation(async (input: string, init?: RequestInit) => {
+      const path = String(input);
+      if (path.startsWith('/api/admin/remote-inventory')) {
+        return ok({
+          items: sampleInventoryItems,
+          page: 1,
+          per_page: 50,
+          total: 120,
+          total_pages: 3,
+          summary: sampleSummary,
+        });
+      }
+      if (path === '/api/admin/exports' && init?.method === 'POST') {
+        exportBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return Response.json(
+          {
+            success: true,
+            data: {
+              task_ref: 'admin_export_1',
+              export_id: 'exp-inv-1',
+              accepted_at: '2026-12-30T08:00:00Z',
+              row_count: 120,
+              status: 'queued',
+            },
+          },
+          { status: 202 }
+        );
+      }
+      if (path.startsWith('/api/admin/exports?')) {
+        exportListUrls.push(path);
+        return ok({ items: [], page: 1, per_page: 20, total: 0, total_pages: 1 });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    });
+
+    await render();
+
+    // 通过视图菜单隐藏「接入」列，验证导出列严格排除隐藏列与禁用/UI列
+    const viewTrigger = container.querySelector<HTMLButtonElement>('.data-table-view-trigger')!;
+    expect(viewTrigger).toBeTruthy();
+    await act(async () => {
+      viewTrigger.click();
+    });
+    const providerToggle = Array.from(
+      document.querySelectorAll<HTMLInputElement>('.data-table-view-menu input[type="checkbox"]')
+    ).find((input) => input.closest('label')?.textContent?.includes(zhCN.adminPlaceholders.colProvider));
+    expect(providerToggle).toBeTruthy();
+    await act(async () => {
+      providerToggle!.click();
+    });
+    await act(async () => {
+      viewTrigger.click();
+    });
+
+    // 输入未提交搜索草稿，严禁混入导出 filters
+    const searchInput = container.querySelector<HTMLInputElement>('.dwb-search-input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        searchInput,
+        'uncommitted-draft'
+      );
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    // 主按钮直接导出 .xlsx（不弹列选择框）
+    const primaryBtn = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="toolbar"] [data-export-primary="true"]'
+    )!;
+    expect(primaryBtn.disabled).toBe(false);
+    await act(async () => {
+      primaryBtn.click();
+    });
+    await settle();
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(exportBodies).toHaveLength(1);
+    expect(exportBodies[0]).toMatchObject({
+      resource: 'admin_remote_inventory',
+      scope_mode: 'matching',
+      format: 'xlsx',
+      page: 1,
+      per_page: 50,
+      sort: 'created_at',
+      direction: 'desc',
+      columns: ['masked_address', 'inventory_status', 'access_generation', 'created_at'],
+    });
+    expect(exportBodies[0].columns).not.toContain('address');
+    expect(exportBodies[0].columns).not.toContain('provider_kind');
+    expect(exportBodies[0].columns).not.toContain('assignee');
+    expect(exportBodies[0].columns).not.toContain('assigned');
+    expect(exportBodies[0].columns).not.toContain('actions');
+    expect(exportBodies[0].columns).not.toContain('select');
+    expect('selected_ids' in exportBodies[0]).toBe(false);
+    expect(exportBodies[0].filters).toBeUndefined();
+
+    // 下拉选择 .csv
+    const menuTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="toolbar"] [data-export-menu-trigger="true"]'
+    )!;
+    await act(async () => {
+      menuTrigger.click();
+    });
+    const csvBtn = document.body.querySelector<HTMLButtonElement>('[data-export-format="csv"]')!;
+    await act(async () => {
+      csvBtn.click();
+    });
+    await settle();
+
+    expect(exportBodies).toHaveLength(2);
+    expect(exportBodies[1]).toMatchObject({
+      resource: 'admin_remote_inventory',
+      scope_mode: 'matching',
+      format: 'csv',
+      columns: ['masked_address', 'inventory_status', 'access_generation', 'created_at'],
+    });
+
+    // 下拉打开导出记录抽屉
+    await act(async () => {
+      menuTrigger.click();
+    });
+    const historyBtn = document.body.querySelector<HTMLButtonElement>('[data-export-history="true"]')!;
+    await act(async () => {
+      historyBtn.click();
+    });
+    await settle();
+
+    expect(document.body.querySelector('[data-export-history-drawer="admin"]')).not.toBeNull();
+    expect(
+      exportListUrls.some((u) => u.includes('/api/admin/exports?') && u.includes('resource=admin_remote_inventory'))
+    ).toBe(true);
+  });
+
+  it('T16: decouples row multi-selection from detail view selectedId and exports selected_ids via BulkActionDock', async () => {
+    client.setQueryData(queryKeys.me, {
+      user: { id: 9, role: 'admin', enabled: true, admin_permissions: ['inventory', 'exports'] },
+    });
+
+    const exportBodies: Record<string, unknown>[] = [];
+    fetchSpy.mockImplementation(async (input: string, init?: RequestInit) => {
+      const path = String(input);
+      if (path.startsWith('/api/admin/remote-inventory/1/messages')) {
+        return ok({ items: [], page: 1, per_page: 20, total: 0, total_pages: 1 });
+      }
+      if (path.startsWith('/api/admin/remote-inventory')) {
+        return ok({
+          items: sampleInventoryItems,
+          page: 1,
+          per_page: 50,
+          total: 120,
+          total_pages: 3,
+          summary: sampleSummary,
+        });
+      }
+      if (path === '/api/admin/exports' && init?.method === 'POST') {
+        exportBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return Response.json(
+          {
+            success: true,
+            data: {
+              task_ref: 'admin_export_2',
+              export_id: 'exp-inv-2',
+              accepted_at: '2026-12-30T08:05:00Z',
+              row_count: 1,
+              status: 'queued',
+            },
+          },
+          { status: 202 }
+        );
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    });
+
+    await render();
+
+    // 点击第 1 行邮箱地址打开详情筛删面板（selectedId = 1）
+    const firstRowAddressBtn = Array.from(container.querySelectorAll('tbody button')).find((btn) =>
+      btn.textContent?.includes('pool1@outlook.test')
+    ) as HTMLButtonElement;
+    expect(firstRowAddressBtn).toBeTruthy();
+    await act(async () => {
+      firstRowAddressBtn.click();
+    });
+    await settle();
+    expect(container.querySelector('section.admin-table-panel p')?.textContent).toBe('pool1@outlook.test');
+
+    // 勾选第 2 行复选框：不得篡改当前查看项 selectedId，且底部浮现 BulkActionDock
+    const secondRowCheckbox = container.querySelector<HTMLInputElement>(
+      'tbody input[type="checkbox"][aria-label*="pool2@outlook.test"]'
+    )!;
+    expect(secondRowCheckbox).toBeTruthy();
+    await act(async () => {
+      secondRowCheckbox.click();
+    });
+    await settle();
+
+    // 详情面板仍保持第 1 行
+    expect(container.querySelector('section.admin-table-panel p')?.textContent).toBe('pool1@outlook.test');
+    const dock = container.querySelector('.bulk-dock');
+    expect(dock).not.toBeNull();
+    expect(dock?.querySelector('.bulk-dock-count-num')?.textContent).toBe('1');
+
+    // 点击底部 Dock 主按钮导出勾选行
+    const dockPrimary = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="dock"] [data-export-primary="true"]'
+    )!;
+    expect(dockPrimary).toBeTruthy();
+    await act(async () => {
+      dockPrimary.click();
+    });
+    await settle();
+
+    expect(exportBodies).toHaveLength(1);
+    expect(exportBodies[0]).toMatchObject({
+      resource: 'admin_remote_inventory',
+      scope_mode: 'selected',
+      selected_ids: ['2'],
+      format: 'xlsx',
+      columns: ['masked_address', 'provider_kind', 'inventory_status', 'access_generation', 'created_at'],
+    });
+  });
+
+  it('T16: disables toolbar export button when zero inventory items match', async () => {
+    client.setQueryData(queryKeys.me, {
+      user: { id: 9, role: 'admin', enabled: true, admin_permissions: ['inventory', 'exports'] },
+    });
+    fetchSpy.mockImplementation(async (input: string) => {
+      const path = String(input);
+      if (path.startsWith('/api/admin/remote-inventory')) {
+        return ok({
+          items: [],
+          page: 1,
+          per_page: 50,
+          total: 0,
+          total_pages: 1,
+          summary: { total: 0, available: 0, assigned: 0, quarantined: 0, disabled: 0 },
+        });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    });
+
+    await render();
+
+    const primaryBtn = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="toolbar"] [data-export-primary="true"]'
+    )!;
+    expect(primaryBtn).toBeTruthy();
+    expect(primaryBtn.disabled).toBe(true);
   });
 });

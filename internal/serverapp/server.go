@@ -24,6 +24,7 @@ import (
 	"jovemail/internal/domain"
 	"jovemail/internal/emaildelivery"
 	"jovemail/internal/events"
+	"jovemail/internal/exportstore"
 	httpapi "jovemail/internal/http"
 	"jovemail/internal/jobs"
 	"jovemail/internal/localday"
@@ -73,6 +74,10 @@ func Run(ctx context.Context) error {
 	if err := jobs.CloseInterruptedImports(database, startupAt); err != nil {
 		return fmt.Errorf("recover interrupted remote imports: %w", err)
 	}
+	// 导出任务只恢复租约已过期的 claimed/running 记录，绝不在重启时误伤 queued/waiting_worker 排队任务。
+	if _, err := jobs.RecoverExpiredExportJobs(database, startupAt); err != nil {
+		return fmt.Errorf("recover expired export jobs: %w", err)
+	}
 	quota.SetStorageAddOn(cdk.SumUnexpiredStorageExtra)
 
 	var totalUsers int64
@@ -113,6 +118,10 @@ func Run(ctx context.Context) error {
 	store, storeErr := mailstore.New(cfg.MailStorageRoot)
 	if storeErr != nil {
 		return fmt.Errorf("mail storage init failed: %w", storeErr)
+	}
+	exportStore, exportStoreErr := exportstore.New(cfg.ExportStorageRoot)
+	if exportStoreErr != nil {
+		return fmt.Errorf("export storage init failed: %w", exportStoreErr)
 	}
 	healthJob := jobs.NewDomainHealthJobWithStore(database, checker, hub, store)
 	healthJob.OnRunProgress = func(run models.DomainCheckRun) {
@@ -165,7 +174,7 @@ func Run(ctx context.Context) error {
 		calDB := db.WithCalendar(database, cal)
 		activeCalendar.Store(cal)
 		go (batchreview.Service{DB: calDB, Grace: cfg.BatchReviewGrace}).Run(runCtx)
-		jobs.StartCleanupWithStore(runCtx, calDB, cfg, store)
+		jobs.StartCleanupWithStores(runCtx, calDB, cfg, store, exportStore)
 		jobs.StartDomainHealthMonitor(runCtx, healthJob)
 		jobs.StartMXAutoRetry(runCtx, checker)
 		jobs.StartMXCheckWithCalendar(runCtx, calDB, checker, hub, cal)
@@ -222,6 +231,7 @@ func Run(ctx context.Context) error {
 		RateLimiter:         ratelimit.New(),
 		AuditLogger:         auditLogger,
 		MailStore:           store,
+		ExportStore:         exportStore,
 		BillingOpener:       billingOpener,
 		ExportTokens:        auth.NewExportTokenStore(),
 		RemoteRefreshLocks:  refreshLocks,
@@ -278,6 +288,59 @@ func Run(ctx context.Context) error {
 	})
 	handler.RefreshNotify = refreshWorker.Notify
 	refreshWorker.Start(runCtx)
+
+	var exportWorker *jobs.ExportWorker
+	if strings.ToLower(strings.TrimSpace(cfg.ExportWorkerMode)) != "external" {
+		exportWorker = jobs.NewExportWorker(jobs.ExportWorkerConfig{
+			DB:    database,
+			Store: exportStore,
+			OnUpdate: func(job models.ExportJob, completionNotif *models.Notification) {
+				if hub == nil || job.InitiatorID == 0 {
+					return
+				}
+				rev := job.Revision
+				if rev < 1 {
+					rev = 1
+				}
+				taskRef := jobs.FormatExportTaskRef(job.Scope, job.ID)
+				status := mapServerExportStatus(job)
+				switch job.Scope {
+				case models.ExportScopeApp:
+					hub.PublishTask([]string{fmt.Sprintf("app:user:%d", job.InitiatorID)}, events.TaskEvent{
+						Side:     models.ExportScopeApp,
+						OwnerID:  job.InitiatorID,
+						TaskRef:  taskRef,
+						Kind:     "export",
+						Revision: rev,
+						Status:   status,
+					})
+				case models.ExportScopeAdmin:
+					// 管理导出仅发起人本人可见：严禁发往 admin:all，避免向其他管理员或 Root 泄露。
+					hub.PublishTask([]string{fmt.Sprintf("admin:user:%d", job.InitiatorID)}, events.TaskEvent{
+						Side:         models.ExportScopeAdmin,
+						OwnerID:      job.InitiatorID,
+						RequiredPerm: job.RequiredModule,
+						TaskRef:      taskRef,
+						Kind:         "export",
+						Revision:     rev,
+						Status:       status,
+					})
+				}
+				if completionNotif != nil {
+					hub.PublishNotification([]string{fmt.Sprintf("user:%d", job.InitiatorID)}, events.NotificationEvent{
+						ID:        completionNotif.ID,
+						Type:      completionNotif.Type,
+						Message:   completionNotif.Message,
+						DomainID:  completionNotif.DomainID,
+						Read:      completionNotif.Read,
+						CreatedAt: completionNotif.CreatedAt.UTC().Format(time.RFC3339),
+					})
+				}
+			},
+		})
+		handler.ExportNotify = exportWorker.Notify
+		exportWorker.Start(runCtx)
+	}
 	server := &http.Server{
 		BaseContext: func(net.Listener) context.Context {
 			return httpapi.WithSMTPReadiness(context.Background(), smtpReady.Load)
@@ -336,6 +399,15 @@ func Run(ctx context.Context) error {
 			slog.Warn("refresh worker drain failed", "error", err)
 		}
 	}()
+	if exportWorker != nil {
+		shutdowns.Add(1)
+		go func() {
+			defer shutdowns.Done()
+			if err := exportWorker.Drain(shutdownCtx); err != nil {
+				slog.Warn("export worker drain failed", "error", err)
+			}
+		}()
+	}
 	shutdowns.Wait()
 
 	if !listenDone {
@@ -388,6 +460,26 @@ func mapServerDomainCheckStatus(run models.DomainCheckRun) string {
 	case jobs.DomainCheckStatusCanceled, "stopped":
 		return "stopped"
 	case jobs.DomainCheckStatusFailed:
+		return "failed"
+	default:
+		return "failed"
+	}
+}
+
+// mapServerExportStatus 将导出任务内部状态映射为任务中心流事件状态。
+func mapServerExportStatus(job models.ExportJob) string {
+	switch strings.ToLower(strings.TrimSpace(job.Status)) {
+	case models.ExportStatusQueued:
+		return "queued"
+	case models.ExportStatusWaitingWorker:
+		return "waiting_worker"
+	case models.ExportStatusClaimed, models.ExportStatusRunning:
+		return "running"
+	case models.ExportStatusCompleted:
+		return "completed"
+	case models.ExportStatusStopped:
+		return "stopped"
+	case models.ExportStatusFailed, models.ExportStatusInterrupted:
 		return "failed"
 	default:
 		return "failed"

@@ -5,6 +5,7 @@ import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
   ArrowUpRight,
+  Download,
   Eye,
   Inbox,
   ListChecks,
@@ -13,6 +14,7 @@ import {
   Square,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ApiError } from '../../api';
 import {
   DEFAULT_STANDARD_PAGE_SIZE,
   DataTable,
@@ -38,10 +40,12 @@ import { navigateViaRouter } from '../../lib/routerBridge';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import { hasAdminPermission } from '../admin/permissions';
+import { downloadConsoleExport } from '../exports/api';
 import { fetchAdminTasks, fetchAppTasks, stopConsoleTask } from './api';
 import {
   formatTaskDuration,
   formatTaskLocalDateTime,
+  taskExportFileStatusBadgeVariant,
   taskStatusBadgeVariant,
   useTaskCenterCopy,
 } from './copy';
@@ -50,6 +54,7 @@ import { mergeTaskPageWithIncoming } from './taskMerge';
 import type {
   ConsoleTaskPage,
   ConsoleTaskSummary,
+  TaskExportFileStatus,
   TaskListQueryParams,
   TaskSide,
   TaskSortKey,
@@ -66,7 +71,39 @@ type TaskFilters = {
   origin: string;
 };
 
-const APP_KIND_OPTIONS = ['all', 'remote_refresh', 'remote_import', 'batch_review'] as const;
+const APP_KIND_OPTIONS = [
+  'all',
+  'remote_refresh',
+  'remote_import',
+  'batch_review',
+  'export',
+] as const;
+
+function isExportExpiredByClock(expiresAt: string | null | undefined): boolean {
+  if (!expiresAt) return false;
+  const ms = Date.parse(expiresAt);
+  return !Number.isNaN(ms) && ms <= Date.now();
+}
+
+function resolveEffectiveExportFileStatus(
+  fileStatus: TaskExportFileStatus | undefined,
+  expiresAt: string | null | undefined
+): TaskExportFileStatus | undefined {
+  if (!fileStatus) return undefined;
+  if (fileStatus === 'ready' && isExportExpiredByClock(expiresAt)) {
+    return 'expired';
+  }
+  return fileStatus;
+}
+
+function getHttpErrorStatus(error: unknown): number | null {
+  if (error instanceof ApiError) return error.status;
+  if (error && typeof error === 'object' && 'status' in error) {
+    const raw = (error as { status?: unknown }).status;
+    return typeof raw === 'number' ? raw : null;
+  }
+  return null;
+}
 const STATUS_OPTIONS = [
   'all',
   'queued',
@@ -128,13 +165,17 @@ export function TaskCenterWorkbench({
     buildUserAuthzSnapshot(sessionUser)?.signature ??
     'anon';
 
-  // A02 按当前权限计算可见任务来源：无 domains 权限时不挂载查询与流订阅，彻底杜绝巡检请求与缓存残留
+  // A02 按当前权限计算可见任务来源：domains 或 exports 任一可见即开放，二者皆无时不挂载查询与流订阅
   const canViewAdminDomains = useMemo(
     () => (side === 'admin' ? hasAdminPermission(sessionUser, 'domains') : true),
     [sessionUser, side]
   );
+  const canViewAdminExports = useMemo(
+    () => (side === 'admin' ? hasAdminPermission(sessionUser, 'exports') : true),
+    [sessionUser, side]
+  );
 
-  const hasVisibleSources = side === 'app' || canViewAdminDomains;
+  const hasVisibleSources = side === 'app' || canViewAdminDomains || canViewAdminExports;
 
   useEffect(() => {
     if (side === 'admin' && !hasVisibleSources) {
@@ -167,6 +208,7 @@ export function TaskCenterWorkbench({
       userId={userId}
       authzScope={authzScope}
       canViewAdminDomains={canViewAdminDomains}
+      canViewAdminExports={canViewAdminExports}
       reconnectBaseDelayMs={reconnectBaseDelayMs}
     />
   );
@@ -177,6 +219,7 @@ type TaskCenterWorkbenchContentProps = {
   userId: number | null;
   authzScope: string;
   canViewAdminDomains: boolean;
+  canViewAdminExports: boolean;
   reconnectBaseDelayMs?: number;
 };
 
@@ -185,6 +228,7 @@ function TaskCenterWorkbenchContent({
   userId,
   authzScope,
   canViewAdminDomains,
+  canViewAdminExports,
   reconnectBaseDelayMs,
 }: TaskCenterWorkbenchContentProps) {
   const text = useText();
@@ -193,13 +237,16 @@ function TaskCenterWorkbenchContent({
   const navigatePath = useAppStore((state) => state.navigatePath);
   const queryClient = useQueryClient();
 
-  const adminVisibleKinds = useMemo(
-    () => (canViewAdminDomains ? (['all', 'domain_check'] as const) : (['all'] as const)),
-    [canViewAdminDomains]
-  );
+  const adminVisibleKinds = useMemo(() => {
+    const kinds: string[] = ['all'];
+    if (canViewAdminDomains) kinds.push('domain_check');
+    if (canViewAdminExports) kinds.push('export');
+    return kinds as readonly string[];
+  }, [canViewAdminDomains, canViewAdminExports]);
 
   const [resetVersion, setResetVersion] = useState(0);
   const [stoppingTaskRef, setStoppingTaskRef] = useState<string | null>(null);
+  const [downloadingTaskRef, setDownloadingTaskRef] = useState<string | null>(null);
 
   // URL `?task_ref=` 联动详情抽屉：初始带参自动打开，关闭抽屉仅清除 URL 观察参数，绝不发 stop
   const { params: hashParams, setParams: setHashParams } = useHashSearchState();
@@ -402,6 +449,55 @@ function TaskCenterWorkbenchContent({
     [navigatePath]
   );
 
+  const handleDownloadRow = useCallback(
+    async (item: ConsoleTaskSummary) => {
+      if (downloadingTaskRef !== null) return;
+      setDownloadingTaskRef(item.task_ref);
+      try {
+        const result = await downloadConsoleExport(side, String(item.source_id), {
+          fallbackFilename: item.artifact_filename,
+        });
+        toast.success(copy.drawer.export.downloadSuccess(result.filename));
+      } catch (err) {
+        const status = getHttpErrorStatus(err);
+        if (status === 410 || status === 403 || status === 404) {
+          toast.error(
+            status === 410
+              ? copy.drawer.export.downloadExpired
+              : copy.drawer.export.downloadForbidden
+          );
+          void queryClient.invalidateQueries({
+            queryKey:
+              side === 'admin'
+                ? queryKeys.admin.tasksRoot
+                : queryKeys.tasks.listRoot(userId),
+          });
+          if (selectedTaskRef === item.task_ref) {
+            void queryClient.invalidateQueries({
+              queryKey:
+                side === 'admin'
+                  ? queryKeys.admin.taskDetail(userId, authzScope, item.task_ref)
+                  : queryKeys.tasks.detail(userId, item.task_ref),
+            });
+          }
+          void queryClient.invalidateQueries({
+            queryKey:
+              side === 'admin'
+                ? queryKeys.admin.exportsRoot
+                : queryKeys.exports.listRoot(userId),
+          });
+          return;
+        }
+        const message =
+          err instanceof Error && err.message ? err.message : copy.drawer.export.downloadFailed;
+        toast.error(message);
+      } finally {
+        setDownloadingTaskRef(null);
+      }
+    },
+    [authzScope, copy.drawer.export, downloadingTaskRef, queryClient, selectedTaskRef, side, userId]
+  );
+
   const columns = useMemo<DataTableColumn[]>(
     () => [
       {
@@ -415,7 +511,7 @@ function TaskCenterWorkbenchContent({
         key: 'status',
         header: copy.columns.status,
         align: 'center',
-        width: '9.5rem',
+        width: '10.5rem',
         sortable: true,
         mobileBadge: true,
       },
@@ -443,11 +539,11 @@ function TaskCenterWorkbenchContent({
         role: 'actions',
         header: copy.columns.actions,
         align: 'right',
-        width: side === 'app' ? '14.5rem' : '11.5rem',
+        width: side === 'app' || canViewAdminExports ? '14.5rem' : '11.5rem',
         hideable: false,
       },
     ],
-    [copy.columns, side]
+    [canViewAdminExports, copy.columns, side]
   );
 
   const viewPrefs = useTableViewPreferences({
@@ -531,10 +627,23 @@ function TaskCenterWorkbenchContent({
         const canStopRow =
           side === 'app' &&
           item.side === 'app' &&
+          item.kind !== 'export' &&
           item.available_actions.includes('stop') &&
           !item.stop_requested &&
           (item.kind !== 'batch_review' || (item.round_id != null && item.round_id > 0));
         const isRowStopping = stoppingTaskRef === item.task_ref && stopMutation.isPending;
+
+        const effectiveFileStatus =
+          item.kind === 'export'
+            ? resolveEffectiveExportFileStatus(item.file_status, item.expires_at)
+            : undefined;
+        const canDownloadRow =
+          item.kind === 'export' &&
+          item.available_actions.includes('download') &&
+          item.file_status === 'ready' &&
+          effectiveFileStatus === 'ready' &&
+          !isExportExpiredByClock(item.expires_at);
+        const isRowDownloading = downloadingTaskRef === item.task_ref;
 
         const hasKnownTotal = item.total > 0;
         const pctLabel =
@@ -560,6 +669,16 @@ function TaskCenterWorkbenchContent({
                     {copy.getFamilyLabel(item.family)}
                   </Badge>
                 ) : null}
+                {item.kind === 'export' && item.dataset ? (
+                  <Badge variant="secondary" size="sm">
+                    {copy.getExportDatasetLabel(item.dataset)}
+                  </Badge>
+                ) : null}
+                {item.kind === 'export' && item.format ? (
+                  <Badge variant="secondary" size="sm">
+                    {item.format.toUpperCase()}
+                  </Badge>
+                ) : null}
                 {side === 'admin' && item.origin ? (
                   <Badge variant="secondary" size="sm">
                     {copy.getOriginLabel(item.origin)}
@@ -568,11 +687,34 @@ function TaskCenterWorkbenchContent({
               </div>
             </div>,
 
-            // 状态列
+            // 状态列（导出任务严格分离任务状态与文件生命周期状态）
             <div key="status" className="inline-flex flex-col items-center gap-1">
-              <Badge variant={taskStatusBadgeVariant(item.status)} size="sm">
-                {copy.getStatusLabel(item.status)}
-              </Badge>
+              <div className="inline-flex flex-wrap items-center justify-center gap-1">
+                <Badge
+                  variant={taskStatusBadgeVariant(item.status)}
+                  size="sm"
+                  data-task-status-badge={item.status}
+                >
+                  {copy.getStatusLabel(item.status)}
+                </Badge>
+                {item.kind === 'export' && effectiveFileStatus ? (
+                  <Badge
+                    variant={taskExportFileStatusBadgeVariant(effectiveFileStatus)}
+                    size="sm"
+                    data-task-file-status={effectiveFileStatus}
+                  >
+                    {copy.getExportFileStatusLabel(effectiveFileStatus)}
+                  </Badge>
+                ) : null}
+              </div>
+              {item.kind === 'export' && item.expires_at ? (
+                <span
+                  className="text-[11px] text-[var(--muted)] whitespace-nowrap"
+                  data-task-export-expires={item.task_ref}
+                >
+                  {copy.drawer.export.expiresInline(formatTaskLocalDateTime(item.expires_at, language))}
+                </span>
+              ) : null}
               {item.stop_requested ? (
                 <span className="text-[11px] text-[var(--muted)]">
                   {copy.breakdown.stopRequestedTag}
@@ -632,7 +774,7 @@ function TaskCenterWorkbenchContent({
               </span>
             </div>,
 
-            // 操作列（查看详情 + 专业页跳转 + 受权停止；绝无万能重试按钮）
+            // 操作列（查看详情 + 受控导出下载 + 专业页跳转 + 受权停止；绝无万能重试/续跑按钮）
             <div key="actions" className="inline-flex items-center justify-end gap-1.5">
               <Button
                 type="button"
@@ -644,6 +786,25 @@ function TaskCenterWorkbenchContent({
                 <Eye size={13} aria-hidden="true" />
                 <span>{copy.actions.viewDetail}</span>
               </Button>
+              {canDownloadRow ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  data-task-download={item.task_ref}
+                  disabled={downloadingTaskRef !== null}
+                  onClick={() => {
+                    void handleDownloadRow(item);
+                  }}
+                >
+                  {isRowDownloading ? (
+                    <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download size={12} aria-hidden="true" />
+                  )}
+                  <span>{isRowDownloading ? copy.actions.downloading : copy.actions.download}</span>
+                </Button>
+              ) : null}
               {item.detail_path ? (
                 <Button
                   type="button"
@@ -680,6 +841,8 @@ function TaskCenterWorkbenchContent({
       }),
     [
       copy,
+      downloadingTaskRef,
+      handleDownloadRow,
       handleNavigateToPath,
       items,
       language,
@@ -709,11 +872,15 @@ function TaskCenterWorkbenchContent({
           { value: 'remote_refresh', label: copy.kindLabels.remote_refresh },
           { value: 'remote_import', label: copy.kindLabels.remote_import },
           { value: 'batch_review', label: copy.kindLabels.batch_review },
+          { value: 'export', label: copy.kindLabels.export },
         ]
       : [
           { value: 'all', label: `${copy.filters.kindLabel}: ${copy.filters.all}` },
           ...(canViewAdminDomains
             ? [{ value: 'domain_check', label: copy.kindLabels.domain_check }]
+            : []),
+          ...(canViewAdminExports
+            ? [{ value: 'export', label: copy.kindLabels.export }]
             : []),
         ];
 

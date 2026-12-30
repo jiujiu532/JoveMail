@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildTableViewStorageKey } from '../../../hooks/useTableViewPreferences';
 import { queryKeys } from '../../../lib/queryKeys';
 import { clearPrivateSearchSlotsForUser, setSearchPrivacyUserId } from '../../../lib/searchPrivacy';
 import { useAppStore } from '../../../store';
@@ -169,9 +171,10 @@ describe('AdminTransactionsPage (A16 wallet transactions & Root delivery verific
 
     await renderPage();
 
-    // 工具栏无任何写按钮（无交付结算、无人工调账、无支付配置）
+    // 工具栏无任何写按钮（无交付结算、无人工调账、无支付配置），右侧仅放只读快照导出分体按钮
     const toolbar = container.querySelector('[data-workbench-toolbar="true"]')!;
-    expect(toolbar.querySelector('.dwb-toolbar-right')).toBeNull();
+    const toolbarRight = toolbar.querySelector('.dwb-toolbar-right');
+    expect(toolbarRight?.querySelector('[data-export-split="toolbar"]')).not.toBeNull();
     expect(toolbar.textContent).not.toContain('交付结算');
     expect(toolbar.textContent).not.toContain('调账');
     expect(toolbar.textContent).not.toContain('支付配置');
@@ -740,5 +743,306 @@ describe('AdminTransactionsPage (A16 wallet transactions & Root delivery verific
     const feedback = document.body.querySelector('[data-testid="tx-verify-feedback"]')?.textContent || '';
     expect(feedback).toContain('核实结算结果待确认');
     expect(feedback).toContain('核对当前结算状态');
+  });
+
+  it('T16: submits matching .xlsx export by visible columnOrder excluding hidden/UI columns & draft search, opens history drawer, and hides export without exports permission', async () => {
+    const txExportAdmin = {
+      ...rootUser,
+      id: 501,
+      is_root: false,
+      email: 'tx-export@example.test',
+      admin_permissions: ['transactions', 'exports'],
+    };
+
+    const prefKey = buildTableViewStorageKey({
+      userId: txExportAdmin.id,
+      mode: 'admin',
+      tableId: 'admin-transactions',
+    });
+    localStorage.setItem(
+      prefKey,
+      JSON.stringify({
+        hiddenColumnKeys: ['actor', 'operation'],
+        columnOrder: ['select', 'id', 'delta_cents', 'user', 'reason', 'ref', 'created', 'actor', 'operation', 'actions'],
+        columnWidths: {},
+        density: 'compact',
+      })
+    );
+
+    client.setQueryData(queryKeys.me, { user: txExportAdmin });
+    setSearchPrivacyUserId(txExportAdmin.id);
+
+    const exportPosts: Array<Record<string, unknown>> = [];
+    const historyGets: string[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string, init?: RequestInit) => {
+        const url = String(rawUrl);
+        if (url === '/api/admin/exports' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+          exportPosts.push(body);
+          return Response.json(
+            {
+              success: true,
+              data: {
+                task_ref: 'admin_export_tx_1',
+                export_id: 'exp-tx-1',
+                accepted_at: '2026-05-01T12:00:00Z',
+                row_count: 64,
+                status: 'queued',
+              },
+            },
+            { status: 202 }
+          );
+        }
+        if (url.startsWith('/api/admin/exports?')) {
+          historyGets.push(url);
+          return Response.json({
+            success: true,
+            data: { items: [], page: 1, per_page: 20, total: 0, total_pages: 1 },
+          });
+        }
+        return Response.json({
+          success: true,
+          data: {
+            items: [makeTx(101), makeTx(102)],
+            page: 1,
+            per_page: 50,
+            total: 64,
+            total_pages: 2,
+            summary: {
+              total: 64,
+              inflow_cents: 2000,
+              outflow_cents: 8000,
+              net_cents: -6000,
+              inflow_count: 10,
+              outflow_count: 54,
+            },
+          },
+        });
+      })
+    );
+
+    await renderPage();
+
+    // 选择方向=仅支出，提交关键词后，再输入未提交草稿
+    const flowTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="资金方向"]')!;
+    act(() => flowTrigger.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((b) => b.textContent?.trim() === '仅支出')!
+        .click()
+    );
+    await flush();
+
+    const searchInput = container.querySelector<HTMLInputElement>('.dwb-search-input')!;
+    act(() => setInputValue(searchInput, 'APPLIED-TX-KEY'));
+    act(() => container.querySelector<HTMLButtonElement>('[data-search-submit="true"]')!.click());
+    await flush();
+
+    act(() => setInputValue(searchInput, 'DRAFT-TX-SHOULD-NOT-SEND'));
+    await flush();
+
+    const toolbarSplit = container.querySelector('[data-export-split="toolbar"]')!;
+    expect(toolbarSplit).not.toBeNull();
+    expect(toolbarSplit.textContent).toContain('匹配 64 条');
+
+    act(() => {
+      toolbarSplit.querySelector<HTMLButtonElement>('[data-export-primary="true"]')!.click();
+    });
+    await flush(30);
+
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(exportPosts).toHaveLength(1);
+    expect(exportPosts[0]).toMatchObject({
+      resource: 'admin_transactions',
+      scope_mode: 'matching',
+      format: 'xlsx',
+      filters: { flow: 'out', q: 'APPLIED-TX-KEY' },
+      columns: ['id', 'delta_cents', 'user_email', 'reason', 'ref_id', 'created_at'],
+      page: 1,
+      per_page: 50,
+      sort: 'created_at',
+      direction: 'desc',
+    });
+    expect('selected_ids' in exportPosts[0]).toBe(false);
+    expect(JSON.stringify(exportPosts[0])).not.toContain('DRAFT-TX-SHOULD-NOT-SEND');
+
+    // 打开导出记录抽屉（按 admin_transactions 过滤）
+    act(() => {
+      toolbarSplit.querySelector<HTMLButtonElement>('[data-export-menu-trigger="true"]')!.click();
+    });
+    act(() => {
+      document.body.querySelector<HTMLButtonElement>('[data-export-history="true"]')!.click();
+    });
+    await flush(30);
+    expect(document.body.querySelector('[data-export-history-drawer="admin"]')).not.toBeNull();
+    expect(historyGets.some((u) => u.includes('resource=admin_transactions'))).toBe(true);
+    act(() => {
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="关闭抽屉"]')?.click();
+    });
+    await flush();
+
+    // 切换为仅持有 transactions 权限、无 exports 的管理员 -> 工具栏与底部 Dock 均无导出按钮
+    act(() => {
+      client.setQueryData(queryKeys.me, { user: txOnlyAdmin });
+    });
+    await flush();
+
+    expect(container.querySelector('.dwb-toolbar-right')).toBeNull();
+    expect(container.querySelector('[data-export-split="toolbar"]')).toBeNull();
+    act(() => {
+      container.querySelector<HTMLInputElement>('input[aria-label="勾选 #101"]')!.click();
+    });
+    expect(container.querySelector('.bulk-dock')).not.toBeNull();
+    expect(container.querySelector('[data-export-split="dock"]')).toBeNull();
+  });
+
+  it('T16: supports row multi-selection, BulkActionDock selected export with query meta, member-change clear, zero-match disable, and Q7 pause disable', async () => {
+    const toastInfoSpy = vi.spyOn(toast, 'info').mockImplementation(() => '');
+    const exportPosts: Array<Record<string, unknown>> = [];
+    let currentItems = [makeTx(301), makeTx(302), makeTx(303)];
+    let zeroMatch = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string, init?: RequestInit) => {
+        const url = String(rawUrl);
+        if (url === '/api/admin/exports' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+          exportPosts.push(body);
+          return Response.json(
+            {
+              success: true,
+              data: {
+                task_ref: 'admin_export_tx_sel',
+                export_id: 'exp-tx-sel',
+                accepted_at: '2026-05-01T12:00:00Z',
+                row_count: 2,
+                status: 'queued',
+              },
+            },
+            { status: 202 }
+          );
+        }
+        const parsed = new URL(url, 'http://localhost');
+        const page = Number(parsed.searchParams.get('page') || '1');
+        const perPage = Number(parsed.searchParams.get('per_page') || '50');
+        if (zeroMatch) {
+          return Response.json({
+            success: true,
+            data: {
+              items: [],
+              page: 1,
+              per_page: perPage,
+              total: 0,
+              total_pages: 1,
+              summary: {
+                total: 0,
+                inflow_cents: 0,
+                outflow_cents: 0,
+                net_cents: 0,
+                inflow_count: 0,
+                outflow_count: 0,
+              },
+            },
+          });
+        }
+        return Response.json({
+          success: true,
+          data: {
+            items: currentItems,
+            page,
+            per_page: perPage,
+            total: 90,
+            total_pages: 2,
+            summary: {
+              total: 90,
+              inflow_cents: 4000,
+              outflow_cents: 9000,
+              net_cents: -5000,
+              inflow_count: 20,
+              outflow_count: 70,
+            },
+          },
+        });
+      })
+    );
+
+    window.history.replaceState(
+      null,
+      '',
+      '/admin/billing/transactions?page=2&pageSize=50&sort=delta_cents&direction=asc'
+    );
+    await renderPage();
+
+    // 勾选 #301 和 #303 后，BulkActionDock 渲染导出所选并携带准确分页排序上下文
+    act(() => {
+      container.querySelector<HTMLInputElement>('input[aria-label="勾选 #301"]')!.click();
+      container.querySelector<HTMLInputElement>('input[aria-label="勾选 #303"]')!.click();
+    });
+
+    const dock = container.querySelector('.bulk-dock')!;
+    expect(dock).not.toBeNull();
+    expect(dock.textContent).toContain('2');
+    const dockSplit = dock.querySelector('[data-export-split="dock"]')!;
+    expect(dockSplit).not.toBeNull();
+
+    act(() => {
+      dockSplit.querySelector<HTMLButtonElement>('[data-export-primary="true"]')!.click();
+    });
+    await flush(30);
+
+    expect(exportPosts).toHaveLength(1);
+    expect(exportPosts[0]).toMatchObject({
+      resource: 'admin_transactions',
+      scope_mode: 'selected',
+      format: 'xlsx',
+      selected_ids: ['301', '303'],
+      page: 2,
+      per_page: 50,
+      sort: 'delta_cents',
+      direction: 'asc',
+      columns: ['id', 'user_email', 'reason', 'delta_cents', 'operation_id', 'ref_id', 'actor_email', 'created_at'],
+    });
+
+    // 同页刷新成员变更（#302 -> #304）-> 自动清空勾选并收起 Dock，弹出提示
+    currentItems = [makeTx(301), makeTx(304), makeTx(303)];
+    const refreshBtn = container.querySelector<HTMLButtonElement>('.dwb-toolbar-maint .icon-btn')!;
+    act(() => refreshBtn.click());
+    await flush();
+    expect(container.querySelector('.bulk-dock')).toBeNull();
+    expect(toastInfoSpy).toHaveBeenCalledTimes(1);
+
+    // 零匹配态：工具栏导出按钮禁用且点击不提交
+    zeroMatch = true;
+    act(() => refreshBtn.click());
+    await flush();
+
+    const zeroPrimary = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="toolbar"] [data-export-primary="true"]'
+    )!;
+    expect(zeroPrimary.disabled).toBe(true);
+    act(() => zeroPrimary.click());
+    await flush();
+    expect(exportPosts).toHaveLength(1);
+
+    // Q7 暂停态（?has_q=1 缺词）：复选框与导出按钮均强制禁用
+    zeroMatch = false;
+    act(() => root.unmount());
+    client.clear();
+    client.setQueryData(queryKeys.me, { user: rootUser });
+    window.history.replaceState(null, '', '/admin/billing/transactions?has_q=1');
+    root = createRoot(container);
+    await renderPage();
+
+    const pausedPrimary = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="toolbar"] [data-export-primary="true"]'
+    )!;
+    expect(pausedPrimary.disabled).toBe(true);
+    const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('table input[type="checkbox"]'));
+    expect(checkboxes.length).toBeGreaterThan(1);
+    expect(checkboxes.every((cb) => cb.disabled)).toBe(true);
   });
 });

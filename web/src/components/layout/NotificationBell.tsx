@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  ArrowUpRight,
   Bell,
   BellOff,
   CheckCheck,
   ChevronDown,
+  FileDown,
   Loader2,
   Mail,
   Megaphone,
@@ -24,6 +26,7 @@ import {
   handleAuthzChangedNotification,
 } from '../../lib/authzGeneration';
 import { relativeTime } from '../../lib/display';
+import { hasAdminPermission } from '../../features/admin/permissions';
 import { sseStream } from '../../lib/sse';
 import { useAppStore, type MailNotification } from '../../store';
 import type { MeResponse } from '../../types';
@@ -71,8 +74,25 @@ function getStreamAsyncIterator<T>(
 
 const DEFAULT_RECONNECT_BASE_MS = 1500;
 const DEFAULT_RECONNECT_MAX_MS = 30000;
+const EXPORT_TASK_REF_PATTERN = /\b((?:app|admin)_export_\d+)\b/;
+
+/** 安全解析 EXPORT_COMPLETED 通知中的任务引用号（仅用于跳转定位，不构成授权依据）。 */
+// eslint-disable-next-line react-refresh/only-export-components
+export function parseExportNotificationTaskRef(
+  message: string | null | undefined
+): { side: 'app' | 'admin'; taskRef: string } | null {
+  if (!message) return null;
+  const match = message.match(EXPORT_TASK_REF_PATTERN);
+  if (!match) return null;
+  const taskRef = match[1];
+  return {
+    side: taskRef.startsWith('admin_') ? 'admin' : 'app',
+    taskRef,
+  };
+}
 
 /** 通知流受控指数退避延迟（上限 30s）。 */
+// eslint-disable-next-line react-refresh/only-export-components
 export function notificationReconnectDelayMs(
   attempt: number,
   baseMs = DEFAULT_RECONNECT_BASE_MS,
@@ -224,7 +244,13 @@ export function NotificationBell({
       void queryClient.invalidateQueries({ queryKey: ['notifications'] });
       void queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
       void queryClient.invalidateQueries({ queryKey: ['notifications-dashboard'] });
-      if (notification.message) toast.warning(notification.message);
+      if (notification.message) {
+        if (notification.type === 'EXPORT_COMPLETED') {
+          toast.success(notification.message);
+        } else {
+          toast.warning(notification.message);
+        }
+      }
       return true;
     };
 
@@ -457,7 +483,35 @@ export function NotificationBell({
     setExpandedAnnouncementId((prev) => (prev === ann.id ? null : ann.id));
   };
 
+  const canNavigateAdminExport = useMemo(
+    () => hasAdminPermission(sessionUser, 'exports'),
+    [sessionUser]
+  );
+
+  const resolveExportTargetPath = (notification: AppNotification): string | null => {
+    if (notification.type !== 'EXPORT_COMPLETED') return null;
+    const parsed = parseExportNotificationTaskRef(notification.message);
+    if (!parsed) return null;
+    if (parsed.side === 'admin') {
+      // 旧通知仅供定位，不作为授权依据；用户失去管理导出权限（含仅撤 exports）时不再提供管理端跳转
+      if (!canNavigateAdminExport) return null;
+      return `/admin/tasks?task_ref=${encodeURIComponent(parsed.taskRef)}`;
+    }
+    return `/app/tasks?task_ref=${encodeURIComponent(parsed.taskRef)}`;
+  };
+
   const handleReadSystem = (notification: AppNotification) => {
+    if (notification.type === 'EXPORT_COMPLETED') {
+      const exportTargetPath = resolveExportTargetPath(notification);
+      if (exportTargetPath) {
+        if (!navigatePath(exportTargetPath)) return;
+        setOpen(false);
+      }
+      if (!notification.read) {
+        markNotifRead.mutate(notification.id);
+      }
+      return;
+    }
     if (['FEEDBACK_NEW', 'FEEDBACK_REPLY', 'FEEDBACK_CLOSED'].includes(notification.type)) {
       // 通知没有工单 ID，标题可重复且可能被截断。只打开对应的工单列表。
       const target = notification.user_id == null ? 'admin-feedback' : 'feedback';
@@ -580,36 +634,53 @@ export function NotificationBell({
     );
   };
 
-  const renderSystemRow = (notification: AppNotification, showTypeTag: boolean) => (
-    <button
-      key={`sys-${notification.id}`}
-      className={`notification-item ${notification.read ? '' : 'notification-item-unread'}`}
-      type="button"
-      onClick={() => handleReadSystem(notification)}
-    >
-      <span
-        className={`notification-icon notification-icon-${notificationSeverity(notification.type)}`}
-        aria-hidden="true"
+  const renderSystemRow = (notification: AppNotification, showTypeTag: boolean) => {
+    const isExportCompleted = notification.type === 'EXPORT_COMPLETED';
+    const exportTargetPath = isExportCompleted ? resolveExportTargetPath(notification) : null;
+
+    return (
+      <button
+        key={`sys-${notification.id}`}
+        className={`notification-item ${notification.read ? '' : 'notification-item-unread'}`}
+        type="button"
+        data-notification-type={notification.type}
+        data-export-notification-target={exportTargetPath ?? undefined}
+        onClick={() => handleReadSystem(notification)}
       >
-        <AlertTriangle size={14} />
-      </span>
-      <span className="notification-copy">
-        <span className="notification-item-head">
-          <span className="notification-item-title-wrap">
-            <b>{notificationLabel(notification.type, text)}</b>
-            {!notification.read && <span className="notification-unread-dot" aria-hidden="true" />}
-          </span>
-          {showTypeTag && (
-            <span className="notification-type-tag notification-type-tag-system">
-              {isZh ? '告警' : 'Alert'}
-            </span>
-          )}
+        <span
+          className={`notification-icon notification-icon-${notificationSeverity(notification.type)}`}
+          aria-hidden="true"
+        >
+          {isExportCompleted ? <FileDown size={14} /> : <AlertTriangle size={14} />}
         </span>
-        <span className="notification-preview">{notification.message}</span>
-        <small>{relativeTime(notification.created_at)}</small>
-      </span>
-    </button>
-  );
+        <span className="notification-copy">
+          <span className="notification-item-head">
+            <span className="notification-item-title-wrap">
+              <b>{notificationLabel(notification.type, text, isZh)}</b>
+              {!notification.read && <span className="notification-unread-dot" aria-hidden="true" />}
+            </span>
+            {showTypeTag && (
+              <span
+                className={`notification-type-tag ${isExportCompleted ? 'notification-type-tag-mail' : 'notification-type-tag-system'}`}
+              >
+                {isExportCompleted ? (isZh ? '导出' : 'Export') : isZh ? '告警' : 'Alert'}
+              </span>
+            )}
+          </span>
+          <span className="notification-preview">{notification.message}</span>
+          <span className="flex items-center justify-between gap-2">
+            <small>{relativeTime(notification.created_at)}</small>
+            {exportTargetPath ? (
+              <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--primary)]">
+                <span>{isZh ? '查看任务' : 'View task'}</span>
+                <ArrowUpRight size={11} aria-hidden="true" />
+              </span>
+            ) : null}
+          </span>
+        </span>
+      </button>
+    );
+  };
 
   return (
     <div className="notification-bell" ref={menuRef}>
@@ -907,8 +978,10 @@ function NotificationSectionError({
   );
 }
 
-function notificationLabel(type: string, text: ReturnType<typeof useText>) {
+function notificationLabel(type: string, text: ReturnType<typeof useText>, isZh: boolean) {
   switch (type) {
+    case 'EXPORT_COMPLETED':
+      return isZh ? '数据导出完成' : 'Export completed';
     case 'FEEDBACK_NEW':
     case 'FEEDBACK_REPLY':
     case 'FEEDBACK_CLOSED':
@@ -927,7 +1000,7 @@ function notificationLabel(type: string, text: ReturnType<typeof useText>) {
 }
 
 function notificationSeverity(type: string) {
-  if (type === 'MX_RECOVERED') return 'ok';
+  if (type === 'MX_RECOVERED' || type === 'EXPORT_COMPLETED') return 'ok';
   if (type === 'DOMAIN_EXPIRING') return 'warning';
   return 'critical';
 }

@@ -1,15 +1,17 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-import type { User } from '../api';
+import { ApiError, type User } from '../api';
 import { createAppQueryClient } from '../lib/queryClient';
 import { syncAuthzUser } from '../lib/authzGeneration';
 import { queryKeys } from '../lib/queryKeys';
 import { useAppStore } from '../store';
 import type { MeResponse } from '../types';
+import * as exportsApi from '../features/exports/api';
 import {
   formatTaskDuration,
   formatTaskLocalDateTime,
@@ -217,6 +219,41 @@ function makeBatchSummary(overrides: Partial<ConsoleTaskSummary> = {}): ConsoleT
     started_at: '2026-12-28T08:00:10Z',
     finished_at: null,
     updated_at: '2026-12-28T08:05:00Z',
+    ...overrides,
+  };
+}
+
+function makeAppExportSummary(overrides: Partial<ConsoleTaskSummary> = {}): ConsoleTaskSummary {
+  return {
+    task_ref: 'app_export_55',
+    side: 'app',
+    kind: 'export',
+    source_id: 55,
+    title: '批量核对结果导出 #55',
+    origin: 'manual',
+    status: 'completed',
+    source_status: 'completed',
+    revision: 3,
+    stop_requested: false,
+    total: 1200,
+    processed: 1200,
+    succeeded: 1200,
+    failed: 0,
+    skipped: 0,
+    unknown: 0,
+    progress_percent: 100,
+    detail_path: '/app/batch-review/33',
+    available_actions: ['view_detail', 'download'],
+    file_status: 'ready',
+    expires_at: new Date(Date.now() + 24 * 3600_000).toISOString(),
+    dataset: 'app_batch_results',
+    format: 'xlsx',
+    artifact_filename: 'batch_results_55.xlsx',
+    artifact_size_bytes: 51200,
+    accepted_at: '2026-12-29T08:00:00Z',
+    started_at: '2026-12-29T08:00:01Z',
+    finished_at: '2026-12-29T08:00:09Z',
+    updated_at: '2026-12-29T08:00:09Z',
     ...overrides,
   };
 }
@@ -911,5 +948,282 @@ describe('WorkspaceTasksPage (W02)', () => {
     expect(drawerText).toContain('Review Rounds & Result Counts');
     expect(drawerText).toContain('Mode: —');
     expect(drawerText).not.toContain('Mode: Precise');
+  });
+
+  it('T16: supports export kind filter and renders ExportDetailSection for ready, expired, interrupted, and revoked exports with controlled download', async () => {
+    const requestedUrls: string[] = [];
+    let listFetchCount = 0;
+    let readyDetailFetchCount = 0;
+    const errorToastSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'err');
+    const successToastSpy = vi.spyOn(toast, 'success').mockImplementation(() => 'ok');
+    const downloadSpy = vi
+      .spyOn(exportsApi, 'downloadConsoleExport')
+      .mockResolvedValueOnce({
+        filename: 'batch_results_55.xlsx',
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        sizeBytes: 51200,
+      })
+      .mockRejectedValueOnce(new ApiError('Export file expired', 410));
+
+    const readyExport = makeAppExportSummary();
+    const expiredExport = makeAppExportSummary({
+      task_ref: 'app_export_56',
+      source_id: 56,
+      title: '批量核对结果导出 #56',
+      status: 'completed',
+      file_status: 'expired',
+      expires_at: '2026-12-28T08:00:09Z',
+      available_actions: ['view_detail'],
+      public_reason: 'EXPORT_FILE_EXPIRED',
+      artifact_filename: 'batch_results_56.csv',
+      format: 'csv',
+    });
+    const interruptedExport = makeAppExportSummary({
+      task_ref: 'app_export_57',
+      source_id: 57,
+      title: '批量核对结果导出 #57',
+      status: 'failed',
+      source_status: 'interrupted',
+      processed: 600,
+      succeeded: 600,
+      progress_percent: 50,
+      file_status: 'none',
+      expires_at: null,
+      available_actions: ['view_detail'],
+      public_reason: 'EXPORT_GENERATION_INTERRUPTED',
+      artifact_filename: undefined,
+      artifact_size_bytes: undefined,
+    });
+    const parentDeletedExport = makeAppExportSummary({
+      task_ref: 'app_export_58',
+      source_id: 58,
+      title: '批量核对结果导出 #58',
+      status: 'completed',
+      file_status: 'revoked',
+      available_actions: ['view_detail'],
+      public_reason: 'EXPORT_PARENT_DELETED',
+    });
+
+    const readyDetail: ConsoleTaskDetail = {
+      ...readyExport,
+      detail: {
+        export_id: '55',
+        dataset: 'app_batch_results',
+        format: 'xlsx',
+        scope_mode: 'matching',
+        row_count: 1200,
+        written_rows: 1200,
+        file_status: 'ready',
+        artifact_filename: 'batch_results_55.xlsx',
+        artifact_size_bytes: 51200,
+        retention_hours: 24,
+        expires_at: readyExport.expires_at,
+        download_path: '/api/app/exports/55/download',
+        downloadable: true,
+        reason_code: '',
+        resumable: false,
+      },
+    };
+    const expiredDetail: ConsoleTaskDetail = {
+      ...expiredExport,
+      detail: {
+        export_id: '56',
+        dataset: 'app_batch_results',
+        format: 'csv',
+        scope_mode: 'selected',
+        row_count: 25,
+        written_rows: 25,
+        file_status: 'expired',
+        artifact_filename: 'batch_results_56.csv',
+        artifact_size_bytes: 4096,
+        retention_hours: 24,
+        expires_at: expiredExport.expires_at,
+        downloadable: false,
+        reason_code: 'EXPORT_FILE_EXPIRED',
+        resumable: false,
+      },
+    };
+    const interruptedDetail: ConsoleTaskDetail = {
+      ...interruptedExport,
+      detail: {
+        export_id: '57',
+        dataset: 'app_batch_results',
+        format: 'xlsx',
+        scope_mode: 'matching',
+        row_count: 1200,
+        written_rows: 600,
+        file_status: 'none',
+        retention_hours: 24,
+        expires_at: null,
+        downloadable: false,
+        reason_code: 'EXPORT_GENERATION_INTERRUPTED',
+        resumable: false,
+      },
+    };
+    const parentDeletedDetail: ConsoleTaskDetail = {
+      ...parentDeletedExport,
+      detail: {
+        export_id: '58',
+        dataset: 'app_batch_results',
+        format: 'xlsx',
+        scope_mode: 'matching',
+        row_count: 1200,
+        written_rows: 1200,
+        file_status: 'revoked',
+        downloadable: false,
+        reason_code: 'EXPORT_PARENT_DELETED',
+        resumable: false,
+      },
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      requestedUrls.push(url);
+      if (url.startsWith('/api/app/tasks?')) {
+        listFetchCount += 1;
+        return ok({
+          items: [readyExport, expiredExport, interruptedExport, parentDeletedExport],
+          page: 1,
+          per_page: 50,
+          total: 4,
+          total_pages: 1,
+          summary: { total: 4, active: 0, completed: 3, attention: 1, stopped: 0 },
+        } satisfies ConsoleTaskPage);
+      }
+      if (url === '/api/app/tasks/app_export_55') {
+        readyDetailFetchCount += 1;
+        return ok(readyDetail);
+      }
+      if (url === '/api/app/tasks/app_export_56') return ok(expiredDetail);
+      if (url === '/api/app/tasks/app_export_57') return ok(interruptedDetail);
+      if (url === '/api/app/tasks/app_export_58') return ok(parentDeletedDetail);
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    mountPage();
+    await waitForCondition(() => Boolean(container.querySelector('[data-task-view-detail="app_export_55"]')));
+
+    // 1. W02 类型筛选包含「数据导出」并向后端传 kind=export
+    const kindTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="类型"]');
+    expect(kindTrigger).not.toBeNull();
+    await act(async () => {
+      kindTrigger!.click();
+    });
+    const exportOption = Array.from(document.body.querySelectorAll<HTMLElement>('[role="option"]')).find(
+      (el) => el.textContent?.includes('数据导出')
+    );
+    expect(exportOption).toBeDefined();
+    await act(async () => {
+      exportOption!.click();
+    });
+    await waitForCondition(
+      () =>
+        requestedUrls.some((u) => u.includes('kind=export')) &&
+        Boolean(container.querySelector('[data-task-view-detail="app_export_55"]'))
+    );
+    expect(requestedUrls.some((u) => u.includes('kind=export'))).toBe(true);
+
+    // 2. 打开可下载导出详情：校验完整字段、受控下载按钮、绝无 <a href> 直链或重试按钮
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-task-view-detail="app_export_55"]')?.click();
+    });
+    await waitForCondition(() => Boolean(document.body.querySelector('[data-export-detail-section="true"]')));
+
+    const drawerEl = document.body.querySelector('[data-task-detail-drawer="app_export_55"]')!;
+    expect(drawerEl.querySelector('[data-export-meta="dataset"]')?.textContent).toContain('批量核对结果');
+    expect(drawerEl.querySelector('[data-export-meta="format"]')?.textContent).toContain('XLSX');
+    expect(drawerEl.querySelector('[data-export-meta="scope_mode"]')?.textContent).toContain('当前筛选');
+    expect(drawerEl.querySelector('[data-export-meta="rows"]')?.textContent).toContain('1,200 / 1,200');
+    expect(drawerEl.querySelector('[data-export-meta="filename"]')?.textContent).toContain('batch_results_55.xlsx');
+    expect(drawerEl.querySelector('[data-export-meta="size"]')?.textContent).toContain('50.0 KB');
+    expect(drawerEl.querySelector('[data-export-meta="expires_at"]')?.textContent).toContain('保留 24 小时');
+    expect(drawerEl.querySelector('[data-export-detail-file-status="ready"]')?.textContent).toContain('可下载');
+    expect(drawerEl.querySelectorAll('a[href]')).toHaveLength(0);
+    expect(drawerEl.textContent).not.toContain('/api/app/exports/55/download');
+
+    const drawerDownloadBtn = drawerEl.querySelector<HTMLButtonElement>('[data-export-drawer-download="true"]');
+    expect(drawerDownloadBtn).not.toBeNull();
+    expect(drawerDownloadBtn?.textContent).toContain('下载文件');
+
+    // 点击受控下载 -> 走 downloadConsoleExport
+    await act(async () => {
+      drawerDownloadBtn!.click();
+    });
+    await waitForCondition(() => downloadSpy.mock.calls.length === 1);
+    expect(downloadSpy).toHaveBeenCalledWith('app', '55', {
+      fallbackFilename: 'batch_results_55.xlsx',
+    });
+    expect(successToastSpy).toHaveBeenCalled();
+
+    // 再次点击下载返回 410 -> 失效详情与列表缓存并弹出提示
+    const detailFetchesBefore410 = readyDetailFetchCount;
+    const listFetchesBefore410 = listFetchCount;
+    await act(async () => {
+      drawerDownloadBtn!.click();
+    });
+    await waitForCondition(
+      () => readyDetailFetchCount > detailFetchesBefore410 && listFetchCount > listFetchesBefore410
+    );
+    expect(errorToastSpy).toHaveBeenCalled();
+    expect(readyDetailFetchCount).toBeGreaterThan(detailFetchesBefore410);
+    expect(listFetchCount).toBeGreaterThan(listFetchesBefore410);
+
+    // 关闭抽屉（绝不发 stop）
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="关闭详情"]')?.click();
+    });
+    await waitForCondition(() => document.body.querySelector('[data-task-detail-drawer]') === null);
+
+    // 3. 打开已过期导出详情：展示已完成与文件已过期分离，无下载按钮，显示过期提示
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-task-view-detail="app_export_56"]')?.click();
+    });
+    await waitForCondition(() => Boolean(document.body.querySelector('[data-export-reason-code="EXPORT_FILE_EXPIRED"]')));
+    const expiredDrawer = document.body.querySelector('[data-task-detail-drawer="app_export_56"]')!;
+    expect(expiredDrawer.querySelector('[data-export-detail-file-status="expired"]')?.textContent).toContain('文件已过期');
+    expect(expiredDrawer.querySelector('[data-export-meta="format"]')?.textContent).toContain('CSV');
+    expect(expiredDrawer.querySelector('[data-export-meta="scope_mode"]')?.textContent).toContain('本页已选');
+    expect(expiredDrawer.querySelector('[data-export-reason-code="EXPORT_FILE_EXPIRED"]')?.textContent).toContain(
+      '文件已过期，任务历史保留，可返回原列表重新导出'
+    );
+    expect(expiredDrawer.querySelector('[data-export-drawer-download="true"]')).toBeNull();
+
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="关闭详情"]')?.click();
+    });
+    await waitForCondition(() => document.body.querySelector('[data-task-detail-drawer]') === null);
+
+    // 4. 打开生成中断导出详情：明确提示不可续跑，绝无重试/续跑/下载按钮
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-task-view-detail="app_export_57"]')?.click();
+    });
+    await waitForCondition(() => Boolean(document.body.querySelector('[data-export-not-resumable="true"]')));
+    const interruptedDrawer = document.body.querySelector('[data-task-detail-drawer="app_export_57"]')!;
+    expect(interruptedDrawer.querySelector('[data-export-not-resumable="true"]')?.textContent).toContain(
+      '生成已中断，无法续跑，请返回原表格重新导出'
+    );
+    expect(interruptedDrawer.querySelector('[data-export-drawer-download="true"]')).toBeNull();
+    expect(interruptedDrawer.querySelector('[data-task-drawer-stop="true"]')).toBeNull();
+    const interruptedButtons = Array.from(interruptedDrawer.querySelectorAll('button')).map(
+      (b) => b.textContent || ''
+    );
+    expect(interruptedButtons.some((label) => label.includes('重试') || label.includes('续跑'))).toBe(false);
+
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="关闭详情"]')?.click();
+    });
+    await waitForCondition(() => document.body.querySelector('[data-task-detail-drawer]') === null);
+
+    // 5. 打开源任务删除导致撤权的导出详情：提示权限或归属范围已变更且无下载按钮
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-task-view-detail="app_export_58"]')?.click();
+    });
+    await waitForCondition(() => Boolean(document.body.querySelector('[data-export-reason-code="EXPORT_PARENT_DELETED"]')));
+    const revokedDrawer = document.body.querySelector('[data-task-detail-drawer="app_export_58"]')!;
+    expect(revokedDrawer.querySelector('[data-export-detail-file-status="revoked"]')?.textContent).toContain('已撤销');
+    expect(revokedDrawer.querySelector('[data-export-reason-code="EXPORT_PARENT_DELETED"]')?.textContent).toContain(
+      '权限或归属范围已变更'
+    );
+    expect(revokedDrawer.querySelector('[data-export-drawer-download="true"]')).toBeNull();
   });
 });

@@ -8,10 +8,33 @@ export type TaskOrigin = 'manual' | 'system';
 export type TaskSortKey = 'accepted_at' | 'updated_at' | 'status';
 export type TaskSortDirection = 'asc' | 'desc';
 
-export type ConsoleTaskSummary = components['schemas']['ConsoleTaskSummary'];
+export type TaskExportFileStatus = 'ready' | 'expired' | 'revoked' | 'unavailable' | 'none';
+
+/** 向后兼容未重新生成前的 internal.generated.ts，为任务摘要与详情补充可选导出字段。 */
+export type TaskSummaryExportFields = {
+  file_status?: TaskExportFileStatus;
+  expires_at?: string | null;
+  dataset?: string;
+  format?: string;
+  download_path?: string;
+  artifact_filename?: string;
+  artifact_size_bytes?: number;
+};
+
+export type ConsoleTaskSummary = Omit<
+  components['schemas']['ConsoleTaskSummary'],
+  keyof TaskSummaryExportFields
+> &
+  TaskSummaryExportFields;
 export type ConsoleTaskStatsSummary = components['schemas']['ConsoleTaskStatsSummary'];
-export type ConsoleTaskPage = components['schemas']['ConsoleTaskPage'];
-export type ConsoleTaskDetail = components['schemas']['ConsoleTaskDetail'];
+export type ConsoleTaskPage = Omit<components['schemas']['ConsoleTaskPage'], 'items'> & {
+  items: ConsoleTaskSummary[];
+};
+export type ConsoleTaskDetail = Omit<
+  components['schemas']['ConsoleTaskDetail'],
+  keyof TaskSummaryExportFields
+> &
+  TaskSummaryExportFields;
 
 export type TaskListQueryParams = {
   page: number;
@@ -115,6 +138,24 @@ export type TaskDomainCheckDetail = {
   recent_records: TaskDomainCheckRecordDTO[];
 };
 
+export type TaskExportDetail = {
+  export_id: string;
+  dataset: string;
+  format: string;
+  scope_mode: string;
+  row_count: number;
+  written_rows: number;
+  file_status: TaskExportFileStatus;
+  artifact_filename?: string;
+  artifact_size_bytes?: number;
+  retention_hours?: number;
+  expires_at?: string | null;
+  download_path?: string;
+  downloadable: boolean;
+  reason_code?: string;
+  resumable: boolean;
+};
+
 export type TaskStreamSnapshotEvent = {
   side: TaskSide;
   items: ConsoleTaskSummary[];
@@ -131,6 +172,8 @@ export type TaskStreamDeltaEvent = {
   revision: number;
   status: TaskStatus;
   stop_requested?: boolean;
+  file_status?: TaskExportFileStatus;
+  expires_at?: string | null;
 };
 
 export type TaskStreamAuthzChangedEvent = {

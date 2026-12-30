@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Award, Loader2, SearchX, ShieldAlert, Unlock, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -45,6 +45,7 @@ import {
 } from '../../donate/types';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { queryErrorMessage } from '../utils/adminFormatting';
+import { ExportHistoryDrawer, ExportSplitButton, useTableExport } from '../../exports';
 import '../../../styles/automation.css';
 import '../../../styles/admin.css';
 import '../../../styles/admin-rewards.css';
@@ -94,6 +95,18 @@ const COLUMN_KEY_TO_SORT_KEY: Record<string, LedgerSortKey> = {
   domain: 'domain',
   reward: 'reward_cents',
   created: 'created_at',
+};
+
+const DONATE_LEDGER_EXPORT_COLUMN_KEY_MAP: Readonly<Record<string, string | null>> = {
+  select: null,
+  user: 'user_email',
+  domain: 'domain',
+  stage: null,
+  reward: 'reward_cents',
+  violation: null,
+  status: 'status',
+  created: 'created_at',
+  actions: null,
 };
 
 /**
@@ -183,6 +196,17 @@ export function AdminDomainRewardsPage() {
     ledgers.data?.summary?.eligible_unblock_users ??
     null;
 
+  // T16 口径防混：导出计数严格采用账本总条数 summary.total / total，绝不混用批量解封去重人数 eligible_unblock_users
+  const exportMatchingCount = useMemo(() => {
+    if (ledgers.isError || ledgers.isPlaceholderData || !ledgers.data) {
+      return null;
+    }
+    if (ledgers.data.summary?.total !== undefined) {
+      return ledgers.data.summary.total;
+    }
+    return ledgers.data.total;
+  }, [ledgers.data, ledgers.isError, ledgers.isPlaceholderData]);
+
   const scopeKey = [
     accountScope,
     urlState.page,
@@ -201,7 +225,7 @@ export function AdminDomainRewardsPage() {
     pageItemIds,
     matchingCount: eligibleMatchingUsers,
     scopeKey,
-    loading: ledgers.isLoading,
+    loading: ledgers.isLoading || ledgers.isFetching,
     error: ledgers.isError,
     isPlaceholderData: ledgers.isPlaceholderData,
     scopeActionsPaused: urlState.scopeActionsPaused,
@@ -215,7 +239,7 @@ export function AdminDomainRewardsPage() {
     },
   });
 
-  const buildFilterPayload = (): DonateLedgerFilterPayload => {
+  const buildFilterPayload = useCallback((): DonateLedgerFilterPayload => {
     const filters: DonateLedgerFilterPayload = {};
     if (urlState.filters.status !== 'all') filters.status = urlState.filters.status;
     if (urlState.filters.violation !== 'all') filters.violation = urlState.filters.violation;
@@ -224,7 +248,14 @@ export function AdminDomainRewardsPage() {
     if (urlState.createdFrom) filters.created_from = urlState.createdFrom;
     if (urlState.createdBefore) filters.created_before = urlState.createdBefore;
     return filters;
-  };
+  }, [
+    urlState.createdBefore,
+    urlState.createdFrom,
+    urlState.filters.event,
+    urlState.filters.status,
+    urlState.filters.violation,
+    urlState.search,
+  ]);
 
   const singleUnblock = useMutation({
     mutationFn: (userId: number) => unblockDonateUser(userId),
@@ -310,6 +341,14 @@ export function AdminDomainRewardsPage() {
   const isBusy =
     singleUnblock.isPending || previewMutation.isPending || executeBulkUnblock.isPending;
   const scopeActionsPaused = urlState.scopeActionsPaused;
+  const rowSelectionDisabled =
+    isBusy ||
+    ledgers.isLoading ||
+    ledgers.isFetching ||
+    ledgers.isPlaceholderData ||
+    ledgers.isError ||
+    scopeActionsPaused;
+  const selectAllDisabled = ledgerItems.length === 0 || rowSelectionDisabled;
 
   const selectedEligibleUserCount = useMemo(() => {
     const eligibleUsers = new Set<number>();
@@ -336,7 +375,7 @@ export function AdminDomainRewardsPage() {
               ref={(input) => {
                 if (input) input.indeterminate = selection.somePageSelected;
               }}
-              disabled={ledgerItems.length === 0 || isBusy || scopeActionsPaused}
+              disabled={selectAllDisabled}
               onChange={selection.toggleAllOnPage}
               aria-label={isZh ? '全选本页账本' : 'Select all ledgers on this page'}
             />
@@ -365,7 +404,7 @@ export function AdminDomainRewardsPage() {
         hideable: false,
       },
     ],
-    [isBusy, isZh, ledgerItems.length, scopeActionsPaused, selection, text]
+    [isZh, selectAllDisabled, selection, text]
   );
 
   const viewPrefs = useTableViewPreferences({
@@ -374,6 +413,33 @@ export function AdminDomainRewardsPage() {
     userId: user?.id ?? null,
     columns,
     defaultDensity: 'compact',
+  });
+
+  const effectivePage = ledgers.isError ? 1 : ledgers.data?.page || urlState.page;
+  const getExportFilters = useCallback(
+    (): Record<string, unknown> => ({ ...buildFilterPayload() }),
+    [buildFilterPayload]
+  );
+  const getExportQueryMeta = useCallback(
+    () => ({
+      page: effectivePage,
+      perPage: urlState.pageSize,
+      sort: sortKey,
+      direction: urlState.direction,
+    }),
+    [effectivePage, sortKey, urlState.direction, urlState.pageSize]
+  );
+
+  const exportModel = useTableExport({
+    resource: 'admin_donate_ledgers',
+    columnOrder: viewPrefs.columnOrder,
+    hiddenColumnKeys: viewPrefs.hiddenColumnKeys,
+    columnKeyMap: DONATE_LEDGER_EXPORT_COLUMN_KEY_MAP,
+    getFilters: getExportFilters,
+    getQueryMeta: getExportQueryMeta,
+    selectedIds: selection.selectedIds,
+    matchingCount: exportMatchingCount,
+    scopeActionsPaused,
   });
 
   const rows: DataTableRow[] = ledgerItems.map((row) => {
@@ -388,7 +454,7 @@ export function AdminDomainRewardsPage() {
           <input
             type="checkbox"
             checked={selection.isSelected(row.id)}
-            disabled={isBusy || scopeActionsPaused}
+            disabled={rowSelectionDisabled}
             onChange={(event) =>
               selection.toggleRow(row.id, { shiftKey: (event.nativeEvent as MouseEvent).shiftKey })
             }
@@ -621,6 +687,11 @@ export function AdminDomainRewardsPage() {
             onClick: () =>
               previewMutation.mutate({ mode: 'matching', epoch: selection.selectionEpoch }),
           }}
+          actions={
+            exportModel.canExport ? (
+              <ExportSplitButton {...exportModel.toolbarButtonProps} />
+            ) : undefined
+          }
           stats={statsItems}
           statsAriaLabel={isZh ? '账本统计摘要' : 'Ledger summary'}
           statsUnavailable={ledgers.isError}
@@ -715,7 +786,7 @@ export function AdminDomainRewardsPage() {
       </div>
 
       <BulkActionDock
-        count={selection.selectedCount}
+        count={ledgers.isError || ledgers.isPlaceholderData ? 0 : selection.selectedCount}
         onClear={selection.clearSelection}
         clearLabel={isZh ? '取消选择' : 'Clear'}
         disabled={isBusy || scopeActionsPaused}
@@ -741,6 +812,10 @@ export function AdminDomainRewardsPage() {
               : `Unblock selected (${selection.selectedCount} rows · ${selectedEligibleUserCount} eligible)`}
           </span>
         </button>
+        <ExportSplitButton
+          {...exportModel.dockButtonProps}
+          disabled={exportModel.dockButtonProps.disabled || !selection.canRunSelectionAction}
+        />
       </BulkActionDock>
 
       <ConfirmModal
@@ -773,6 +848,8 @@ export function AdminDomainRewardsPage() {
           }}
         />
       ) : null}
+
+      <ExportHistoryDrawer {...exportModel.historyDrawerProps} />
     </AdminPageFrame>
   );
 }

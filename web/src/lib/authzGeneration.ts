@@ -19,7 +19,8 @@ import type { MeResponse } from '../types';
 export type AdminQueryAccessRequirement =
   | { kind: 'permission'; permission: AdminPermission }
   | { kind: 'root' }
-  | { kind: 'business-union' };
+  | { kind: 'business-union' }
+  | { kind: 'exports-union' };
 
 /**
  * 全部管理端与 DNS 管理 queryKey 根标识到模块权限的显式映射表。
@@ -94,10 +95,10 @@ export const ADMIN_QUERY_PERMISSION_MAP: Readonly<Record<string, AdminQueryAcces
   'admin-quota-settings': { kind: 'root' },
   'admin-global-policies': { kind: 'root' },
 
-  // 站点任务与管理通用导出 (business-union / exports)
+  // 站点任务与管理通用导出 (business-union / exports-union)
   'admin-tasks': { kind: 'business-union' },
-  'admin-exports': { kind: 'permission', permission: 'exports' },
-  'admin-export-jobs': { kind: 'permission', permission: 'exports' },
+  'admin-exports': { kind: 'exports-union' },
+  'admin-export-jobs': { kind: 'exports-union' },
 };
 
 export type UserAuthzSnapshot = {
@@ -256,6 +257,9 @@ export function canSnapshotAccessAdminQuery(
   if (!snapshot.hasAdminAccess) return false;
   if (requirement.kind === 'root') return false;
   if (requirement.kind === 'business-union') return snapshot.hasAdminAccess;
+  if (requirement.kind === 'exports-union') {
+    return snapshot.hasAdminAccess && snapshot.permissions.includes('exports');
+  }
   return snapshot.permissions.includes(requirement.permission);
 }
 
@@ -305,7 +309,7 @@ function wasRequirementRevokedSince(
   if (state.allRevokedAtGen > startedGen) return true;
   const directGen = state.revokedAtGen.get(requirementRevocationKey(requirement)) ?? 0;
   if (directGen > startedGen) return true;
-  if (requirement.kind === 'business-union') {
+  if (requirement.kind === 'business-union' || requirement.kind === 'exports-union') {
     for (const [key, gen] of state.revokedAtGen.entries()) {
       if ((key === 'root' || key.startsWith('permission:')) && gen > startedGen) {
         return true;
@@ -622,12 +626,14 @@ export function syncAuthzUser(
     state.revokedAtGen.set(`permission:${perm}`, state.generation);
   }
   if (hasPermissionRevocation) {
-    // 聚合型管理任务（business-union，如 admin-tasks）随任意管理权限撤销同步失效，避免离页后旧巡检缓存滞留
+    // 聚合型管理任务（business-union，如 admin-tasks）与管理端导出记录（exports-union，如 admin-exports*）
+    // 随任意管理权限撤销同步失效，避免局部业务模块撤权后旧缓存滞留或迟到响应回写
     state.revokedAtGen.set('business-union', state.generation);
+    state.revokedAtGen.set('exports-union', state.generation);
     clearPendingGetRequests();
   }
 
-  // 精确取消并清除新快照不再允许访问的管理查询（以及发生任意撤权时的 business-union 聚合任务缓存）；
+  // 精确取消并清除新快照不再允许访问的管理查询（以及发生任意撤权时的 business-union / exports-union 聚合缓存）；
   // 仍有权的单一业务模块与个人工作台缓存完整保留
   const { evictedRoots, preservedAdminRoots } = cancelAndRemoveQueries(
     queryClient,
@@ -636,7 +642,12 @@ export function syncAuthzUser(
       if (!canSnapshotAccessAdminQuery(nextUser, query.queryKey)) return true;
       if (hasPermissionRevocation) {
         const requirement = getAdminQueryAccessRequirement(query.queryKey);
-        if (requirement?.kind === 'business-union') return true;
+        if (
+          requirement?.kind === 'business-union' ||
+          requirement?.kind === 'exports-union'
+        ) {
+          return true;
+        }
       }
       return false;
     }

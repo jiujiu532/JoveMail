@@ -10,6 +10,7 @@ import {
   sanitizeBatchReviewReturnSearch,
 } from '../features/batch-review/returnNavigation';
 import { registerAppRouterBridge } from '../lib/routerBridge';
+import { queryKeys } from '../lib/queryKeys';
 import { resolvePageFromHash, useAppStore } from '../store';
 import { BatchReviewPage } from './BatchReviewPage';
 
@@ -1017,5 +1018,295 @@ describe('batch review workspace', () => {
     expect(window.location.search).toContain('has_q=1');
     expect(window.location.search).not.toContain(b);
     expect(writes()).toHaveLength(0);
+  });
+
+  it('T16: D02 app_batch_results allows personal session export without admin permissions, binds task_id, excludes expected and hidden columns, and supports xlsx/csv/history', async () => {
+    window.history.replaceState(null, '', '/app/batch-review/1');
+    client.setQueryData(queryKeys.me, {
+      installed: true,
+      user: { id: 7, role: 'user', enabled: true, admin_permissions: [] },
+    });
+
+    handle = (url, method) => {
+      if (isAppItemsUrl(url)) return ok(pageItems(done.targets));
+      if (url === '/api/app/exports' && method === 'POST') {
+        return Response.json(
+          {
+            success: true,
+            data: {
+              task_ref: 'app_export_1',
+              export_id: 'exp-br-1',
+              accepted_at: date,
+              row_count: done.targets.length,
+              status: 'queued',
+            },
+          },
+          { status: 202 }
+        );
+      }
+      if (url.startsWith('/api/app/exports?')) {
+        return ok({ items: [], page: 1, per_page: 20, total: 0, total_pages: 1 });
+      }
+      return ok(done);
+    };
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <TaskDetail userId={7} id={1} onBack={vi.fn()} onReuse={vi.fn()} />
+        </QueryClientProvider>
+      );
+    });
+    await until(() => container.textContent?.includes(a) === true);
+
+    // 个人普通用户（无任何管理权限）可见工具栏导出按钮，且预期值列虽在界面展示但绝不进入导出列
+    const toolbarSplit = container.querySelector('[data-export-split="toolbar"]');
+    expect(toolbarSplit).not.toBeNull();
+    expect(container.textContent).toContain('P-1');
+
+    // 在视图菜单隐藏「说明」列
+    const viewTrigger = container.querySelector<HTMLButtonElement>('.data-table-view-trigger')!;
+    expect(viewTrigger).toBeTruthy();
+    await act(async () => {
+      viewTrigger.click();
+    });
+    const problemCheckbox = Array.from(
+      document.querySelectorAll<HTMLInputElement>('.data-table-view-menu input[type="checkbox"]')
+    ).find((input) => input.closest('label')?.textContent?.includes('说明'));
+    expect(problemCheckbox).toBeTruthy();
+    await act(async () => {
+      problemCheckbox!.click();
+    });
+    await act(async () => {
+      viewTrigger.click();
+    });
+
+    // 输入未提交搜索草稿词，严禁出现在导出 filters 中
+    const searchInput = container.querySelector<HTMLInputElement>('.dwb-search-input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        searchInput,
+        'draft-never-export'
+      );
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    // 工具栏主点直接提交 .xlsx
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-export-split="toolbar"] [data-export-primary="true"]')!
+        .click();
+    });
+    await until(() => calls.filter((c) => c.url === '/api/app/exports').length === 1);
+
+    const xlsxCall = calls.find((c) => c.url === '/api/app/exports')!;
+    expect(xlsxCall.method).toBe('POST');
+    expect(xlsxCall.body).toMatchObject({
+      resource: 'app_batch_results',
+      scope_mode: 'matching',
+      format: 'xlsx',
+      filters: { task_id: 1 },
+      page: 1,
+      per_page: 50,
+      sort: 'id',
+      direction: 'asc',
+      columns: ['email', 'status', 'original_status', 'round_id', 'corrected', 'message_available'],
+    });
+    const xlsxBody = xlsxCall.body as Record<string, unknown>;
+    expect(xlsxBody.columns).not.toContain('expected');
+    expect(xlsxBody.columns).not.toContain('problem');
+    expect(xlsxBody.columns).not.toContain('select');
+    expect(xlsxBody.columns).not.toContain('actions');
+    expect('selected_ids' in xlsxBody).toBe(false);
+    expect((xlsxBody.filters as Record<string, unknown>).q).toBeUndefined();
+
+    // 下拉选择 .csv
+    const menuTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="toolbar"] [data-export-menu-trigger="true"]'
+    )!;
+    await act(async () => {
+      menuTrigger.click();
+    });
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-export-format="csv"]')!.click();
+    });
+    await until(() => calls.filter((c) => c.url === '/api/app/exports').length === 2);
+
+    const csvCall = calls.filter((c) => c.url === '/api/app/exports')[1];
+    expect(csvCall.body).toMatchObject({
+      resource: 'app_batch_results',
+      scope_mode: 'matching',
+      format: 'csv',
+      filters: { task_id: 1 },
+      columns: ['email', 'status', 'original_status', 'round_id', 'corrected', 'message_available'],
+    });
+    expect((csvCall.body as Record<string, unknown>).columns).not.toContain('expected');
+
+    // 下拉打开导出记录抽屉并请求本人视角 /api/app/exports
+    await act(async () => {
+      menuTrigger.click();
+    });
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-export-history="true"]')!.click();
+    });
+    await until(() => document.body.querySelector('[data-export-history-drawer="app"]') !== null);
+    expect(
+      calls.some(
+        (c) => c.method === 'GET' && c.url.startsWith('/api/app/exports?') && c.url.includes('resource=app_batch_results')
+      )
+    ).toBe(true);
+
+    // 停用账号会话后立即隐藏导出入口
+    act(() => {
+      client.setQueryData(queryKeys.me, {
+        installed: true,
+        user: { id: 7, role: 'user', enabled: false, admin_permissions: [] },
+      });
+    });
+    await until(() => container.querySelector('[data-export-split="toolbar"]') === null);
+  });
+
+  it('T16: D02 app_batch_results exports selected_ids with task_id via BulkActionDock', async () => {
+    window.history.replaceState(null, '', '/app/batch-review/1');
+    client.setQueryData(queryKeys.me, {
+      installed: true,
+      user: { id: 7, role: 'user', enabled: true, admin_permissions: [] },
+    });
+
+    handle = (url, method) => {
+      if (isAppItemsUrl(url)) return ok(pageItems(done.targets));
+      if (url === '/api/app/exports' && method === 'POST') {
+        return Response.json(
+          {
+            success: true,
+            data: {
+              task_ref: 'app_export_2',
+              export_id: 'exp-br-2',
+              accepted_at: date,
+              row_count: 1,
+              status: 'queued',
+            },
+          },
+          { status: 202 }
+        );
+      }
+      return ok(done);
+    };
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <TaskDetail userId={7} id={1} onBack={vi.fn()} onReuse={vi.fn()} />
+        </QueryClientProvider>
+      );
+    });
+    await until(() => container.textContent?.includes(a) === true);
+
+    const rowCheckbox = container.querySelector<HTMLInputElement>(
+      `tbody input[type="checkbox"][aria-label*="${a}"]`
+    )!;
+    expect(rowCheckbox).toBeTruthy();
+    await act(async () => {
+      rowCheckbox.click();
+    });
+    await until(() => container.querySelector('.bulk-dock') !== null);
+    expect(container.querySelector('.bulk-dock-count-num')?.textContent).toBe('1');
+
+    const dockPrimary = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="dock"] [data-export-primary="true"]'
+    )!;
+    await act(async () => {
+      dockPrimary.click();
+    });
+    await until(() => calls.filter((c) => c.url === '/api/app/exports').length === 1);
+
+    const selectedCall = calls.find((c) => c.url === '/api/app/exports')!;
+    expect(selectedCall.body).toMatchObject({
+      resource: 'app_batch_results',
+      scope_mode: 'selected',
+      selected_ids: ['11'],
+      filters: { task_id: 1 },
+      format: 'xlsx',
+      columns: [
+        'email',
+        'status',
+        'original_status',
+        'problem',
+        'round_id',
+        'corrected',
+        'message_available',
+      ],
+    });
+    expect((selectedCall.body as Record<string, unknown>).columns).not.toContain('expected');
+  });
+
+  it('T16: D02 disables export button when zero results match or when all exportable columns are hidden', async () => {
+    window.history.replaceState(null, '', '/app/batch-review/1');
+    client.setQueryData(queryKeys.me, {
+      installed: true,
+      user: { id: 7, role: 'user', enabled: true, admin_permissions: [] },
+    });
+
+    // 1. 零匹配禁用
+    handle = (url) => {
+      if (isAppItemsUrl(url)) return ok(pageItems([], { total: 0 }));
+      return ok(done);
+    };
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <TaskDetail userId={7} id={1} onBack={vi.fn()} onReuse={vi.fn()} />
+        </QueryClientProvider>
+      );
+    });
+    await until(() => container.querySelector('[data-export-split="toolbar"]') !== null);
+    const primaryZero = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="toolbar"] [data-export-primary="true"]'
+    )!;
+    expect(primaryZero.disabled).toBe(true);
+
+    // 2. 全部可导出业务列隐藏（即使非导出列 expected 仍可见）时强制禁用按钮且不发请求
+    handle = (url) => {
+      if (isAppItemsUrl(url)) return ok(pageItems(done.targets));
+      return ok(done);
+    };
+    await act(async () => {
+      client.clear();
+      client.setQueryData(queryKeys.me, {
+        installed: true,
+        user: { id: 7, role: 'user', enabled: true, admin_permissions: [] },
+      });
+      root.render(
+        <QueryClientProvider client={client}>
+          <TaskDetail userId={7} id={1} onBack={vi.fn()} onReuse={vi.fn()} />
+        </QueryClientProvider>
+      );
+    });
+    await until(() => container.textContent?.includes(a) === true);
+
+    const viewTrigger = container.querySelector<HTMLButtonElement>('.data-table-view-trigger')!;
+    await act(async () => {
+      viewTrigger.click();
+    });
+    const exportableLabels = ['目标地址', '状态', '原结论', '说明', '轮次', '更正', '原信状态'];
+    for (const label of exportableLabels) {
+      const toggle = Array.from(
+        document.querySelectorAll<HTMLInputElement>('.data-table-view-menu input[type="checkbox"]')
+      ).find((input) => input.closest('label')?.textContent?.trim().startsWith(label));
+      expect(toggle, label).toBeTruthy();
+      await act(async () => {
+        toggle!.click();
+      });
+    }
+    await act(async () => {
+      viewTrigger.click();
+    });
+
+    const primaryNoCols = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="toolbar"] [data-export-primary="true"]'
+    )!;
+    expect(primaryNoCols.disabled).toBe(true);
+    expect(primaryNoCols.title).toContain('可见业务列');
+    expect(calls.some((c) => c.url === '/api/app/exports')).toBe(false);
   });
 });

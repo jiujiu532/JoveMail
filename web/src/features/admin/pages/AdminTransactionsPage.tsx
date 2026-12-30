@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDownWideNarrow,
@@ -20,6 +20,7 @@ import {
   type PaginatedResponse,
 } from '../../../api';
 import {
+  BulkActionDock,
   ConfirmModal,
   DEFAULT_STANDARD_PAGE_SIZE,
   DataTable,
@@ -34,6 +35,7 @@ import {
   PaginationControls,
   STANDARD_PAGE_SIZE_OPTIONS,
   SelectDropdown,
+  useWorkbenchCopy,
 } from '../../../components/shared';
 import type {
   DataTableColumn,
@@ -47,8 +49,10 @@ import { queryKeys } from '../../../lib/queryKeys';
 import { useText } from '../../../locales';
 import { useAppStore } from '../../../store';
 import { useSessionUser } from '../../../hooks/useSessionUser';
+import { useTableSelection } from '../../../hooks/useTableSelection';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
 import { useTableViewPreferences } from '../../../hooks/useTableViewPreferences';
+import { ExportHistoryDrawer, ExportSplitButton, useTableExport } from '../../exports';
 import {
   byteLength,
   money,
@@ -197,6 +201,19 @@ const COLUMN_KEY_TO_SORT_KEY: Record<string, TransactionSortKey> = {
   id: 'id',
 };
 
+const TRANSACTION_EXPORT_COLUMN_KEY_MAP: Readonly<Record<string, string | null>> = {
+  select: null,
+  id: 'id',
+  user: 'user_email',
+  reason: 'reason',
+  delta_cents: 'delta_cents',
+  operation: 'operation_id',
+  ref: 'ref_id',
+  actor: 'actor_email',
+  created: 'created_at',
+  actions: null,
+};
+
 const DEFAULT_TRANSACTION_FILTERS: AdminTransactionFilters = {
   flow: 'all',
   reason: 'all',
@@ -256,6 +273,7 @@ function operationStatusMeta(
 
 export function AdminTransactionsPage() {
   const text = useText();
+  const workbenchCopy = useWorkbenchCopy();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const navigatePath = useAppStore((state) => state.navigatePath);
   const user = useSessionUser();
@@ -388,8 +406,92 @@ export function AdminTransactionsPage() {
     [isZh]
   );
 
+  const items = useMemo(() => transactions.data?.items ?? [], [transactions.data?.items]);
+  const summary = transactions.data?.summary;
+  const pageItemIds = useMemo(() => items.map((item) => item.id), [items]);
+  const resolvedMatchingCount = useMemo(() => {
+    if (transactions.isError || transactions.isPlaceholderData || !transactions.data) {
+      return null;
+    }
+    if (transactions.data.summary?.total !== undefined) {
+      return transactions.data.summary.total;
+    }
+    return transactions.data.total;
+  }, [transactions.data, transactions.isError, transactions.isPlaceholderData]);
+
+  const selectionScopeKey = [
+    accountScope,
+    urlState.page,
+    urlState.pageSize,
+    flowFilter,
+    reasonFilter,
+    urlState.search,
+    urlState.createdFrom,
+    urlState.createdBefore,
+    sortKey,
+    urlState.direction,
+  ].join('|');
+
+  const handleMembersInvalidated = useCallback(
+    (clearedCount: number) => {
+      toast.info(
+        isZh
+          ? `当前页资金流水已变化，已清空 ${clearedCount} 条勾选`
+          : `Current page transactions changed — cleared ${clearedCount} selected items`
+      );
+    },
+    [isZh]
+  );
+
+  const selection = useTableSelection<number>({
+    pageItemIds,
+    matchingCount: resolvedMatchingCount,
+    scopeKey: selectionScopeKey,
+    loading: transactions.isLoading || transactions.isFetching,
+    error: transactions.isError,
+    isPlaceholderData: transactions.isPlaceholderData,
+    scopeActionsPaused: urlState.scopeActionsPaused,
+    onMembersInvalidated: handleMembersInvalidated,
+  });
+
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = selection.somePageSelected;
+    }
+  }, [selection.somePageSelected]);
+
+  const selectionInputsDisabled =
+    items.length === 0 ||
+    transactions.isLoading ||
+    transactions.isFetching ||
+    transactions.isPlaceholderData ||
+    transactions.isError ||
+    urlState.scopeActionsPaused;
+
   const columns = useMemo<DataTableColumn[]>(
     () => [
+      {
+        key: 'select',
+        header: (
+          <input
+            ref={selectAllRef}
+            type="checkbox"
+            checked={selection.allPageSelected}
+            disabled={selectionInputsDisabled}
+            aria-label={
+              selection.allPageSelected
+                ? workbenchCopy.deselectCurrentPage
+                : workbenchCopy.selectCurrentPage
+            }
+            onChange={() => selection.toggleAllOnPage()}
+          />
+        ),
+        align: 'center',
+        width: '2.5rem',
+        hideable: false,
+        mobileHidden: true,
+      },
       {
         key: 'id',
         header: isZh ? '流水编号' : 'Ledger ID',
@@ -449,7 +551,13 @@ export function AdminTransactionsPage() {
         hideable: false,
       },
     ],
-    [isZh]
+    [
+      isZh,
+      selection,
+      selectionInputsDisabled,
+      workbenchCopy.deselectCurrentPage,
+      workbenchCopy.selectCurrentPage,
+    ]
   );
 
   const viewPrefs = useTableViewPreferences({
@@ -461,8 +569,53 @@ export function AdminTransactionsPage() {
     defaultDensity: 'compact',
   });
 
-  const items = transactions.data?.items ?? [];
-  const summary = transactions.data?.summary;
+  const effectivePage = transactions.isError ? 1 : transactions.data?.page || urlState.page;
+  const effectiveTotalPages = transactions.isError
+    ? 1
+    : Math.max(1, transactions.data?.total_pages || 1);
+  const effectiveTotalItems = transactions.isError
+    ? undefined
+    : summary?.total ?? transactions.data?.total;
+
+  const getExportFilters = useCallback((): Record<string, unknown> => {
+    const filters: Record<string, unknown> = {};
+    if (flowFilter !== 'all') filters.flow = flowFilter;
+    if (reasonFilter !== 'all') filters.reason = reasonFilter;
+    const committedQ = urlState.search.trim();
+    if (committedQ) filters.q = committedQ;
+    if (urlState.createdFrom) filters.created_from = urlState.createdFrom;
+    if (urlState.createdBefore) filters.created_before = urlState.createdBefore;
+    return filters;
+  }, [
+    flowFilter,
+    reasonFilter,
+    urlState.createdBefore,
+    urlState.createdFrom,
+    urlState.search,
+  ]);
+
+  const getExportQueryMeta = useCallback(
+    () => ({
+      page: effectivePage,
+      perPage: urlState.pageSize,
+      sort: sortKey,
+      direction: urlState.direction,
+    }),
+    [effectivePage, sortKey, urlState.direction, urlState.pageSize]
+  );
+
+  const exportModel = useTableExport({
+    resource: 'admin_transactions',
+    columnOrder: viewPrefs.columnOrder,
+    hiddenColumnKeys: viewPrefs.hiddenColumnKeys,
+    columnKeyMap: TRANSACTION_EXPORT_COLUMN_KEY_MAP,
+    getFilters: getExportFilters,
+    getQueryMeta: getExportQueryMeta,
+    selectedIds: selection.selectedIds,
+    matchingCount: resolvedMatchingCount,
+    scopeActionsPaused: urlState.scopeActionsPaused,
+  });
+
   const statsUnavailable =
     transactions.isError ||
     transactions.isPlaceholderData ||
@@ -523,9 +676,22 @@ export function AdminTransactionsPage() {
         : row.delta_cents < 0
           ? 'tx-amount-out'
           : 'tx-amount-zero';
+    const rowSelected = selection.isSelected(row.id);
     return {
       key: row.id,
+      selected: rowSelected,
       cells: [
+        <input
+          key="select"
+          type="checkbox"
+          checked={rowSelected}
+          disabled={selectionInputsDisabled}
+          aria-label={workbenchCopy.selectRow(`#${row.id}`)}
+          onChange={(event) => {
+            const native = event.nativeEvent as MouseEvent;
+            selection.toggleRow(row.id, { shiftKey: Boolean(native.shiftKey) });
+          }}
+        />,
         <code key="id" className="tabular-nums">
           #{row.id}
         </code>,
@@ -610,6 +776,7 @@ export function AdminTransactionsPage() {
 
   const handleResetAll = () => {
     urlState.resetAll({ keepPageSize: true });
+    selection.clearSelection();
     setResetVersion((v) => v + 1);
   };
 
@@ -626,13 +793,6 @@ export function AdminTransactionsPage() {
   };
 
   const isNonDefaultSort = sortKey !== 'created_at' || urlState.direction !== 'desc';
-  const effectivePage = transactions.isError ? 1 : transactions.data?.page || urlState.page;
-  const effectiveTotalPages = transactions.isError
-    ? 1
-    : Math.max(1, transactions.data?.total_pages || 1);
-  const effectiveTotalItems = transactions.isError
-    ? undefined
-    : summary?.total ?? transactions.data?.total;
 
   return (
     <AdminPageFrame title={isZh ? '资金流水' : 'Transactions'}>
@@ -692,6 +852,11 @@ export function AdminTransactionsPage() {
           hasActiveFilters={hasActiveFilter}
           onReset={handleResetAll}
           resetLabel={text.common.reset}
+          actions={
+            exportModel.canExport ? (
+              <ExportSplitButton {...exportModel.toolbarButtonProps} />
+            ) : undefined
+          }
           stats={statItems}
           statsAriaLabel={isZh ? '资金流水统计摘要' : 'Transaction summary'}
           statsUnavailable={statsUnavailable}
@@ -867,6 +1032,29 @@ export function AdminTransactionsPage() {
             rowsPerPageLabel={text.common.rowsPerPage}
           />
         </div>
+
+        {/* 本页勾选上下文 + T16 受控快照导出所选（只读导出，不提供批量写入）；错误/占位态收起无效 Dock */}
+        <BulkActionDock
+          count={transactions.isError || transactions.isPlaceholderData ? 0 : selection.selectedCount}
+          onClear={selection.clearSelection}
+          disabled={!selection.canRunSelectionAction}
+          clearDisabled={false}
+        >
+          <span
+            className="text-xs text-[var(--muted)] tabular-nums"
+            data-testid="transactions-dock-matching"
+          >
+            {selection.matchingCount !== null
+              ? workbenchCopy.matchingSummary(selection.matchingCount)
+              : isZh
+                ? '仅针对当前页已勾选记录'
+                : 'Current-page selection only'}
+          </span>
+          <ExportSplitButton
+            {...exportModel.dockButtonProps}
+            disabled={exportModel.dockButtonProps.disabled || !selection.canRunSelectionAction}
+          />
+        </BulkActionDock>
       </div>
 
       <TransactionDetailDrawer
@@ -879,6 +1067,8 @@ export function AdminTransactionsPage() {
         }}
         onClose={() => setSelectedId(null)}
       />
+
+      <ExportHistoryDrawer {...exportModel.historyDrawerProps} />
     </AdminPageFrame>
   );
 }

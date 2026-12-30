@@ -63,6 +63,8 @@ type Config struct {
 	MetricsEnabled                     bool
 	DisablePendingDomainDataProtection bool
 	MailStorageRoot                    string
+	ExportStorageRoot                  string
+	ExportWorkerMode                   string
 	SecretEncryptionKey                string
 	// MicrosoftOAuthClientID is filled when Outlook connection creation omits client_id.
 	// Existing RemoteConnection.ClientID is never rewritten by this default.
@@ -123,6 +125,8 @@ func Load() Config {
 		MetricsEnabled:                     getBool("METRICS_ENABLED", false),
 		DisablePendingDomainDataProtection: getBool("DISABLE_PENDING_DOMAIN_DATA_PROTECTION", false),
 		MailStorageRoot:                    getEnv("MAIL_STORAGE_ROOT", "storage/mail"),
+		ExportStorageRoot:                  getEnv("EXPORT_STORAGE_ROOT", "storage/exports"),
+		ExportWorkerMode:                   strings.ToLower(strings.TrimSpace(getEnv("EXPORT_WORKER_MODE", "local"))),
 		SecretEncryptionKey:                getEnv("SECRET_ENCRYPTION_KEY", ""),
 		MicrosoftOAuthClientID:             getEnv("MICROSOFT_OAUTH_CLIENT_ID", DefaultMicrosoftOAuthClientID),
 		GitHubOAuth:                        gitHubOAuth,
@@ -191,7 +195,36 @@ func (c Config) Validate() []error {
 	if c.InboundSpoolRetentionDays <= 0 {
 		errs = append(errs, fmt.Errorf("INBOUND_SPOOL_RETENTION_DAYS must be greater than 0"))
 	}
+	if mode := strings.ToLower(strings.TrimSpace(c.ExportWorkerMode)); mode != "" && mode != "local" && mode != "external" {
+		errs = append(errs, fmt.Errorf("EXPORT_WORKER_MODE unsupported: %q", c.ExportWorkerMode))
+	}
+	if strings.TrimSpace(c.ExportStorageRoot) != "" {
+		if strings.TrimSpace(c.MailStorageRoot) != "" && pathsOverlap(c.ExportStorageRoot, c.MailStorageRoot) {
+			errs = append(errs, fmt.Errorf("EXPORT_STORAGE_ROOT must not overlap MAIL_STORAGE_ROOT"))
+		}
+		if strings.TrimSpace(c.FrontendDist) != "" && pathsOverlap(c.ExportStorageRoot, c.FrontendDist) {
+			errs = append(errs, fmt.Errorf("EXPORT_STORAGE_ROOT must not overlap FRONTEND_DIST"))
+		}
+	}
 	return errs
+}
+
+func pathsOverlap(a, b string) bool {
+	absA, errA := filepath.Abs(strings.TrimSpace(a))
+	absB, errB := filepath.Abs(strings.TrimSpace(b))
+	if errA != nil || errB != nil {
+		return filepath.Clean(strings.TrimSpace(a)) == filepath.Clean(strings.TrimSpace(b))
+	}
+	parentPrefix := ".." + string(os.PathSeparator)
+	relAB, errAB := filepath.Rel(absA, absB)
+	if errAB == nil && relAB != ".." && !strings.HasPrefix(relAB, parentPrefix) {
+		return true
+	}
+	relBA, errBA := filepath.Rel(absB, absA)
+	if errBA == nil && relBA != ".." && !strings.HasPrefix(relBA, parentPrefix) {
+		return true
+	}
+	return false
 }
 
 func isPostgresDriver(driver string) bool {

@@ -393,6 +393,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页查询本人发起的管理端快照导出记录
+         * @description 严格按发起人本人隔离（含站长亦不可查看他人导出），过滤当前已失权模块并实时投影文件到期与撤权状态。
+         */
+        get: operations["adminListExports"];
+        put?: never;
+        /**
+         * 发起管理端快照导出（同步 200 直下或异步 202 排队）
+         * @description 要求站长或同时持有 exports 与源模块业务权限；小量命中返回 200 二进制附件，超预算在 T0 读视图落盘分块快照并返回 202 异步任务，按 (scope, initiator_id, request_id) 严格幂等。
+         */
+        post: operations["adminCreateExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/exports/{exportId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看单条本人发起的管理端快照导出详情
+         * @description 仅发起人本人可见且需持续具备源模块权限；他人、跨视角或无权访问返回 404。
+         */
+        get: operations["adminGetExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/exports/{exportId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 受控下载本人管理端快照导出成品
+         * @description 校验本人归属、模块与导出撤权代次、非 Root 目标用户未升权以及实时到期状态；失权返 403，过期返 410 Gone，绝不复活旧任务。
+         */
+        get: operations["adminDownloadExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/feedback/tickets": {
         parameters: {
             query?: never;
@@ -1625,6 +1689,70 @@ export interface paths {
          * @description 仅本人会话可用，严格按当前登录用户隔离，支持状态、事件阶段、时间区间、域名或台账 ID 搜索、排序与只读快照汇总。
          */
         get: operations["appListDonations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/app/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页查询个人快照导出记录
+         * @description 仅返回当前登录用户本人发起的个人导出历史，按持续授权与过期时刻实时投影 file_status 与 downloadable。
+         */
+        get: operations["appListExports"];
+        put?: never;
+        /**
+         * 发起个人快照导出（同步 200 直下或异步 202 排队）
+         * @description 仅接受个人会话（禁止 API Key 与任务 Key）及 app_batch_results；小量命中在 T0 读视图后直接返回 200 附件流，超预算则单遍落盘不可变分块快照并返回 202 异步受理结果。
+         */
+        post: operations["appCreateExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/app/exports/{exportId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看单条个人快照导出详情
+         * @description 仅本人可见，他人或跨视角返回 404，绝不暴露内部存储键或行数据。
+         */
+        get: operations["appGetExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/app/exports/{exportId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 受控下载个人快照导出成品
+         * @description 校验本人归属、持续授权与实时到期状态；父任务被删除返 403，成品过期即刻返回 410 Gone。
+         */
+        get: operations["appDownloadExport"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3570,21 +3698,30 @@ export interface components {
             export_id: string;
             /** Format: int64 */
             row_count: number;
-            status: components["schemas"]["ConsoleTaskStatus"];
+            status: components["schemas"]["ConsoleExportStatus"];
             task_ref: string;
         };
         ConsoleExportCreateRequest: {
             columns: string[];
+            /** @enum {string} */
+            direction?: "asc" | "desc";
             filters?: {
                 [key: string]: unknown;
             };
             format: components["schemas"]["ConsoleExportFormat"];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            per_page?: number;
             request_id: string;
             resource: components["schemas"]["ConsoleExportResource"];
             /** @enum {string} */
             scope_mode: "selected" | "matching";
             selected_ids?: string[];
+            sort?: string;
         };
+        /** @enum {string} */
+        ConsoleExportFileStatus: "ready" | "expired" | "revoked" | "unavailable" | "none";
         /** @enum {string} */
         ConsoleExportFormat: "xlsx" | "csv";
         ConsoleExportPage: {
@@ -3600,6 +3737,11 @@ export interface components {
         };
         ConsoleExportRecord: {
             /** Format: date-time */
+            accepted_at?: string | null;
+            artifact_filename?: string;
+            /** Format: int64 */
+            artifact_size_bytes?: number;
+            /** Format: date-time */
             completed_at?: string | null;
             /** Format: date-time */
             created_at: string;
@@ -3607,15 +3749,25 @@ export interface components {
             /** Format: date-time */
             expires_at?: string | null;
             export_id: string;
+            file_status: components["schemas"]["ConsoleExportFileStatus"];
+            /** Format: date-time */
+            finished_at?: string | null;
             format: components["schemas"]["ConsoleExportFormat"];
+            reason_code?: string;
             resource: components["schemas"]["ConsoleExportResource"];
             /** Format: int64 */
             row_count: number;
-            status: components["schemas"]["ConsoleTaskStatus"];
+            /** @enum {string} */
+            scope_mode?: "selected" | "matching";
+            status: components["schemas"]["ConsoleExportStatus"];
             task_ref: string;
+            /** Format: int64 */
+            written_rows?: number;
         };
         /** @enum {string} */
         ConsoleExportResource: "admin_users" | "admin_orders" | "admin_transactions" | "admin_donate_ledgers" | "admin_remote_inventory" | "admin_audit_logs" | "app_batch_results";
+        /** @enum {string} */
+        ConsoleExportStatus: "queued" | "claimed" | "running" | "waiting_worker" | "completed" | "failed" | "stopped" | "interrupted" | "partial" | "expired";
         ConsoleGenericData: {
             [key: string]: unknown;
         };
@@ -3672,20 +3824,29 @@ export interface components {
         ConsoleTaskDetail: {
             /** Format: date-time */
             accepted_at: string;
+            artifact_filename?: string;
+            /** Format: int64 */
+            artifact_size_bytes?: number;
             available_actions: string[];
             /** Format: date-time */
             check_until?: string | null;
-            /** @description 按任务类型返回的脱敏明细附加块（刷新项状态与最近日志、导入分项与不可续跑提示码、核对轮次与结果汇总、巡检逐域记录）。 */
+            dataset?: string;
+            /** @description 按任务类型返回的脱敏明细附加块（刷新项状态与最近日志、导入分项与不可续跑提示码、核对轮次与结果汇总、巡检逐域记录、导出文件元数据）。 */
             detail: {
                 [key: string]: unknown;
             };
             detail_path: string;
+            download_path?: string;
+            /** Format: date-time */
+            expires_at?: string | null;
             /** Format: int64 */
             failed: number;
             /** @enum {string} */
             family?: "gmail" | "outlook";
+            file_status?: components["schemas"]["ConsoleExportFileStatus"];
             /** Format: date-time */
             finished_at?: string | null;
+            format?: components["schemas"]["ConsoleExportFormat"];
             kind: components["schemas"]["ConsoleTaskKind"];
             /** @enum {string} */
             origin: "manual" | "system";
@@ -3755,16 +3916,25 @@ export interface components {
         ConsoleTaskSummary: {
             /** Format: date-time */
             accepted_at: string;
+            artifact_filename?: string;
+            /** Format: int64 */
+            artifact_size_bytes?: number;
             available_actions: string[];
             /** Format: date-time */
             check_until?: string | null;
+            dataset?: string;
             detail_path: string;
+            download_path?: string;
+            /** Format: date-time */
+            expires_at?: string | null;
             /** Format: int64 */
             failed: number;
             /** @enum {string} */
             family?: "gmail" | "outlook";
+            file_status?: components["schemas"]["ConsoleExportFileStatus"];
             /** Format: date-time */
             finished_at?: string | null;
+            format?: components["schemas"]["ConsoleExportFormat"];
             kind: components["schemas"]["ConsoleTaskKind"];
             /** @enum {string} */
             origin: "manual" | "system";
@@ -4156,6 +4326,27 @@ export interface components {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
             data: components["schemas"]["ConfigHistoryListData"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeConsoleExportAccepted: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["ConsoleExportAccepted"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeConsoleExportPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["ConsoleExportPage"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeConsoleExportRecord: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["ConsoleExportRecord"];
             error: string | null;
             success: boolean;
         };
@@ -6413,6 +6604,319 @@ export interface operations {
             };
             /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListExports: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 按规范数据集过滤（可选）。
+                 * @example admin_users
+                 */
+                resource?: "admin_users" | "admin_orders" | "admin_transactions" | "admin_donate_ledgers" | "admin_remote_inventory" | "admin_audit_logs";
+                /**
+                 * @description 页码（正整数，默认 1）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..100，默认 20）。
+                 * @example 20
+                 */
+                per_page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConsoleExportPage"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminCreateExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsoleExportCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 小量导出同步直出二进制附件流（XLSX 或 CSV），附带 private, no-store 与 nosniff 响应头。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                    "text/csv": string;
+                };
+            };
+            /** @description 成功 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConsoleExportAccepted"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                exportId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConsoleExportRecord"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminDownloadExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                exportId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 受控附件二进制下载流（XLSX 或 CSV）。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                    "text/csv": string;
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 导出成品已过期（EXPORT_FILE_EXPIRED），即使物理清理尚未运行也立即拒绝下载。 */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12199,6 +12703,319 @@ export interface operations {
             };
             /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    appListExports: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 按规范数据集过滤（可选）。
+                 * @example app_batch_results
+                 */
+                resource?: "app_batch_results";
+                /**
+                 * @description 页码（正整数，默认 1）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..100，默认 20）。
+                 * @example 20
+                 */
+                per_page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConsoleExportPage"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    appCreateExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsoleExportCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 小量导出同步直出二进制附件流（XLSX 或 CSV），附带 private, no-store 与 nosniff 响应头。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                    "text/csv": string;
+                };
+            };
+            /** @description 成功 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConsoleExportAccepted"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    appGetExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                exportId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConsoleExportRecord"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    appDownloadExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                exportId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 受控附件二进制下载流（XLSX 或 CSV）。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                    "text/csv": string;
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 导出成品已过期（EXPORT_FILE_EXPIRED），即使物理清理尚未运行也立即拒绝下载。 */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };

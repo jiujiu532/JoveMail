@@ -265,6 +265,10 @@ var routeContracts = []RouteContract{
 	sessionRoute(http.MethodGet, "/api/app/tasks", "tasks"),
 	sessionRoute(http.MethodGet, "/api/app/tasks/{ref}", "tasks"),
 	sessionRoute(http.MethodGet, "/api/app/tasks/stream", "tasks"),
+	sessionRoute(http.MethodPost, "/api/app/exports", "exports"),
+	sessionRoute(http.MethodGet, "/api/app/exports", "exports"),
+	sessionRoute(http.MethodGet, "/api/app/exports/{exportId}", "exports"),
+	sessionRoute(http.MethodGet, "/api/app/exports/{exportId}/download", "exports"),
 
 	// ===== 第一方本地域名邮件平面 (registerFirstPartyMailRoutes) =====
 	sharedRoute(http.MethodGet, "/api/emails", "first_party_mail", "listEmails", "第一方收件箱列表"),
@@ -519,6 +523,12 @@ var routeContracts = []RouteContract{
 	adminAnyBusinessRoute(http.MethodGet, "/api/admin/tasks", "admin_tasks"),
 	adminAnyBusinessRoute(http.MethodGet, "/api/admin/tasks/{ref}", "admin_tasks"),
 	adminAnyBusinessRoute(http.MethodGet, "/api/admin/tasks/stream", "admin_tasks"),
+
+	// ===== 管理端快照导出 (registerExportRoutes，需 exports 权限及源业务模块权限) =====
+	adminPermRoute(http.MethodPost, "/api/admin/exports", "admin_exports", models.AdminExports),
+	adminPermRoute(http.MethodGet, "/api/admin/exports", "admin_exports", models.AdminExports),
+	adminPermRoute(http.MethodGet, "/api/admin/exports/{exportId}", "admin_exports", models.AdminExports),
+	adminPermRoute(http.MethodGet, "/api/admin/exports/{exportId}/download", "admin_exports", models.AdminExports),
 }
 
 var routeContractIndex = buildRouteContractIndex(routeContracts)

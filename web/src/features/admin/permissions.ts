@@ -105,3 +105,16 @@ export function canOpenAdminPage(user: User | null | undefined, page: Page): boo
   const permission = pagePermissions[page];
   return permission === undefined ? isSiteRoot(user) : hasAdminPermission(user, permission);
 }
+
+/**
+ * 判断管理员是否有权导出指定管理业务模块的数据：
+ * - 站长（Root）自动放行；
+ * - 委派管理员必须同时持有对应业务权限 `sourcePerm` 与附属权限 `exports`；
+ * - 仅有 `exports` 或仅有源模块权限一律返回 `false`。
+ */
+export function canExportAdminResource(
+  user: User | null | undefined,
+  sourcePerm: BusinessAdminPermission
+): boolean {
+  return hasAdminPermission(user, sourcePerm) && hasAdminPermission(user, 'exports');
+}

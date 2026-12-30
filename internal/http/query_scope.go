@@ -197,11 +197,21 @@ var adminRemoteInventoryDatasetSpec = ConsoleDatasetSpec{
 			models.RemotePoolInventoryExpired,
 		},
 	},
-	AllowedSortKeys:        []string{"created_at", "email", "inventory_status", "access_generation", "id"},
-	DefaultSort:            "created_at",
-	DefaultDirection:       "desc",
-	SummaryKeys:            []string{"total", "available", "assigned", "quarantined", "disabled"},
-	CandidateExportColumns: nil,
+	AllowedSortKeys:  []string{"created_at", "email", "inventory_status", "access_generation", "id"},
+	DefaultSort:      "created_at",
+	DefaultDirection: "desc",
+	SummaryKeys:      []string{"total", "available", "assigned", "quarantined", "disabled"},
+	CandidateExportColumns: []string{
+		"id",
+		"pool_id",
+		"pool_name",
+		"family",
+		"provider_kind",
+		"masked_address",
+		"inventory_status",
+		"access_generation",
+		"created_at",
+	},
 }
 
 var consoleDatasetRegistry = map[string]ConsoleDatasetSpec{

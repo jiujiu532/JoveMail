@@ -126,6 +126,7 @@ var adminDonateLedgersDatasetSpec = ConsoleDatasetSpec{
 		"user_id",
 		"user_email",
 		"status",
+		"event",
 		"reward_cents",
 		"reward_api_calls",
 		"reward_draws",

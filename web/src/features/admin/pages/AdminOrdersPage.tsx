@@ -50,6 +50,7 @@ import type {
   DataWorkbenchStatItem,
 } from '../../../components/shared';
 import { AdminPageFrame } from '../components/AdminPageFrame';
+import { ExportHistoryDrawer, ExportSplitButton, useTableExport } from '../../exports';
 import '../../../styles/automation.css';
 import '../../../styles/data-workspace.css';
 
@@ -106,6 +107,18 @@ const COLUMN_KEY_TO_SORT_KEY: Record<string, OrderSortKey> = {
   amount: 'amount_cents',
   status: 'status',
   order_no: 'order_no',
+};
+
+const ORDER_EXPORT_COLUMN_KEY_MAP: Readonly<Record<string, string | null>> = {
+  select: null,
+  order_no: 'order_no',
+  user: 'user_email',
+  plan: 'plan_name',
+  amount: 'amount_cents',
+  status: 'status',
+  provider: 'provider',
+  created: 'created_at',
+  actions: null,
 };
 
 const DEFAULT_ORDER_FILTERS: AdminOrderFilters = {
@@ -450,6 +463,59 @@ export function AdminOrdersPage() {
     defaultDensity: 'compact',
   });
 
+  const isSinglePageFilteredZero =
+    usesLocalFallbackFilter && isCompleteSinglePageDataset && items.length === 0;
+  const effectivePage =
+    orders.isError || isSinglePageFilteredZero ? 1 : (orders.data?.page || urlState.page);
+  const effectiveTotalPages =
+    orders.isError || isSinglePageFilteredZero ? 1 : Math.max(1, orders.data?.total_pages || 1);
+  const effectiveTotalItems = orders.isError
+    ? undefined
+    : isSinglePageFilteredZero
+      ? 0
+      : resolvedMatchingCount ?? undefined;
+
+  const getExportFilters = useCallback((): Record<string, unknown> => {
+    const filters: Record<string, unknown> = {};
+    if (statusFilter !== 'all') filters.status = statusFilter;
+    if (kindFilter !== 'all') filters.kind = kindFilter;
+    if (providerFilter !== 'all') filters.provider = providerFilter;
+    const committedQ = urlState.search.trim();
+    if (committedQ) filters.q = committedQ;
+    if (urlState.createdFrom) filters.created_from = urlState.createdFrom;
+    if (urlState.createdBefore) filters.created_before = urlState.createdBefore;
+    return filters;
+  }, [
+    kindFilter,
+    providerFilter,
+    statusFilter,
+    urlState.createdBefore,
+    urlState.createdFrom,
+    urlState.search,
+  ]);
+
+  const getExportQueryMeta = useCallback(
+    () => ({
+      page: effectivePage,
+      perPage: urlState.pageSize,
+      sort: orderSortKey,
+      direction: urlState.direction,
+    }),
+    [effectivePage, orderSortKey, urlState.direction, urlState.pageSize]
+  );
+
+  const exportModel = useTableExport({
+    resource: 'admin_orders',
+    columnOrder: viewPrefs.columnOrder,
+    hiddenColumnKeys: viewPrefs.hiddenColumnKeys,
+    columnKeyMap: ORDER_EXPORT_COLUMN_KEY_MAP,
+    getFilters: getExportFilters,
+    getQueryMeta: getExportQueryMeta,
+    selectedIds: selection.selectedIds,
+    matchingCount: resolvedMatchingCount,
+    scopeActionsPaused: urlState.scopeActionsPaused,
+  });
+
   const statsUnavailable =
     orders.isError || orders.isPlaceholderData || (orders.isLoading && !orders.data);
   const isRefreshing = orders.isFetching && !orders.isLoading && Boolean(orders.data);
@@ -640,18 +706,6 @@ export function AdminOrdersPage() {
 
   const isNonDefaultSort = orderSortKey !== 'created_at' || urlState.direction !== 'desc';
 
-  const isSinglePageFilteredZero =
-    usesLocalFallbackFilter && isCompleteSinglePageDataset && items.length === 0;
-  const effectivePage =
-    orders.isError || isSinglePageFilteredZero ? 1 : (orders.data?.page || urlState.page);
-  const effectiveTotalPages =
-    orders.isError || isSinglePageFilteredZero ? 1 : Math.max(1, orders.data?.total_pages || 1);
-  const effectiveTotalItems = orders.isError
-    ? undefined
-    : isSinglePageFilteredZero
-      ? 0
-      : resolvedMatchingCount ?? undefined;
-
   return (
     <AdminPageFrame title={text.page['admin-orders']}>
       <div className="admin-ledger-stack dwb-workspace" id="admin-orders">
@@ -716,16 +770,21 @@ export function AdminOrdersPage() {
           onReset={handleResetAll}
           resetLabel={text.common.reset}
           actions={
-            canViewTransactions ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                leadingIcon={<ArrowLeftRight size={14} />}
-                data-orders-transactions-link="true"
-                onClick={() => navigatePath('/admin/billing/transactions')}
-              >
-                {isZh ? '查看资金流水' : 'View transactions'}
-              </Button>
+            canViewTransactions || exportModel.canExport ? (
+              <>
+                <ExportSplitButton {...exportModel.toolbarButtonProps} />
+                {canViewTransactions ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    leadingIcon={<ArrowLeftRight size={14} />}
+                    data-orders-transactions-link="true"
+                    onClick={() => navigatePath('/admin/billing/transactions')}
+                  >
+                    {isZh ? '查看资金流水' : 'View transactions'}
+                  </Button>
+                ) : null}
+              </>
             ) : undefined
           }
           stats={statItems}
@@ -911,7 +970,7 @@ export function AdminOrdersPage() {
           />
         </div>
 
-        {/* 仅展示本页勾选与跨页匹配双计数上下文，不开放尚未交付的导出或批量写入动作；错误/占位态收起无效 Dock */}
+        {/* 本页勾选与跨页匹配双计数上下文 + T16 受控快照导出所选（不提供批量写入）；错误/占位态收起无效 Dock */}
         <BulkActionDock
           count={orders.isError || orders.isPlaceholderData ? 0 : selection.selectedCount}
           onClear={selection.clearSelection}
@@ -925,12 +984,18 @@ export function AdminOrdersPage() {
                 ? '仅针对当前页已勾选记录'
                 : 'Current-page selection only'}
           </span>
+          <ExportSplitButton
+            {...exportModel.dockButtonProps}
+            disabled={exportModel.dockButtonProps.disabled || !selection.canRunSelectionAction}
+          />
         </BulkActionDock>
       </div>
 
       {action && (root || action.kind === 'approve' || action.kind === 'reject') ? (
         <OrderActionDialog action={action} close={() => setAction(null)} />
       ) : null}
+
+      <ExportHistoryDrawer {...exportModel.historyDrawerProps} />
     </AdminPageFrame>
   );
 }

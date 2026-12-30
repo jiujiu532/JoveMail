@@ -1,15 +1,17 @@
 import { QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-import type { User } from '../../../api';
+import { ApiError, type User } from '../../../api';
 import { createAppQueryClient } from '../../../lib/queryClient';
 import { syncAuthzUser } from '../../../lib/authzGeneration';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import type { MeResponse } from '../../../types';
+import * as exportsApi from '../../exports/api';
 import type {
   ConsoleTaskDetail,
   ConsoleTaskPage,
@@ -152,6 +154,41 @@ function makeDomainCheckSummary(overrides: Partial<ConsoleTaskSummary> = {}): Co
     started_at: '2026-12-28T06:00:00Z',
     finished_at: '2026-12-28T06:00:12Z',
     updated_at: '2026-12-28T06:00:12Z',
+    ...overrides,
+  };
+}
+
+function makeAdminExportSummary(overrides: Partial<ConsoleTaskSummary> = {}): ConsoleTaskSummary {
+  return {
+    task_ref: 'admin_export_701',
+    side: 'admin',
+    kind: 'export',
+    source_id: 701,
+    title: '订单列表导出 #701',
+    origin: 'manual',
+    status: 'completed',
+    source_status: 'completed',
+    revision: 3,
+    stop_requested: false,
+    total: 5000,
+    processed: 5000,
+    succeeded: 5000,
+    failed: 0,
+    skipped: 0,
+    unknown: 0,
+    progress_percent: 100,
+    detail_path: '/admin/billing/orders',
+    available_actions: ['view_detail', 'download'],
+    file_status: 'ready',
+    expires_at: new Date(Date.now() + 6 * 3600_000).toISOString(),
+    dataset: 'admin_orders',
+    format: 'xlsx',
+    artifact_filename: 'admin_orders_701.xlsx',
+    artifact_size_bytes: 204800,
+    accepted_at: '2026-12-29T10:00:00Z',
+    started_at: '2026-12-29T10:00:02Z',
+    finished_at: '2026-12-29T10:00:15Z',
+    updated_at: '2026-12-29T10:00:15Z',
     ...overrides,
   };
 }
@@ -511,5 +548,123 @@ describe('AdminTasksPage (A02)', () => {
     expect(queryClient.getQueryData(['admin-orders', 'all', 1, 50])).toEqual({ items: [{ id: 88 }] });
 
     unsubMe();
+  });
+
+  it('T16: allows orders + exports admin (without domains) into A02, separates completed/expired statuses, downloads via downloadConsoleExport, and invalidates cache on 410', async () => {
+    let listFetchCount = 0;
+    const errorToastSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'err');
+    const successToastSpy = vi.spyOn(toast, 'success').mockImplementation(() => 'ok');
+    const downloadSpy = vi
+      .spyOn(exportsApi, 'downloadConsoleExport')
+      .mockResolvedValueOnce({
+        filename: 'admin_orders_701.xlsx',
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        sizeBytes: 204800,
+      })
+      .mockRejectedValueOnce(new ApiError('Export file expired', 410));
+
+    const readyTask = makeAdminExportSummary();
+    const expiredTask = makeAdminExportSummary({
+      task_ref: 'admin_export_702',
+      source_id: 702,
+      title: '订单列表导出 #702',
+      status: 'completed',
+      file_status: 'expired',
+      expires_at: '2026-12-28T09:00:00Z',
+      available_actions: ['view_detail'],
+      artifact_filename: 'admin_orders_702.xlsx',
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url.startsWith('/api/admin/tasks?')) {
+        listFetchCount += 1;
+        return ok({
+          items: [readyTask, expiredTask],
+          page: 1,
+          per_page: 50,
+          total: 2,
+          total_pages: 1,
+          summary: { total: 2, active: 0, completed: 2, attention: 0, stopped: 0 },
+        } satisfies ConsoleTaskPage);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    // 仅有 orders + exports，无 domains 权限 -> 必须正常进入 A02
+    mountPage(
+      makeAdmin({
+        admin_permissions: ['orders', 'exports'],
+      })
+    );
+    await waitForCondition(() => Boolean(container.querySelector('[data-task-download="admin_export_701"]')));
+
+    expect(container.querySelector('[data-admin-tasks-no-sources="true"]')).toBeNull();
+    expect(streamState.connectUrls).toEqual(['/api/admin/tasks/stream']);
+
+    // A02 类型筛选仅展示当前有权看到的管理任务分类（export，不含 domain_check）
+    const kindTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="类型"]');
+    expect(kindTrigger).not.toBeNull();
+    await act(async () => {
+      kindTrigger!.click();
+    });
+    const optionTexts = Array.from(document.body.querySelectorAll('[role="option"]')).map(
+      (el) => el.textContent || ''
+    );
+    expect(optionTexts).toContain('数据导出');
+    expect(optionTexts).not.toContain('域名巡检');
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+    // 校验任务终态与文件状态严格分离：已完成 + 可下载 / 已完成 + 文件已过期
+    expect(container.querySelector('[data-task-file-status="ready"]')?.textContent).toContain('可下载');
+    expect(container.querySelector('[data-task-file-status="expired"]')?.textContent).toContain('文件已过期');
+    expect(container.querySelector('[data-task-download="admin_export_701"]')).not.toBeNull();
+    expect(container.querySelector('[data-task-download="admin_export_702"]')).toBeNull();
+    expect(container.querySelector('[data-task-stop]')).toBeNull();
+
+    // 绝不渲染重试/续跑按钮
+    const buttonLabels = Array.from(container.querySelectorAll('button')).map(
+      (b) => b.textContent || ''
+    );
+    expect(buttonLabels.some((label) => label.includes('重试') || label.includes('续跑'))).toBe(false);
+
+    // 1. 可下载项点击调用受控 downloadConsoleExport
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-task-download="admin_export_701"]')?.click();
+    });
+    await waitForCondition(() => downloadSpy.mock.calls.length === 1);
+    expect(downloadSpy).toHaveBeenCalledWith('admin', '701', {
+      fallbackFilename: 'admin_orders_701.xlsx',
+    });
+    expect(successToastSpy).toHaveBeenCalled();
+
+    // 2. 再次点击触发 HTTP 410：立即弹出过期错误提示并失效当前任务中心缓存触发补读
+    const fetchesBefore410 = listFetchCount;
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-task-download="admin_export_701"]')?.click();
+    });
+    await waitForCondition(() => listFetchCount > fetchesBefore410);
+    expect(errorToastSpy).toHaveBeenCalled();
+    expect(listFetchCount).toBeGreaterThan(fetchesBefore410);
+  });
+
+  it('T16: keeps no-visible-sources empty state when admin lacks both domains and exports or holds exports without any business permission', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      throw new Error(`Should not fetch without visible sources: ${String(input)}`);
+    });
+
+    // 仅持有 exports 但无任何业务管理权 -> hasAdminPermission 返回 false -> 无可见来源
+    mountPage(
+      makeAdmin({
+        admin_permissions: ['exports'],
+      })
+    );
+    await waitForCondition(() => Boolean(container.querySelector('[data-admin-tasks-no-sources="true"]')));
+
+    expect(container.querySelector('[data-admin-tasks-no-sources="true"]')).not.toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(streamState.connectUrls).toEqual([]);
   });
 });

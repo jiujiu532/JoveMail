@@ -479,6 +479,124 @@ describe('authzGeneration (T04.2)', () => {
     client.clear();
   });
 
+  it('T16-HIGH-1: partial business module revocation (revoking orders while keeping users + exports) immediately evicts admin-exports* caches and discards in-flight late responses', async () => {
+    const client = createAppQueryClient();
+    expect(getAdminQueryAccessRequirement(['admin-exports', 10, 'sig'])).toEqual({
+      kind: 'exports-union',
+    });
+    expect(getAdminQueryAccessRequirement(['admin-export-jobs', 10])).toEqual({
+      kind: 'exports-union',
+    });
+    expect(
+      canSnapshotAccessAdminQuery(
+        buildUserAuthzSnapshot(makeUser({ admin_permissions: ['exports'] })),
+        ['admin-exports']
+      )
+    ).toBe(false);
+    expect(
+      canSnapshotAccessAdminQuery(
+        buildUserAuthzSnapshot(makeUser({ admin_permissions: ['users'] })),
+        ['admin-exports']
+      )
+    ).toBe(false);
+    expect(
+      canSnapshotAccessAdminQuery(
+        buildUserAuthzSnapshot(makeUser({ admin_permissions: ['users', 'exports'] })),
+        ['admin-exports']
+      )
+    ).toBe(true);
+
+    syncAuthzUser(
+      client,
+      makeUser({ admin_permissions: ['orders', 'users', 'exports'], authz_revision: 1 })
+    );
+
+    const cachedExportsKey = ['admin-exports', 10, 'sig-1', 'all', 1, 20];
+    const cachedExportJobsKey = ['admin-export-jobs', 10];
+    const ordersKey = ['admin-orders', 'all', 1, 50];
+    const usersKey = ['users', 10, false, 1, 50];
+    const personalExportsKey = ['app-exports', 10, 'all', 1, 20];
+
+    client.setQueryData(cachedExportsKey, { items: [{ export_id: 'exp-orders-1' }] });
+    client.setQueryData(cachedExportJobsKey, { items: [{ export_id: 'exp-job-1' }] });
+    client.setQueryData(ordersKey, { items: [{ id: 101 }] });
+    client.setQueryData(usersKey, { items: [{ id: 202 }] });
+    client.setQueryData(personalExportsKey, { items: [{ export_id: 'app-exp-1' }] });
+
+    // 发起忽略 AbortSignal 的飞行中 admin-exports 与 admin-export-jobs 查询
+    type ExportPage = { items: Array<{ export_id: string }> };
+    let resolveObserverExports!: (value: ExportPage) => void;
+    const observerExportsPromise = new Promise<ExportPage>((resolve) => {
+      resolveObserverExports = resolve;
+    });
+    const seenByObserver: Array<ExportPage | undefined> = [];
+    const exportsObserver = new QueryObserver<ExportPage>(client, {
+      queryKey: ['admin-exports', 10, 'sig-1', 'admin_orders', 1, 20],
+      queryFn: () => observerExportsPromise,
+      placeholderData: keepPreviousData,
+      retry: false,
+    });
+    const unsubExports = exportsObserver.subscribe((res) => {
+      seenByObserver.push(res.data);
+    });
+
+    let resolveDirectExports!: (value: ExportPage) => void;
+    const directExportsFetch = client.fetchQuery<ExportPage>({
+      queryKey: ['admin-exports', 10, 'sig-1', 'inflight', 1, 20],
+      queryFn: () =>
+        new Promise<ExportPage>((resolve) => {
+          resolveDirectExports = resolve;
+        }),
+      retry: false,
+    });
+
+    let resolveDirectJobs!: (value: ExportPage) => void;
+    const directJobsFetch = client.fetchQuery<ExportPage>({
+      queryKey: ['admin-export-jobs', 'inflight'],
+      queryFn: () =>
+        new Promise<ExportPage>((resolve) => {
+          resolveDirectJobs = resolve;
+        }),
+      retry: false,
+    });
+
+    // 仅撤销 orders，仍保留 users + exports
+    const result = syncAuthzUser(
+      client,
+      makeUser({ admin_permissions: ['users', 'exports'], authz_revision: 2 })
+    );
+
+    expect(result.classification).toBe('partial-revocation');
+    expect(client.getQueryData(cachedExportsKey)).toBeUndefined();
+    expect(client.getQueryData(cachedExportJobsKey)).toBeUndefined();
+    expect(client.getQueryData(ordersKey)).toBeUndefined();
+    // 仍有权的 users 与个人导出缓存完整保留
+    expect(client.getQueryData(usersKey)).toEqual({ items: [{ id: 202 }] });
+    expect(client.getQueryData(personalExportsKey)).toEqual({
+      items: [{ export_id: 'app-exp-1' }],
+    });
+
+    // 旧代次在途响应迟到返回：必须被 createAuthzQueryBehavior 以 CancelledError 丢弃，绝不写回缓存
+    resolveObserverExports({ items: [{ export_id: 'leaked-orders-export' }] });
+    resolveDirectExports({ items: [{ export_id: 'leaked-direct-export' }] });
+    resolveDirectJobs({ items: [{ export_id: 'leaked-export-job' }] });
+
+    await expect(directExportsFetch).rejects.toSatisfy((err: unknown) => isCancelledError(err));
+    await expect(directJobsFetch).rejects.toSatisfy((err: unknown) => isCancelledError(err));
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    expect(client.getQueryCache().findAll({ queryKey: ['admin-exports'] })).toHaveLength(0);
+    expect(client.getQueryCache().findAll({ queryKey: ['admin-export-jobs'] })).toHaveLength(0);
+    expect(
+      seenByObserver.some((data) =>
+        data?.items.some((item) => item.export_id.startsWith('leaked-'))
+      )
+    ).toBe(false);
+
+    unsubExports();
+    client.clear();
+  });
+
   it('recognizes all mapped admin and DNS query keys cleanly', () => {
     for (const root of Object.keys(ADMIN_QUERY_PERMISSION_MAP)) {
       expect(isAdminQueryKey([root]), root).toBe(true);

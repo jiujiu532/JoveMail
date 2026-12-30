@@ -44,6 +44,15 @@ export const queryKeys = {
     detail: (userId: number | null | undefined, taskRef: string | null) =>
       ['app-task-detail', userId ?? 'anon', taskRef] as const
   },
+  exports: {
+    allRoot: ['app-exports'] as const,
+    listRoot: (userId: number | null | undefined) => ['app-exports', userId ?? 'anon'] as const,
+    list: (
+      userId: number | null | undefined,
+      params: { resource?: string; page: number; perPage: number }
+    ) =>
+      ['app-exports', userId ?? 'anon', params.resource ?? 'all', params.page, params.perPage] as const
+  },
   admin: {
     tasksRoot: ['admin-tasks'] as const,
     tasksListRoot: (userId: number | null | undefined, authzScope: string) =>
@@ -54,6 +63,22 @@ export const queryKeys = {
       ['admin-tasks', 'detail', userId ?? 'anon', authzScope] as const,
     taskDetail: (userId: number | null | undefined, authzScope: string, taskRef: string | null) =>
       ['admin-tasks', 'detail', userId ?? 'anon', authzScope, taskRef] as const,
+    exportsRoot: ['admin-exports'] as const,
+    exportsListRoot: (userId: number | null | undefined, authzScope: string) =>
+      ['admin-exports', userId ?? 'anon', authzScope] as const,
+    exports: (
+      userId: number | null | undefined,
+      authzScope: string,
+      params: { resource?: string; page: number; perPage: number }
+    ) =>
+      [
+        'admin-exports',
+        userId ?? 'anon',
+        authzScope,
+        params.resource ?? 'all',
+        params.page,
+        params.perPage
+      ] as const,
     announcements: ['admin-announcements'] as const,
     announcementsRoot: ['admin-announcements'] as const,
     oauthProviders: ['admin-oauth-providers'] as const,

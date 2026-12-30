@@ -2,6 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildTableViewStorageKey } from '../../../hooks/useTableViewPreferences';
+import { queryKeys } from '../../../lib/queryKeys';
+import { clearPrivateSearchSlotsForUser, setSearchPrivacyUserId } from '../../../lib/searchPrivacy';
 import { useAppStore } from '../../../store';
 import { AdminDomainRewardsPage } from './AdminDomainRewardsPage';
 import type {
@@ -108,6 +111,10 @@ describe('AdminDomainRewardsPage (A10 ledger workbench & T12.2 unblock)', () => 
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    localStorage.clear();
+    sessionStorage.clear();
+    clearPrivateSearchSlotsForUser();
+    setSearchPrivacyUserId(null);
     window.history.replaceState(null, '', '/admin/domain-rewards/ledger');
     useAppStore.setState({ language: 'zh-CN' });
     client = new QueryClient({
@@ -128,8 +135,12 @@ describe('AdminDomainRewardsPage (A10 ledger workbench & T12.2 unblock)', () => 
     act(() => root.unmount());
     container.remove();
     client.clear();
+    localStorage.clear();
+    sessionStorage.clear();
+    setSearchPrivacyUserId(null);
     window.history.replaceState(null, '', '/');
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('T12.2: removes legacy tabs & manual UID unblock box, search Enter never triggers unblock, and row unblock only renders for blocked users', async () => {
@@ -416,5 +427,364 @@ describe('AdminDomainRewardsPage (A10 ledger workbench & T12.2 unblock)', () => 
     expect(modal).toBeTruthy();
     expect(modal.textContent).toContain('列表范围已发生变化');
     expect(document.querySelector<HTMLButtonElement>('[data-confirm-bulk-unblock="true"]')!.disabled).toBe(true);
+  });
+
+  it('T16: uses ledger summary.total (never eligible_unblock_users) for toolbar export count, respects visible columnOrder & committed filters only, opens history drawer, and enforces exports permission gate', async () => {
+    const donationsExportAdmin = {
+      id: 601,
+      role: 'admin' as const,
+      is_root: false,
+      enabled: true,
+      nickname: 'DonateExportAdmin',
+      email: 'donate-export@example.test',
+      admin_permissions: ['donations', 'exports'],
+      daily_limit: 0,
+      total_limit: 0,
+      used_today: 0,
+      total_used: 0,
+      public_mailbox_created: 0,
+      public_mailbox_today: 0,
+      private_mailbox_created: 0,
+      created_at: '2026-01-01T00:00:00Z',
+    };
+    const donationsOnlyAdmin = {
+      ...donationsExportAdmin,
+      id: 602,
+      email: 'donate-only@example.test',
+      admin_permissions: ['donations'],
+    };
+
+    // 预置视图偏好：隐藏 status 与 reward，并把 created 移到 user 之前（同时保留 stage/violation 可见以验证非白名单列被剔除）
+    const prefKey = buildTableViewStorageKey({
+      userId: donationsExportAdmin.id,
+      mode: 'admin',
+      tableId: 'admin-donate-ledgers',
+    });
+    localStorage.setItem(
+      prefKey,
+      JSON.stringify({
+        hiddenColumnKeys: ['status', 'reward'],
+        columnOrder: ['select', 'created', 'user', 'domain', 'stage', 'violation', 'reward', 'status', 'actions'],
+        columnWidths: {},
+        density: 'compact',
+      })
+    );
+
+    client.setQueryData(queryKeys.me, { user: donationsExportAdmin });
+    setSearchPrivacyUserId(donationsExportAdmin.id);
+
+    // 关键口径校验：总账本数 37 条，但待解封人数仅 2 人（后续再验证 0 人待解封但 12 条账本仍可导出）
+    listAdminDonateLedgers.mockResolvedValue({
+      ...LEDGERS_RESPONSE,
+      total: 37,
+      total_pages: 1,
+      summary: {
+        ...LEDGERS_RESPONSE.summary,
+        total: 37,
+        distinct_users: 10,
+        eligible_unblock_users: 2,
+      },
+      eligible_counts: {
+        unblock_users: 2,
+      },
+    });
+
+    const exportPosts: Array<Record<string, unknown>> = [];
+    const historyGets: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string, init?: RequestInit) => {
+        const url = String(rawUrl);
+        if (url === '/api/admin/exports' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+          exportPosts.push(body);
+          return Response.json(
+            {
+              success: true,
+              data: {
+                task_ref: 'admin_export_donate_1',
+                export_id: 'exp-donate-1',
+                accepted_at: '2026-05-01T12:00:00Z',
+                row_count: 37,
+                status: 'queued',
+              },
+            },
+            { status: 202 }
+          );
+        }
+        if (url.startsWith('/api/admin/exports?')) {
+          historyGets.push(url);
+          return Response.json({
+            success: true,
+            data: { items: [], page: 1, per_page: 20, total: 0, total_pages: 1 },
+          });
+        }
+        return Response.json({ success: true, data: {} });
+      })
+    );
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <AdminDomainRewardsPage />
+        </QueryClientProvider>
+      );
+    });
+    await flush();
+
+    // 口径防混断言：批量解封显示「2 人」，工具栏导出显示「匹配 37 条」
+    const unblockMatchingBtn = container.querySelector<HTMLButtonElement>('[data-scope-action="true"]')!;
+    const toolbarSplit = container.querySelector('[data-export-split="toolbar"]')!;
+    expect(unblockMatchingBtn.textContent).toContain('2 人');
+    expect(toolbarSplit).not.toBeNull();
+    expect(toolbarSplit.textContent).toContain('匹配 37 条');
+    expect(toolbarSplit.textContent).not.toContain('2 条');
+
+    // 应用状态筛选并提交搜索词，随后输入未提交草稿
+    const statusTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="状态"]')!;
+    act(() => statusTrigger.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((b) => b.textContent?.includes('用户离池'))!
+        .click()
+    );
+    await flush();
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    setInputValue(searchInput, 'APPLIED-DONATE');
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-search-submit="true"]')!.click();
+    });
+    await flush();
+
+    setInputValue(searchInput, 'UNSUBMITTED-DONATE-DRAFT');
+    await flush();
+
+    // 主按钮提交 .xlsx：列序严格按可见业务列 ['created_at', 'user_email', 'domain']，排除隐藏列与 stage/violation/select/actions，不含草稿词
+    await act(async () => {
+      toolbarSplit.querySelector<HTMLButtonElement>('[data-export-primary="true"]')!.click();
+    });
+    await flush();
+
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(exportPosts).toHaveLength(1);
+    expect(exportPosts[0]).toMatchObject({
+      resource: 'admin_donate_ledgers',
+      scope_mode: 'matching',
+      format: 'xlsx',
+      filters: { status: 'exited_user', q: 'APPLIED-DONATE' },
+      columns: ['created_at', 'user_email', 'domain'],
+      page: 1,
+      per_page: 50,
+      sort: 'created_at',
+      direction: 'desc',
+    });
+    expect('selected_ids' in exportPosts[0]).toBe(false);
+    expect(JSON.stringify(exportPosts[0])).not.toContain('UNSUBMITTED-DONATE-DRAFT');
+
+    // 即使 eligible_unblock_users=0（无待解封用户），只要账本 total=12 > 0，解封按钮禁用而导出按钮仍可用且显示「匹配 12 条」
+    listAdminDonateLedgers.mockResolvedValueOnce({
+      ...LEDGERS_RESPONSE,
+      total: 12,
+      summary: {
+        ...LEDGERS_RESPONSE.summary,
+        total: 12,
+        eligible_unblock_users: 0,
+      },
+      eligible_counts: {
+        unblock_users: 0,
+      },
+    });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await flush();
+
+    expect(container.querySelector<HTMLButtonElement>('[data-scope-action="true"]')!.disabled).toBe(true);
+    const exportPrimaryAfter = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="toolbar"] [data-export-primary="true"]'
+    )!;
+    expect(exportPrimaryAfter.disabled).toBe(false);
+    expect(exportPrimaryAfter.textContent).toContain('匹配 12 条');
+
+    // 打开导出记录抽屉（按 admin_donate_ledgers 过滤）
+    await act(async () => {
+      toolbarSplit.querySelector<HTMLButtonElement>('[data-export-menu-trigger="true"]')!.click();
+    });
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-export-history="true"]')!.click();
+    });
+    await flush();
+    expect(document.body.querySelector('[data-export-history-drawer="admin"]')).not.toBeNull();
+    expect(historyGets.some((u) => u.includes('resource=admin_donate_ledgers'))).toBe(true);
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="关闭抽屉"]')?.click();
+    });
+
+    // 切为仅持有 donations 权限、无 exports 权限的管理员 -> 工具栏与 Dock 均不渲染导出按钮（保留批量解封）
+    act(() => {
+      client.setQueryData(queryKeys.me, { user: donationsOnlyAdmin });
+    });
+    await flush();
+
+    expect(container.querySelector('[data-export-split="toolbar"]')).toBeNull();
+    await act(async () => {
+      container.querySelector<HTMLInputElement>('input[aria-label="选择账本 #11"]')!.click();
+    });
+    expect(document.querySelector('[data-bulk-unblock-selected="true"]')).not.toBeNull();
+    expect(document.querySelector('[data-export-split="dock"]')).toBeNull();
+  });
+
+  it('T16: exports selected ledger rows alongside bulk unblock in BulkActionDock and disables export on zero-match and Q7 pause', async () => {
+    const rootAdmin = {
+      id: 1,
+      role: 'admin' as const,
+      is_root: true,
+      enabled: true,
+      nickname: 'Root',
+      email: 'root@example.test',
+      daily_limit: 0,
+      total_limit: 0,
+      used_today: 0,
+      total_used: 0,
+      public_mailbox_created: 0,
+      public_mailbox_today: 0,
+      private_mailbox_created: 0,
+      created_at: '2026-01-01T00:00:00Z',
+    };
+    client.setQueryData(queryKeys.me, { user: rootAdmin });
+    setSearchPrivacyUserId(rootAdmin.id);
+
+    listAdminDonateLedgers.mockResolvedValue({
+      ...LEDGERS_RESPONSE,
+      page: 2,
+      per_page: 50,
+      total: 80,
+      total_pages: 2,
+      summary: {
+        ...LEDGERS_RESPONSE.summary,
+        total: 80,
+        eligible_unblock_users: 1,
+      },
+    });
+
+    const exportPosts: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string, init?: RequestInit) => {
+        if (String(rawUrl) === '/api/admin/exports' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+          exportPosts.push(body);
+          return Response.json(
+            {
+              success: true,
+              data: {
+                task_ref: 'admin_export_donate_sel',
+                export_id: 'exp-donate-sel',
+                accepted_at: '2026-05-01T12:00:00Z',
+                row_count: 2,
+                status: 'queued',
+              },
+            },
+            { status: 202 }
+          );
+        }
+        return Response.json({ success: true, data: {} });
+      })
+    );
+
+    window.history.replaceState(
+      null,
+      '',
+      '/admin/domain-rewards/ledger?page=2&pageSize=50&sort=domain&direction=asc'
+    );
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <AdminDomainRewardsPage />
+        </QueryClientProvider>
+      );
+    });
+    await flush();
+
+    // 勾选账本 #11 与 #13，验证 BulkActionDock 同时渲染「解封所选」与「导出所选」并提交精确 selected_ids 及分页排序上下文
+    await act(async () => {
+      container.querySelector<HTMLInputElement>('input[aria-label="选择账本 #11"]')!.click();
+      container.querySelector<HTMLInputElement>('input[aria-label="选择账本 #13"]')!.click();
+    });
+
+    expect(document.querySelector('[data-bulk-unblock-selected="true"]')).not.toBeNull();
+    const dockSplit = document.querySelector('[data-export-split="dock"]')!;
+    expect(dockSplit).not.toBeNull();
+
+    await act(async () => {
+      dockSplit.querySelector<HTMLButtonElement>('[data-export-primary="true"]')!.click();
+    });
+    await flush();
+
+    expect(exportPosts).toHaveLength(1);
+    expect(exportPosts[0]).toMatchObject({
+      resource: 'admin_donate_ledgers',
+      scope_mode: 'selected',
+      format: 'xlsx',
+      selected_ids: ['11', '13'],
+      page: 2,
+      per_page: 50,
+      sort: 'domain',
+      direction: 'asc',
+      columns: ['user_email', 'domain', 'reward_cents', 'status', 'created_at'],
+    });
+
+    // 零匹配时工具栏导出按钮禁用且不发送导出请求
+    listAdminDonateLedgers.mockResolvedValue({
+      ...LEDGERS_RESPONSE,
+      items: [],
+      page: 1,
+      total: 0,
+      total_pages: 1,
+      summary: {
+        ...LEDGERS_RESPONSE.summary,
+        total: 0,
+        distinct_users: 0,
+        eligible_unblock_users: 0,
+      },
+      eligible_counts: {
+        unblock_users: 0,
+      },
+    });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await flush();
+
+    const zeroPrimary = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="toolbar"] [data-export-primary="true"]'
+    )!;
+    expect(zeroPrimary.disabled).toBe(true);
+    await act(async () => zeroPrimary.click());
+    await flush();
+    expect(exportPosts).toHaveLength(1);
+
+    // Q7 暂停态（?has_q=1 缺词）：工具栏导出按钮禁用
+    listAdminDonateLedgers.mockResolvedValue(LEDGERS_RESPONSE);
+    act(() => root.unmount());
+    client.clear();
+    client.setQueryData(queryKeys.me, { user: rootAdmin });
+    window.history.replaceState(null, '', '/admin/domain-rewards/ledger?has_q=1');
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <AdminDomainRewardsPage />
+        </QueryClientProvider>
+      );
+    });
+    await flush();
+
+    const pausedPrimary = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="toolbar"] [data-export-primary="true"]'
+    )!;
+    expect(pausedPrimary.disabled).toBe(true);
   });
 });

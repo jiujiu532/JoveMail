@@ -222,7 +222,7 @@ describe('AdminOrdersPage (A15 pilot: T05.1 & T05.2 workbench)', () => {
     expect(window.location.search).not.toContain('has_q=1');
   });
 
-  it('T05.1 & R2-C2 & R2-M1: maintains 5 selected rows across same-ID refresh, clears all selections + emits toast on unselected swap, renders — for multi-page breakdown without summary, and omits undelivered export/bulk actions', async () => {
+  it('T05.1 & R2-C2 & R2-M1: maintains 5 selected rows across same-ID refresh, clears all selections + emits toast on unselected swap, renders — for multi-page breakdown without summary, and exposes T16 selected export without batch write actions', async () => {
     const toastInfoSpy = vi.spyOn(toast, 'info').mockImplementation(() => '');
     let pageOrders = [1, 2, 3, 4, 5, 6].map((id) => makeOrder(id, { status: 'pending' }));
     vi.stubGlobal(
@@ -259,8 +259,8 @@ describe('AdminOrdersPage (A15 pilot: T05.1 & T05.2 workbench)', () => {
     expect(dock).not.toBeNull();
     expect(dock.textContent).toContain('5');
     expect(dock.querySelector('[data-testid="orders-dock-matching"]')?.textContent).toContain('150');
-    // 绝不暴露未交付的导出或批量写按钮
-    expect(dock.textContent).not.toContain('导出');
+    // T16 接入受控快照导出所选，但依然绝不暴露批量写入（如删除）按钮
+    expect(dock.querySelector('[data-export-split="dock"]')).not.toBeNull();
     expect(dock.textContent).not.toContain('删除');
 
     // 同页刷新，成员 ID 不变仅更新状态字段 -> 保留 5 条勾选且不弹失效提示
@@ -1137,5 +1137,280 @@ describe('AdminOrdersPage (A15 pilot: T05.1 & T05.2 workbench)', () => {
     expect(
       document.body.querySelector<HTMLFieldSetElement>('.modal-body fieldset')?.disabled
     ).toBe(true);
+  });
+
+  it('T16: submits matching .xlsx export strictly by visible columnOrder without hidden/UI columns or draft search, supports history drawer, and hides export without exports permission', async () => {
+    const ordersExportAdmin = {
+      ...rootUser,
+      id: 410,
+      is_root: false,
+      email: 'orders-export@example.test',
+      admin_permissions: ['orders', 'exports'],
+    };
+    const ordersOnlyAdmin = {
+      ...rootUser,
+      id: 411,
+      is_root: false,
+      email: 'orders-only@example.test',
+      admin_permissions: ['orders'],
+    };
+
+    // 预置视图偏好：隐藏 provider 与 plan，且把 amount 调至 user 之前
+    const prefKey = buildTableViewStorageKey({
+      userId: ordersExportAdmin.id,
+      mode: 'admin',
+      tableId: 'admin-orders',
+    });
+    localStorage.setItem(
+      prefKey,
+      JSON.stringify({
+        hiddenColumnKeys: ['provider', 'plan'],
+        columnOrder: ['select', 'order_no', 'amount', 'user', 'status', 'created', 'plan', 'provider', 'actions'],
+        columnWidths: {},
+        density: 'compact',
+      })
+    );
+
+    client.setQueryData(queryKeys.me, { user: ordersExportAdmin });
+    setSearchPrivacyUserId(ordersExportAdmin.id);
+
+    const exportPosts: Array<Record<string, unknown>> = [];
+    const historyGets: string[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string, init?: RequestInit) => {
+        const url = String(rawUrl);
+        if (url === '/api/admin/exports' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+          exportPosts.push(body);
+          return Response.json(
+            {
+              success: true,
+              data: {
+                task_ref: 'admin_export_orders_1',
+                export_id: 'exp-ord-1',
+                accepted_at: '2026-05-01T12:00:00Z',
+                row_count: 88,
+                status: 'queued',
+              },
+            },
+            { status: 202 }
+          );
+        }
+        if (url.startsWith('/api/admin/exports?')) {
+          historyGets.push(url);
+          return Response.json({
+            success: true,
+            data: { items: [], page: 1, per_page: 20, total: 0, total_pages: 1 },
+          });
+        }
+        return Response.json({
+          success: true,
+          data: {
+            items: [makeOrder(11, { status: 'paid' }), makeOrder(12, { status: 'paid' })],
+            page: 1,
+            per_page: 50,
+            total: 88,
+            total_pages: 2,
+            summary: { total: 88, manual_review: 0, paid: 88, pending: 0 },
+          },
+        });
+      })
+    );
+
+    await renderOrders();
+
+    // 应用状态筛选 + 提交关键词后，再输入未提交草稿 -> 导出仅携带已提交筛选与 appliedQ，绝不携带草稿
+    const statusTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="状态"]')!;
+    act(() => statusTrigger.click());
+    act(() =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.select-dropdown-option'))
+        .find((b) => b.textContent?.trim() === '已支付')!
+        .click()
+    );
+    await flush();
+
+    const searchInput = container.querySelector<HTMLInputElement>('.dwb-search-input')!;
+    act(() => setInputValue(searchInput, 'COMMITTED-ORD'));
+    act(() => container.querySelector<HTMLButtonElement>('[data-search-submit="true"]')!.click());
+    await flush();
+
+    // 输入未提交草稿，绝不进入导出请求
+    act(() => setInputValue(searchInput, 'UNSUBMITTED-DRAFT-ORD'));
+    await flush();
+
+    const toolbarSplit = container.querySelector('[data-export-split="toolbar"]')!;
+    expect(toolbarSplit).not.toBeNull();
+    expect(toolbarSplit.textContent).toContain('匹配 88 条');
+
+    // 主按钮直接提交 .xlsx，无列配置弹窗
+    act(() => {
+      toolbarSplit.querySelector<HTMLButtonElement>('[data-export-primary="true"]')!.click();
+    });
+    await flush(30);
+
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(exportPosts).toHaveLength(1);
+    expect(exportPosts[0]).toMatchObject({
+      resource: 'admin_orders',
+      scope_mode: 'matching',
+      format: 'xlsx',
+      filters: { status: 'paid', q: 'COMMITTED-ORD' },
+      columns: ['order_no', 'amount_cents', 'user_email', 'status', 'created_at'],
+      page: 1,
+      per_page: 50,
+      sort: 'created_at',
+      direction: 'desc',
+    });
+    expect('selected_ids' in exportPosts[0]).toBe(false);
+    expect(JSON.stringify(exportPosts[0])).not.toContain('UNSUBMITTED-DRAFT-ORD');
+
+    // 下拉菜单可打开导出记录抽屉（按 admin_orders 过滤）
+    act(() => {
+      toolbarSplit.querySelector<HTMLButtonElement>('[data-export-menu-trigger="true"]')!.click();
+    });
+    act(() => {
+      document.body.querySelector<HTMLButtonElement>('[data-export-history="true"]')!.click();
+    });
+    await flush(30);
+    expect(document.body.querySelector('[data-export-history-drawer="admin"]')).not.toBeNull();
+    expect(historyGets.some((u) => u.includes('resource=admin_orders'))).toBe(true);
+    act(() => {
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="关闭抽屉"]')?.click();
+    });
+    await flush();
+
+    // 切换为仅持有 orders 权限、无 exports 权限的管理员 -> 工具栏与底部 Dock 均不渲染导出按钮
+    act(() => {
+      client.setQueryData(queryKeys.me, { user: ordersOnlyAdmin });
+    });
+    await flush();
+
+    expect(container.querySelector('[data-export-split="toolbar"]')).toBeNull();
+    const cb = container.querySelector<HTMLInputElement>('input[aria-label="勾选 JM-ORD-11"]')!;
+    act(() => cb.click());
+    expect(container.querySelector('.bulk-dock')).not.toBeNull();
+    expect(container.querySelector('[data-export-split="dock"]')).toBeNull();
+  });
+
+  it('T16: exports selected rows with page/sort context from BulkActionDock and disables export on zero-match and Q7 pause', async () => {
+    const exportPosts: Array<Record<string, unknown>> = [];
+    let zeroMatch = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (rawUrl: string, init?: RequestInit) => {
+        const url = String(rawUrl);
+        if (url === '/api/admin/exports' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+          exportPosts.push(body);
+          return Response.json(
+            {
+              success: true,
+              data: {
+                task_ref: 'admin_export_orders_sel',
+                export_id: 'exp-ord-sel',
+                accepted_at: '2026-05-01T12:00:00Z',
+                row_count: 2,
+                status: 'queued',
+              },
+            },
+            { status: 202 }
+          );
+        }
+        const parsed = new URL(url, 'http://localhost');
+        const page = Number(parsed.searchParams.get('page') || '1');
+        const perPage = Number(parsed.searchParams.get('per_page') || '50');
+        if (zeroMatch) {
+          return Response.json({
+            success: true,
+            data: {
+              items: [],
+              page: 1,
+              per_page: perPage,
+              total: 0,
+              total_pages: 1,
+              summary: { total: 0, manual_review: 0, paid: 0, pending: 0 },
+            },
+          });
+        }
+        return Response.json({
+          success: true,
+          data: {
+            items: [
+              makeOrder(201, { order_no: 'JM-P2-201' }),
+              makeOrder(202, { order_no: 'JM-P2-202' }),
+              makeOrder(203, { order_no: 'JM-P2-203' }),
+            ],
+            page,
+            per_page: perPage,
+            total: 120,
+            total_pages: 3,
+            summary: { total: 120, manual_review: 0, paid: 120, pending: 0 },
+          },
+        });
+      })
+    );
+
+    window.history.replaceState(null, '', '/admin/orders?page=2&pageSize=50&sort=amount_cents&direction=asc');
+    await renderOrders();
+
+    // 勾选本页第 1、3 条并在 BulkActionDock 点击导出所选（.csv）
+    act(() => {
+      container.querySelector<HTMLInputElement>('input[aria-label="勾选 JM-P2-201"]')!.click();
+      container.querySelector<HTMLInputElement>('input[aria-label="勾选 JM-P2-203"]')!.click();
+    });
+
+    const dockSplit = container.querySelector('[data-export-split="dock"]')!;
+    expect(dockSplit).not.toBeNull();
+    act(() => {
+      dockSplit.querySelector<HTMLButtonElement>('[data-export-menu-trigger="true"]')!.click();
+    });
+    act(() => {
+      document.body.querySelector<HTMLButtonElement>('[data-export-format="csv"]')!.click();
+    });
+    await flush(30);
+
+    expect(exportPosts).toHaveLength(1);
+    expect(exportPosts[0]).toMatchObject({
+      resource: 'admin_orders',
+      scope_mode: 'selected',
+      format: 'csv',
+      selected_ids: ['201', '203'],
+      page: 2,
+      per_page: 50,
+      sort: 'amount_cents',
+      direction: 'asc',
+      columns: ['order_no', 'user_email', 'plan_name', 'amount_cents', 'status', 'provider', 'created_at'],
+    });
+
+    // 零匹配时工具栏主导出按钮禁用，不发送导出请求
+    zeroMatch = true;
+    const refreshBtn = container.querySelector<HTMLButtonElement>('.dwb-toolbar-maint .icon-btn')!;
+    act(() => refreshBtn.click());
+    await flush();
+
+    const zeroPrimary = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="toolbar"] [data-export-primary="true"]'
+    )!;
+    expect(zeroPrimary.disabled).toBe(true);
+    act(() => zeroPrimary.click());
+    await flush();
+    expect(exportPosts).toHaveLength(1);
+
+    // Q7 暂停态（URL 带 has_q=1 但私密槽缺词）-> 工具栏导出按钮强制禁用
+    zeroMatch = false;
+    act(() => root.unmount());
+    client.clear();
+    client.setQueryData(queryKeys.me, { user: rootUser });
+    window.history.replaceState(null, '', '/admin/orders?has_q=1');
+    root = createRoot(container);
+    await renderOrders();
+
+    const pausedPrimary = container.querySelector<HTMLButtonElement>(
+      '[data-export-split="toolbar"] [data-export-primary="true"]'
+    )!;
+    expect(pausedPrimary.disabled).toBe(true);
   });
 });

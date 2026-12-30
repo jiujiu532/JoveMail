@@ -8,7 +8,11 @@ import { createAppQueryClient } from '../../lib/queryClient';
 import { syncAuthzUser } from '../../lib/authzGeneration';
 import { useAppStore } from '../../store';
 import type { MeResponse } from '../../types';
-import { NotificationBell, notificationReconnectDelayMs } from './NotificationBell';
+import {
+  NotificationBell,
+  notificationReconnectDelayMs,
+  parseExportNotificationTaskRef,
+} from './NotificationBell';
 
 type StreamController = {
   push: (event: AppNotification) => void;
@@ -445,23 +449,232 @@ describe('NotificationBell authz_changed, reconnect reprobe, and stream isolatio
     // 3. R1-M3：授权快照已推进（新账号 id 100）而旧流在 effect cleanup 尚未跑完前吐出残留帧 -> 立即丢弃且不弹 toast
     const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => 'warn');
     const thirdStream = streamState.notification[0];
-    syncAuthzUser(
-      client,
-      makeUser({ id: 100, email: 'next@example.test', role: 'user', admin_permissions: [] })
-    );
-    thirdStream.push({
-      id: 777,
-      type: 'MX_FAILED',
-      message: 'stale frame from previous account',
-      read: false,
-      created_at: '2026-12-28T00:06:00Z',
-    });
     await act(async () => {
+      syncAuthzUser(
+        client,
+        makeUser({ id: 100, email: 'next@example.test', role: 'user', admin_permissions: [] })
+      );
+      thirdStream.push({
+        id: 777,
+        type: 'MX_FAILED',
+        message: 'stale frame from previous account',
+        read: false,
+        created_at: '2026-12-28T00:06:00Z',
+      });
       await new Promise((resolve) => setTimeout(resolve, 25));
     });
     expect(thirdStream.aborted()).toBe(true);
     expect(warnSpy).not.toHaveBeenCalledWith('stale frame from previous account');
 
     unsubscribe();
+  });
+
+  it('T16: parses EXPORT_COMPLETED task_ref and safely navigates to /app/tasks or /admin/tasks according to current admin identity', async () => {
+    expect(parseExportNotificationTaskRef('导出已完成（app_export_42）')).toEqual({
+      side: 'app',
+      taskRef: 'app_export_42',
+    });
+    expect(parseExportNotificationTaskRef('Admin export ready: admin_export_108.')).toEqual({
+      side: 'admin',
+      taskRef: 'admin_export_108',
+    });
+    expect(parseExportNotificationTaskRef('badapp_export_12')).toBeNull();
+    expect(parseExportNotificationTaskRef('app_export_12abc')).toBeNull();
+    expect(parseExportNotificationTaskRef('')).toBeNull();
+
+    const navigateSpy = vi.fn(() => true);
+    const successToastSpy = vi.spyOn(toast, 'success').mockImplementation(() => 'ok');
+    const warnToastSpy = vi.spyOn(toast, 'warning').mockImplementation(() => 'warn');
+    useAppStore.setState({ navigatePath: navigateSpy });
+
+    const notificationsList: AppNotification[] = [
+      {
+        id: 201,
+        user_id: 42,
+        type: 'EXPORT_COMPLETED',
+        message: '批量核对结果导出已完成，任务引用 app_export_42',
+        read: false,
+        created_at: '2026-12-30T07:00:00Z',
+      },
+      {
+        id: 202,
+        user_id: 42,
+        type: 'EXPORT_COMPLETED',
+        message: '订单列表导出已完成，任务引用 admin_export_88',
+        read: false,
+        created_at: '2026-12-30T06:59:00Z',
+      },
+    ];
+    const readIds: number[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/api/notifications/unread-count')) {
+          return Response.json({ success: true, data: { unread: 2 } });
+        }
+        if (url.includes('/api/announcements/unread-count')) {
+          return Response.json({ success: true, data: { unread: 0 } });
+        }
+        if (url.includes('/api/notifications?')) {
+          return Response.json({ success: true, data: notificationsList });
+        }
+        const readMatch = url.match(/\/api\/notifications\/(\d+)\/read$/);
+        if (readMatch && (init?.method ?? 'GET').toUpperCase() === 'PATCH') {
+          const id = Number(readMatch[1]);
+          readIds.push(id);
+          return Response.json({
+            success: true,
+            data: { ...notificationsList.find((n) => n.id === id), read: true },
+          });
+        }
+        return Response.json({ success: true, data: [] });
+      })
+    );
+
+    // 1. 当前用户仍具管理身份（orders + exports）
+    const adminUser = makeUser({ id: 42, role: 'admin', admin_permissions: ['orders', 'exports'] });
+    client.setQueryData<MeResponse>(['me'], { installed: true, user: adminUser });
+    syncAuthzUser(client, adminUser);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <NotificationBell reconnectBaseDelayMs={15} />
+        </QueryClientProvider>
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+
+    // SSE 推送 EXPORT_COMPLETED 使用 toast.success 而非 toast.warning
+    await act(async () => {
+      streamState.notification[0].push({
+        id: 203,
+        user_id: 42,
+        type: 'EXPORT_COMPLETED',
+        message: '导出完成 app_export_99',
+        read: false,
+        created_at: '2026-12-30T07:05:00Z',
+      });
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    expect(successToastSpy).toHaveBeenCalledWith('导出完成 app_export_99');
+    expect(warnToastSpy).not.toHaveBeenCalledWith('导出完成 app_export_99');
+
+    // 打开通知面板并点击 app_export_42 -> 跳转 /app/tasks?task_ref=app_export_42
+    const triggerBtn = container.querySelector<HTMLButtonElement>('button.notification-trigger')!;
+    await act(async () => {
+      triggerBtn.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const appExportBtn = container.querySelector<HTMLButtonElement>(
+      '[data-export-notification-target="/app/tasks?task_ref=app_export_42"]'
+    );
+    expect(appExportBtn).not.toBeNull();
+    expect(appExportBtn?.textContent).toContain('数据导出完成');
+    await act(async () => {
+      appExportBtn!.click();
+    });
+    expect(navigateSpy).toHaveBeenCalledWith('/app/tasks?task_ref=app_export_42');
+    expect(readIds).toContain(201);
+
+    // 重新打开面板点击 admin_export_88 -> 仍有管理身份时跳转 /admin/tasks?task_ref=admin_export_88
+    await act(async () => {
+      triggerBtn.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const adminExportBtn = container.querySelector<HTMLButtonElement>(
+      '[data-export-notification-target="/admin/tasks?task_ref=admin_export_88"]'
+    );
+    expect(adminExportBtn).not.toBeNull();
+    await act(async () => {
+      adminExportBtn!.click();
+    });
+    expect(navigateSpy).toHaveBeenCalledWith('/admin/tasks?task_ref=admin_export_88');
+    expect(readIds).toContain(202);
+
+    // 2. 仅撤销 exports 保留 orders：旧的 admin_export_88 通知不再提供 /admin/tasks 跳转（个人 app_export_42 不受影响）
+    navigateSpy.mockClear();
+    const ordersOnlyAdmin = makeUser({
+      id: 42,
+      role: 'admin',
+      is_root: false,
+      admin_permissions: ['orders'],
+      authz_revision: 2,
+    });
+    await act(async () => {
+      client.setQueryData<MeResponse>(['me'], { installed: true, user: ordersOnlyAdmin });
+      syncAuthzUser(client, ordersOnlyAdmin);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+
+    await act(async () => {
+      triggerBtn.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    expect(
+      container.querySelector('[data-export-notification-target="/admin/tasks?task_ref=admin_export_88"]')
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-export-notification-target="/app/tasks?task_ref=app_export_42"]')
+    ).not.toBeNull();
+    const revokedExportsAdminBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[data-notification-type="EXPORT_COMPLETED"]')
+    ).find((btn) => btn.textContent?.includes('admin_export_88'));
+    expect(revokedExportsAdminBtn).toBeDefined();
+    await act(async () => {
+      revokedExportsAdminBtn!.click();
+    });
+    expect(navigateSpy).not.toHaveBeenCalled();
+
+    // 关闭面板准备下一步验证
+    await act(async () => {
+      triggerBtn.click();
+    });
+
+    // 3. 用户失去全部管理身份后，旧的 admin_export_88 通知同样不再提供 /admin/tasks 跳转
+    navigateSpy.mockClear();
+    const regularUser = makeUser({
+      id: 42,
+      role: 'user',
+      is_root: false,
+      admin_permissions: [],
+      authz_revision: 3,
+    });
+    await act(async () => {
+      client.setQueryData<MeResponse>(['me'], { installed: true, user: regularUser });
+      syncAuthzUser(client, regularUser);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+
+    await act(async () => {
+      triggerBtn.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    expect(
+      container.querySelector('[data-export-notification-target="/admin/tasks?task_ref=admin_export_88"]')
+    ).toBeNull();
+    const adminNotifBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[data-notification-type="EXPORT_COMPLETED"]')
+    ).find((btn) => btn.textContent?.includes('admin_export_88'));
+    expect(adminNotifBtn).toBeDefined();
+    await act(async () => {
+      adminNotifBtn!.click();
+    });
+    expect(navigateSpy).not.toHaveBeenCalled();
   });
 });

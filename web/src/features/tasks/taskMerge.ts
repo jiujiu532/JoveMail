@@ -2,6 +2,8 @@ import type {
   ConsoleTaskDetail,
   ConsoleTaskPage,
   ConsoleTaskSummary,
+  TaskExportFileStatus,
+  TaskKind,
   TaskStatus,
   TaskStreamDeltaEvent,
   TaskStreamSnapshotEvent,
@@ -19,6 +21,27 @@ const ACTIVE_TASK_STATUSES: ReadonlySet<string> = new Set<TaskStatus>([
   'running',
   'waiting_worker',
 ]);
+
+const TERMINAL_EXPORT_FILE_STATUSES: ReadonlySet<string> = new Set<TaskExportFileStatus>([
+  'expired',
+  'revoked',
+  'unavailable',
+]);
+
+function exportFileStatusRank(fileStatus: TaskExportFileStatus | string | undefined): number {
+  if (!fileStatus || fileStatus === 'none') return 0;
+  if (fileStatus === 'ready') return 1;
+  if (TERMINAL_EXPORT_FILE_STATUSES.has(fileStatus)) return 2;
+  return 0;
+}
+
+function areStringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 /** 判断任务状态是否为终态（completed | failed | stopped | expired）。 */
 export function isTerminalTaskStatus(status: string | null | undefined): boolean {
@@ -40,13 +63,22 @@ function parseIsoMs(value: string | null | undefined): number {
 
 function sanitizeActionsForMonotonicState(
   actions: readonly string[],
+  kind: TaskKind,
   status: TaskStatus,
-  stopRequested: boolean
+  stopRequested: boolean,
+  fileStatus?: TaskExportFileStatus
 ): string[] {
-  if (!stopRequested && isActiveTaskStatus(status)) {
+  const allowStop = !stopRequested && isActiveTaskStatus(status);
+  const blockExportDownload =
+    kind === 'export' && fileStatus !== undefined && fileStatus !== 'ready';
+  if (allowStop && !blockExportDownload) {
     return [...actions];
   }
-  return actions.filter((action) => action !== 'stop');
+  return actions.filter((action) => {
+    if (!allowStop && action === 'stop') return false;
+    if (blockExportDownload && action === 'download') return false;
+    return true;
+  });
 }
 
 /**
@@ -54,6 +86,7 @@ function sanitizeActionsForMonotonicState(
  * 1. 仅当 `prev.task_ref === next.task_ref` 才合并，否则原样保留 `prev`；
  * 2. `next.revision < prev.revision` 直接丢弃（迟到事件绝不倒退）；
  * 3. 同 `revision` 时终态（completed/failed/stopped/expired）优先于活跃态（queued/running/waiting_worker），
+ *    导出任务文件终态（expired/revoked/unavailable）绝不回退为 ready/none，
  *    且 `stop_requested: true` 绝不回退为 `false`。
  */
 export function mergeTaskSummary(
@@ -78,8 +111,10 @@ export function mergeTaskSummary(
       stop_requested: mergedStopRequested,
       available_actions: sanitizeActionsForMonotonicState(
         next.available_actions,
+        next.kind,
         next.status,
-        mergedStopRequested
+        mergedStopRequested,
+        next.file_status
       ),
     };
   }
@@ -93,8 +128,10 @@ export function mergeTaskSummary(
       stop_requested: stopRequested,
       available_actions: sanitizeActionsForMonotonicState(
         prev.available_actions,
+        prev.kind,
         prev.status,
-        stopRequested
+        stopRequested,
+        prev.file_status
       ),
     };
   }
@@ -105,8 +142,10 @@ export function mergeTaskSummary(
       stop_requested: stopRequested,
       available_actions: sanitizeActionsForMonotonicState(
         next.available_actions,
+        next.kind,
         next.status,
-        stopRequested
+        stopRequested,
+        next.file_status
       ),
     };
   }
@@ -118,10 +157,44 @@ export function mergeTaskSummary(
       stop_requested: stopRequested,
       available_actions: sanitizeActionsForMonotonicState(
         prev.available_actions,
+        prev.kind,
         prev.status,
-        stopRequested
+        stopRequested,
+        prev.file_status
       ),
     };
+  }
+
+  // 导出任务同 revision 下文件生命周期单调保序：expired/revoked/unavailable 绝不倒退回 ready/none
+  if (prev.kind === 'export') {
+    const prevFileRank = exportFileStatusRank(prev.file_status);
+    const nextFileRank = exportFileStatusRank(next.file_status);
+    if (prevFileRank > nextFileRank) {
+      return {
+        ...prev,
+        stop_requested: stopRequested,
+        available_actions: sanitizeActionsForMonotonicState(
+          prev.available_actions,
+          prev.kind,
+          prev.status,
+          stopRequested,
+          prev.file_status
+        ),
+      };
+    }
+    if (nextFileRank > prevFileRank) {
+      return {
+        ...next,
+        stop_requested: stopRequested,
+        available_actions: sanitizeActionsForMonotonicState(
+          next.available_actions,
+          next.kind,
+          next.status,
+          stopRequested,
+          next.file_status
+        ),
+      };
+    }
   }
 
   const prevUpdated = parseIsoMs(prev.updated_at);
@@ -139,8 +212,10 @@ export function mergeTaskSummary(
     stop_requested: stopRequested,
     available_actions: sanitizeActionsForMonotonicState(
       base.available_actions,
+      base.kind,
       base.status,
-      stopRequested
+      stopRequested,
+      base.file_status
     ),
   };
 }
@@ -189,6 +264,13 @@ function isPrevAheadAtSameRevision(
     (isTerminalTaskStatus(next.status) || next.status === 'partial')
   ) {
     return false;
+  }
+  if (prev.kind === 'export') {
+    const prevFileRank = exportFileStatusRank(prev.file_status);
+    const nextFileRank = exportFileStatusRank(next.file_status);
+    if (prevFileRank !== nextFileRank) {
+      return prevFileRank > nextFileRank;
+    }
   }
   const prevUpdated = parseIsoMs(prev.updated_at);
   const nextUpdated = parseIsoMs(next.updated_at);
@@ -276,6 +358,13 @@ export function mergeTaskPageWithEvent(
     ) {
       return { page, updated: false, needsRefetch: false };
     }
+    if (
+      event.revision === prev.revision &&
+      prev.kind === 'export' &&
+      exportFileStatusRank(prev.file_status) > exportFileStatusRank(event.file_status)
+    ) {
+      return { page, updated: false, needsRefetch: false };
+    }
     const merged = mergeTaskSummary(prev, event);
     const changed =
       merged.revision !== prev.revision ||
@@ -286,7 +375,10 @@ export function mergeTaskPageWithEvent(
       merged.failed !== prev.failed ||
       merged.skipped !== prev.skipped ||
       merged.unknown !== prev.unknown ||
-      merged.updated_at !== prev.updated_at;
+      merged.updated_at !== prev.updated_at ||
+      merged.file_status !== prev.file_status ||
+      merged.expires_at !== prev.expires_at ||
+      !areStringArraysEqual(merged.available_actions, prev.available_actions);
     if (!changed) {
       return { page, updated: false, needsRefetch: false };
     }
@@ -295,11 +387,14 @@ export function mergeTaskPageWithEvent(
     return {
       page: { ...page, items: nextItems },
       updated: true,
-      needsRefetch: merged.status !== prev.status || merged.revision > prev.revision,
+      needsRefetch:
+        merged.status !== prev.status ||
+        merged.revision > prev.revision ||
+        merged.file_status !== prev.file_status,
     };
   }
 
-  // 轻量 TaskStreamDeltaEvent（仅含 task_ref / revision / status / stop_requested）
+  // 轻量 TaskStreamDeltaEvent（仅含 task_ref / revision / status / stop_requested 及可选导出文件状态）
   if (event.revision < prev.revision) {
     return { page, updated: false, needsRefetch: false };
   }
@@ -310,17 +405,31 @@ export function mergeTaskPageWithEvent(
   ) {
     return { page, updated: false, needsRefetch: false };
   }
+  if (
+    event.revision === prev.revision &&
+    prev.kind === 'export' &&
+    event.file_status !== undefined &&
+    exportFileStatusRank(prev.file_status) > exportFileStatusRank(event.file_status)
+  ) {
+    return { page, updated: false, needsRefetch: false };
+  }
 
   const candidateStopRequested = resolveDeltaStopRequested(prev, event);
+  const candidateFileStatus = event.file_status ?? prev.file_status;
+  const candidateExpiresAt = event.expires_at !== undefined ? event.expires_at : prev.expires_at;
   const candidate: ConsoleTaskSummary = {
     ...prev,
     revision: event.revision,
     status: event.status,
     stop_requested: candidateStopRequested,
+    file_status: candidateFileStatus,
+    expires_at: candidateExpiresAt,
     available_actions: sanitizeActionsForMonotonicState(
       prev.available_actions,
+      prev.kind,
       event.status,
-      candidateStopRequested
+      candidateStopRequested,
+      candidateFileStatus
     ),
   };
   const merged = mergeTaskSummary(prev, candidate);
@@ -328,7 +437,9 @@ export function mergeTaskPageWithEvent(
     merged.revision !== prev.revision ||
     merged.status !== prev.status ||
     merged.stop_requested !== prev.stop_requested ||
-    merged.available_actions.length !== prev.available_actions.length;
+    merged.file_status !== prev.file_status ||
+    merged.expires_at !== prev.expires_at ||
+    !areStringArraysEqual(merged.available_actions, prev.available_actions);
 
   if (!changed) {
     return { page, updated: false, needsRefetch: false };

@@ -90,6 +90,7 @@ type InternalRouteSpec struct {
 	ResponseSchema         string
 	ResponseContentType    string
 	SuccessStatus          int
+	ExtraResponses         map[string]OpenAPIResponse
 }
 
 // AdminPermissionCatalog 返回前后端统一的管理权限目录。
@@ -247,6 +248,58 @@ func InternalContractRoutes() []InternalRouteSpec {
 			Description:         "要求同源本人会话；建连后推送首帧活跃任务 snapshot 与后续轻量 task 增量事件（text/event-stream），客户端断开不会停止后台任务。",
 			ResponseContentType: "text/event-stream",
 			SuccessStatus:       http.StatusOK,
+		},
+		// 个人快照导出（4 条，仅本人会话，仅接受 app_batch_results）
+		{
+			ID:                     "appCreateExport",
+			Method:                 http.MethodPost,
+			Path:                   "/api/app/exports",
+			Domain:                 "exports",
+			Tag:                    TagConsoleSession,
+			Summary:                "发起个人快照导出（同步 200 直下或异步 202 排队）",
+			Description:            "仅接受个人会话（禁止 API Key 与任务 Key）及 app_batch_results；小量命中在 T0 读视图后直接返回 200 附件流，超预算则单遍落盘不可变分块快照并返回 202 异步受理结果。",
+			RequireConsoleContract: true,
+			RequestSchema:          "ConsoleExportCreateRequest",
+			ResponseSchema:         "EnvelopeConsoleExportAccepted",
+			SuccessStatus:          http.StatusAccepted,
+			ExtraResponses:         exportCreateExtraResponses(),
+		},
+		{
+			ID:             "appListExports",
+			Method:         http.MethodGet,
+			Path:           "/api/app/exports",
+			Domain:         "exports",
+			Tag:            TagConsoleSession,
+			Summary:        "分页查询个人快照导出记录",
+			Description:    "仅返回当前登录用户本人发起的个人导出历史，按持续授权与过期时刻实时投影 file_status 与 downloadable。",
+			Parameters:     consoleExportsQueryParams(models.ExportScopeApp),
+			ResponseSchema: "EnvelopeConsoleExportPage",
+			SuccessStatus:  http.StatusOK,
+		},
+		{
+			ID:             "appGetExport",
+			Method:         http.MethodGet,
+			Path:           "/api/app/exports/{exportId}",
+			Domain:         "exports",
+			Tag:            TagConsoleSession,
+			Summary:        "查看单条个人快照导出详情",
+			Description:    "仅本人可见，他人或跨视角返回 404，绝不暴露内部存储键或行数据。",
+			Parameters:     extractPathParams("/api/app/exports/{exportId}"),
+			ResponseSchema: "EnvelopeConsoleExportRecord",
+			SuccessStatus:  http.StatusOK,
+		},
+		{
+			ID:                  "appDownloadExport",
+			Method:              http.MethodGet,
+			Path:                "/api/app/exports/{exportId}/download",
+			Domain:              "exports",
+			Tag:                 TagConsoleSession,
+			Summary:             "受控下载个人快照导出成品",
+			Description:         "校验本人归属、持续授权与实时到期状态；父任务被删除返 403，成品过期即刻返回 410 Gone。",
+			Parameters:          extractPathParams("/api/app/exports/{exportId}/download"),
+			ResponseContentType: "application/octet-stream",
+			SuccessStatus:       http.StatusOK,
+			ExtraResponses:      exportDownloadExtraResponses(),
 		},
 		// Root 专属版本更新检查
 		{
@@ -1127,6 +1180,62 @@ func InternalContractRoutes() []InternalRouteSpec {
 			ResponseContentType: "text/event-stream",
 			SuccessStatus:       http.StatusOK,
 		},
+		// 管理端快照导出（4 条，要求同时持有 exports 与源模块权限，且仅本人可查看/下载自己的导出）
+		{
+			ID:                     "adminCreateExport",
+			Method:                 http.MethodPost,
+			Path:                   "/api/admin/exports",
+			Domain:                 "admin_exports",
+			Tag:                    TagConsoleAdmin,
+			Summary:                "发起管理端快照导出（同步 200 直下或异步 202 排队）",
+			Description:            "要求站长或同时持有 exports 与源模块业务权限；小量命中返回 200 二进制附件，超预算在 T0 读视图落盘分块快照并返回 202 异步任务，按 (scope, initiator_id, request_id) 严格幂等。",
+			AdminScope:             models.AdminExports,
+			RequireConsoleContract: true,
+			RequestSchema:          "ConsoleExportCreateRequest",
+			ResponseSchema:         "EnvelopeConsoleExportAccepted",
+			SuccessStatus:          http.StatusAccepted,
+			ExtraResponses:         exportCreateExtraResponses(),
+		},
+		{
+			ID:             "adminListExports",
+			Method:         http.MethodGet,
+			Path:           "/api/admin/exports",
+			Domain:         "admin_exports",
+			Tag:            TagConsoleAdmin,
+			Summary:        "分页查询本人发起的管理端快照导出记录",
+			Description:    "严格按发起人本人隔离（含站长亦不可查看他人导出），过滤当前已失权模块并实时投影文件到期与撤权状态。",
+			AdminScope:     models.AdminExports,
+			Parameters:     consoleExportsQueryParams(models.ExportScopeAdmin),
+			ResponseSchema: "EnvelopeConsoleExportPage",
+			SuccessStatus:  http.StatusOK,
+		},
+		{
+			ID:             "adminGetExport",
+			Method:         http.MethodGet,
+			Path:           "/api/admin/exports/{exportId}",
+			Domain:         "admin_exports",
+			Tag:            TagConsoleAdmin,
+			Summary:        "查看单条本人发起的管理端快照导出详情",
+			Description:    "仅发起人本人可见且需持续具备源模块权限；他人、跨视角或无权访问返回 404。",
+			AdminScope:     models.AdminExports,
+			Parameters:     extractPathParams("/api/admin/exports/{exportId}"),
+			ResponseSchema: "EnvelopeConsoleExportRecord",
+			SuccessStatus:  http.StatusOK,
+		},
+		{
+			ID:                  "adminDownloadExport",
+			Method:              http.MethodGet,
+			Path:                "/api/admin/exports/{exportId}/download",
+			Domain:              "admin_exports",
+			Tag:                 TagConsoleAdmin,
+			Summary:             "受控下载本人管理端快照导出成品",
+			Description:         "校验本人归属、模块与导出撤权代次、非 Root 目标用户未升权以及实时到期状态；失权返 403，过期返 410 Gone，绝不复活旧任务。",
+			AdminScope:          models.AdminExports,
+			Parameters:          extractPathParams("/api/admin/exports/{exportId}/download"),
+			ResponseContentType: "application/octet-stream",
+			SuccessStatus:       http.StatusOK,
+			ExtraResponses:      exportDownloadExtraResponses(),
+		},
 	}
 
 	sort.SliceStable(routes, func(i, j int) bool {
@@ -1501,6 +1610,10 @@ func buildInternalOperation(route InternalRouteSpec) InternalOpenAPIOperation {
 		},
 	}
 
+	for code, resp := range route.ExtraResponses {
+		responses[code] = resp
+	}
+
 	op := InternalOpenAPIOperation{
 		Tags:                   []string{route.Tag},
 		Summary:                route.Summary,
@@ -1533,6 +1646,56 @@ func jsonStatusKey(code int) string {
 		return "202"
 	default:
 		return "200"
+	}
+}
+
+func exportCreateExtraResponses() map[string]OpenAPIResponse {
+	return map[string]OpenAPIResponse{
+		"200": {
+			Description: "小量导出同步直出二进制附件流（XLSX 或 CSV），附带 private, no-store 与 nosniff 响应头。",
+			Content: map[string]MediaContent{
+				"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {Schema: Schema{"type": "string", "format": "binary"}},
+				"text/csv": {Schema: Schema{"type": "string", "format": "binary"}},
+			},
+		},
+	}
+}
+
+func exportDownloadExtraResponses() map[string]OpenAPIResponse {
+	return map[string]OpenAPIResponse{
+		"200": {
+			Description: "受控附件二进制下载流（XLSX 或 CSV）。",
+			Content: map[string]MediaContent{
+				"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {Schema: Schema{"type": "string", "format": "binary"}},
+				"text/csv":                 {Schema: Schema{"type": "string", "format": "binary"}},
+				"application/octet-stream": {Schema: Schema{"type": "string", "format": "binary"}},
+			},
+		},
+		"410": {
+			Description: "导出成品已过期（EXPORT_FILE_EXPIRED），即使物理清理尚未运行也立即拒绝下载。",
+			Content: map[string]MediaContent{
+				"application/json": {Schema: schemaRef("ConsoleErrorEnvelope")},
+			},
+		},
+	}
+}
+
+func consoleExportsQueryParams(scope string) []Parameter {
+	resources := []string{models.ExportResourceAppBatchResults}
+	if scope == models.ExportScopeAdmin {
+		resources = []string{
+			models.ExportResourceAdminUsers,
+			models.ExportResourceAdminOrders,
+			models.ExportResourceAdminTransactions,
+			models.ExportResourceAdminDonateLedgers,
+			models.ExportResourceAdminRemoteInventory,
+			models.ExportResourceAdminAuditLogs,
+		}
+	}
+	return []Parameter{
+		queryParam("resource", "按规范数据集过滤（可选）。", Schema{"type": "string", "enum": resources}, false, resources[0]),
+		queryParam("page", "页码（正整数，默认 1）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..100，默认 20）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 100, "default": 20}, false, 20),
 	}
 }
 
@@ -2931,33 +3094,40 @@ func internalContractSchemas() map[string]Schema {
 				"detail_path", "available_actions", "accepted_at", "updated_at",
 			},
 			map[string]any{
-				"task_ref":          stringSchema(""),
-				"side":              schemaRef("ConsoleTaskSide"),
-				"kind":              schemaRef("ConsoleTaskKind"),
-				"source_id":         integerSchema("uint64"),
-				"title":             stringSchema(""),
-				"family":            Schema{"type": "string", "enum": []string{"gmail", "outlook"}},
-				"origin":            Schema{"type": "string", "enum": []string{"manual", "system"}},
-				"status":            schemaRef("ConsoleTaskStatus"),
-				"source_status":     stringSchema(""),
-				"revision":          Schema{"type": "integer", "format": "int64", "minimum": 1},
-				"stop_requested":    boolSchema(),
-				"total":             integerSchema("int64"),
-				"processed":         integerSchema("int64"),
-				"succeeded":         integerSchema("int64"),
-				"failed":            integerSchema("int64"),
-				"skipped":           integerSchema("int64"),
-				"unknown":           integerSchema("int64"),
-				"progress_percent":  nullable(integerSchema("int32")),
-				"round_id":          nullable(integerSchema("uint64")),
-				"check_until":       nullable(stringSchema("date-time")),
-				"detail_path":       stringSchema(""),
-				"public_reason":     stringSchema(""),
-				"available_actions": arraySchema(stringSchema("")),
-				"accepted_at":       stringSchema("date-time"),
-				"started_at":        nullable(stringSchema("date-time")),
-				"finished_at":       nullable(stringSchema("date-time")),
-				"updated_at":        stringSchema("date-time"),
+				"task_ref":            stringSchema(""),
+				"side":                schemaRef("ConsoleTaskSide"),
+				"kind":                schemaRef("ConsoleTaskKind"),
+				"source_id":           integerSchema("uint64"),
+				"title":               stringSchema(""),
+				"family":              Schema{"type": "string", "enum": []string{"gmail", "outlook"}},
+				"origin":              Schema{"type": "string", "enum": []string{"manual", "system"}},
+				"status":              schemaRef("ConsoleTaskStatus"),
+				"source_status":       stringSchema(""),
+				"revision":            Schema{"type": "integer", "format": "int64", "minimum": 1},
+				"stop_requested":      boolSchema(),
+				"total":               integerSchema("int64"),
+				"processed":           integerSchema("int64"),
+				"succeeded":           integerSchema("int64"),
+				"failed":              integerSchema("int64"),
+				"skipped":             integerSchema("int64"),
+				"unknown":             integerSchema("int64"),
+				"progress_percent":    nullable(integerSchema("int32")),
+				"round_id":            nullable(integerSchema("uint64")),
+				"check_until":         nullable(stringSchema("date-time")),
+				"detail_path":         stringSchema(""),
+				"public_reason":       stringSchema(""),
+				"available_actions":   arraySchema(stringSchema("")),
+				"file_status":         schemaRef("ConsoleExportFileStatus"),
+				"expires_at":          nullable(stringSchema("date-time")),
+				"dataset":             stringSchema(""),
+				"format":              schemaRef("ConsoleExportFormat"),
+				"download_path":       stringSchema(""),
+				"artifact_filename":   stringSchema(""),
+				"artifact_size_bytes": integerSchema("int64"),
+				"accepted_at":         stringSchema("date-time"),
+				"started_at":          nullable(stringSchema("date-time")),
+				"finished_at":         nullable(stringSchema("date-time")),
+				"updated_at":          stringSchema("date-time"),
 			},
 		),
 		"ConsoleTaskStatsSummary": objectSchema(
@@ -2986,37 +3156,44 @@ func internalContractSchemas() map[string]Schema {
 				"detail_path", "available_actions", "accepted_at", "updated_at", "detail",
 			},
 			map[string]any{
-				"task_ref":          stringSchema(""),
-				"side":              schemaRef("ConsoleTaskSide"),
-				"kind":              schemaRef("ConsoleTaskKind"),
-				"source_id":         integerSchema("uint64"),
-				"title":             stringSchema(""),
-				"family":            Schema{"type": "string", "enum": []string{"gmail", "outlook"}},
-				"origin":            Schema{"type": "string", "enum": []string{"manual", "system"}},
-				"status":            schemaRef("ConsoleTaskStatus"),
-				"source_status":     stringSchema(""),
-				"revision":          Schema{"type": "integer", "format": "int64", "minimum": 1},
-				"stop_requested":    boolSchema(),
-				"total":             integerSchema("int64"),
-				"processed":         integerSchema("int64"),
-				"succeeded":         integerSchema("int64"),
-				"failed":            integerSchema("int64"),
-				"skipped":           integerSchema("int64"),
-				"unknown":           integerSchema("int64"),
-				"progress_percent":  nullable(integerSchema("int32")),
-				"round_id":          nullable(integerSchema("uint64")),
-				"check_until":       nullable(stringSchema("date-time")),
-				"detail_path":       stringSchema(""),
-				"public_reason":     stringSchema(""),
-				"available_actions": arraySchema(stringSchema("")),
-				"accepted_at":       stringSchema("date-time"),
-				"started_at":        nullable(stringSchema("date-time")),
-				"finished_at":       nullable(stringSchema("date-time")),
-				"updated_at":        stringSchema("date-time"),
+				"task_ref":            stringSchema(""),
+				"side":                schemaRef("ConsoleTaskSide"),
+				"kind":                schemaRef("ConsoleTaskKind"),
+				"source_id":           integerSchema("uint64"),
+				"title":               stringSchema(""),
+				"family":              Schema{"type": "string", "enum": []string{"gmail", "outlook"}},
+				"origin":              Schema{"type": "string", "enum": []string{"manual", "system"}},
+				"status":              schemaRef("ConsoleTaskStatus"),
+				"source_status":       stringSchema(""),
+				"revision":            Schema{"type": "integer", "format": "int64", "minimum": 1},
+				"stop_requested":      boolSchema(),
+				"total":               integerSchema("int64"),
+				"processed":           integerSchema("int64"),
+				"succeeded":           integerSchema("int64"),
+				"failed":              integerSchema("int64"),
+				"skipped":             integerSchema("int64"),
+				"unknown":             integerSchema("int64"),
+				"progress_percent":    nullable(integerSchema("int32")),
+				"round_id":            nullable(integerSchema("uint64")),
+				"check_until":         nullable(stringSchema("date-time")),
+				"detail_path":         stringSchema(""),
+				"public_reason":       stringSchema(""),
+				"available_actions":   arraySchema(stringSchema("")),
+				"file_status":         schemaRef("ConsoleExportFileStatus"),
+				"expires_at":          nullable(stringSchema("date-time")),
+				"dataset":             stringSchema(""),
+				"format":              schemaRef("ConsoleExportFormat"),
+				"download_path":       stringSchema(""),
+				"artifact_filename":   stringSchema(""),
+				"artifact_size_bytes": integerSchema("int64"),
+				"accepted_at":         stringSchema("date-time"),
+				"started_at":          nullable(stringSchema("date-time")),
+				"finished_at":         nullable(stringSchema("date-time")),
+				"updated_at":          stringSchema("date-time"),
 				"detail": Schema{
 					"type":                 "object",
 					"additionalProperties": true,
-					"description":          "按任务类型返回的脱敏明细附加块（刷新项状态与最近日志、导入分项与不可续跑提示码、核对轮次与结果汇总、巡检逐域记录）。",
+					"description":          "按任务类型返回的脱敏明细附加块（刷新项状态与最近日志、导入分项与不可续跑提示码、核对轮次与结果汇总、巡检逐域记录、导出文件元数据）。",
 				},
 			},
 		),
@@ -3024,6 +3201,14 @@ func internalContractSchemas() map[string]Schema {
 		"ConsoleExportFormat": {
 			"type": "string",
 			"enum": []string{"xlsx", "csv"},
+		},
+		"ConsoleExportStatus": {
+			"type": "string",
+			"enum": []string{"queued", "claimed", "running", "waiting_worker", "completed", "failed", "stopped", "interrupted", "partial", "expired"},
+		},
+		"ConsoleExportFileStatus": {
+			"type": "string",
+			"enum": []string{"ready", "expired", "revoked", "unavailable", "none"},
 		},
 		"ConsoleExportResource": {
 			"type": "string",
@@ -3045,33 +3230,47 @@ func internalContractSchemas() map[string]Schema {
 				"type":                 "object",
 				"additionalProperties": true,
 			},
+			"page":      Schema{"type": "integer", "format": "int32", "minimum": 1},
+			"per_page":  Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500},
+			"sort":      stringSchema(""),
+			"direction": Schema{"type": "string", "enum": []string{"asc", "desc"}},
 			"columns": Schema{
 				"type":     "array",
 				"minItems": 1,
 				"items":    stringSchema(""),
 			},
 			"format":     schemaRef("ConsoleExportFormat"),
-			"request_id": stringSchema(""),
+			"request_id": Schema{"type": "string", "minLength": 1, "maxLength": 128},
 		}),
 		"ConsoleExportAccepted": objectSchema([]string{"task_ref", "export_id", "accepted_at", "row_count", "status"}, map[string]any{
 			"task_ref":    stringSchema(""),
 			"export_id":   stringSchema(""),
 			"accepted_at": stringSchema("date-time"),
 			"row_count":   integerSchema("int64"),
-			"status":      schemaRef("ConsoleTaskStatus"),
+			"status":      schemaRef("ConsoleExportStatus"),
 		}),
-		"ConsoleExportRecord": objectSchema([]string{"export_id", "task_ref", "resource", "format", "status", "row_count", "downloadable", "created_at"}, map[string]any{
-			"export_id":    stringSchema(""),
-			"task_ref":     stringSchema(""),
-			"resource":     schemaRef("ConsoleExportResource"),
-			"format":       schemaRef("ConsoleExportFormat"),
-			"status":       schemaRef("ConsoleTaskStatus"),
-			"row_count":    integerSchema("int64"),
-			"downloadable": boolSchema(),
-			"created_at":   stringSchema("date-time"),
-			"completed_at": nullable(stringSchema("date-time")),
-			"expires_at":   nullable(stringSchema("date-time")),
+		"EnvelopeConsoleExportAccepted": internalEnvelope(schemaRef("ConsoleExportAccepted")),
+		"ConsoleExportRecord": objectSchema([]string{"export_id", "task_ref", "resource", "format", "status", "file_status", "row_count", "downloadable", "created_at"}, map[string]any{
+			"export_id":           stringSchema(""),
+			"task_ref":            stringSchema(""),
+			"resource":            schemaRef("ConsoleExportResource"),
+			"format":              schemaRef("ConsoleExportFormat"),
+			"status":              schemaRef("ConsoleExportStatus"),
+			"file_status":         schemaRef("ConsoleExportFileStatus"),
+			"row_count":           integerSchema("int64"),
+			"written_rows":        integerSchema("int64"),
+			"artifact_filename":   stringSchema(""),
+			"artifact_size_bytes": integerSchema("int64"),
+			"scope_mode":          Schema{"type": "string", "enum": []string{"selected", "matching"}},
+			"reason_code":         stringSchema(""),
+			"downloadable":        boolSchema(),
+			"accepted_at":         nullable(stringSchema("date-time")),
+			"created_at":          stringSchema("date-time"),
+			"completed_at":        nullable(stringSchema("date-time")),
+			"finished_at":         nullable(stringSchema("date-time")),
+			"expires_at":          nullable(stringSchema("date-time")),
 		}),
+		"EnvelopeConsoleExportRecord": internalEnvelope(schemaRef("ConsoleExportRecord")),
 		"ConsoleExportPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages"}, map[string]any{
 			"items":       arraySchema(schemaRef("ConsoleExportRecord")),
 			"page":        integerSchema("int32"),
@@ -3079,6 +3278,7 @@ func internalContractSchemas() map[string]Schema {
 			"total":       integerSchema("int64"),
 			"total_pages": integerSchema("int32"),
 		}),
+		"EnvelopeConsoleExportPage": internalEnvelope(schemaRef("ConsoleExportPage")),
 		"AdminRemoteInventorySummary": objectSchema([]string{"total", "available", "assigned", "quarantined", "disabled"}, map[string]any{
 			"total":       integerSchema("int64"),
 			"available":   integerSchema("int64"),

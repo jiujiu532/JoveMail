@@ -28,8 +28,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// expectedAdminRouteScopes 是独立于 routeContracts 的管理/DNS/version-check 路由权限基准表（共 109 条：
-// 99 /api/admin/* + 9 /api/dns-* + 1 GET /api/version/check）。
+// expectedAdminRouteScopes 是独立于 routeContracts 的管理/DNS/version-check 路由权限基准表（共 113 条：
+// 103 /api/admin/* + 9 /api/dns-* + 1 GET /api/version/check）。
 // 用于打破 routeContracts 自证循环，确保每次路由权限改动均须显式对齐。
 var expectedAdminRouteScopes = map[routeContractKey]string{
 	// Root 专属版本更新检查（1 条）
@@ -176,6 +176,12 @@ var expectedAdminRouteScopes = map[routeContractKey]string{
 	{method: http.MethodGet, path: "/api/admin/tasks"}:        "any_business",
 	{method: http.MethodGet, path: "/api/admin/tasks/{ref}"}:  "any_business",
 	{method: http.MethodGet, path: "/api/admin/tasks/stream"}: "any_business",
+
+	// 管理端快照导出（4 条 exports，要求同时持有至少一项业务管理权限）
+	{method: http.MethodPost, path: "/api/admin/exports"}:                    models.AdminExports,
+	{method: http.MethodGet, path: "/api/admin/exports"}:                     models.AdminExports,
+	{method: http.MethodGet, path: "/api/admin/exports/{exportId}"}:          models.AdminExports,
+	{method: http.MethodGet, path: "/api/admin/exports/{exportId}/download"}: models.AdminExports,
 }
 
 // TestRouteRegistryMatchesGinBidirectionally 校验声明式 routeContracts、Gin 实注册 /api/* 路由
@@ -269,15 +275,15 @@ func TestRouteRegistryMatchesGinBidirectionally(t *testing.T) {
 		t.Fatalf("Gin /api/* routes missing from routeContracts:\n%s", strings.Join(missing, "\n"))
 	}
 
-	// 核对 99 个 /api/admin/* + 9 个 /api/dns-* = 108 组，另加 GET /api/version/check = 109 条。
-	if adminPrefixCount != 99 || dnsPrefixCount != 9 || versionCheckCount != 1 {
-		t.Fatalf("admin route counts = admin:%d dns:%d version_check:%d, want 99/9/1", adminPrefixCount, dnsPrefixCount, versionCheckCount)
+	// 核对 103 个 /api/admin/* + 9 个 /api/dns-* = 112 组，另加 GET /api/version/check = 113 条。
+	if adminPrefixCount != 103 || dnsPrefixCount != 9 || versionCheckCount != 1 {
+		t.Fatalf("admin route counts = admin:%d dns:%d version_check:%d, want 103/9/1", adminPrefixCount, dnsPrefixCount, versionCheckCount)
 	}
-	if modulePermCount != 78 || rootOnlyCount != 28 || anyBusinessCount != 3 {
-		t.Fatalf("admin scope counts = module:%d root:%d any_business:%d, want 78/28/3", modulePermCount, rootOnlyCount, anyBusinessCount)
+	if modulePermCount != 82 || rootOnlyCount != 28 || anyBusinessCount != 3 {
+		t.Fatalf("admin scope counts = module:%d root:%d any_business:%d, want 82/28/3", modulePermCount, rootOnlyCount, anyBusinessCount)
 	}
-	if len(expectedAdminRouteScopes) != 109 {
-		t.Fatalf("expectedAdminRouteScopes len = %d, want 109", len(expectedAdminRouteScopes))
+	if len(expectedAdminRouteScopes) != 113 {
+		t.Fatalf("expectedAdminRouteScopes len = %d, want 113", len(expectedAdminRouteScopes))
 	}
 
 	// 独立基准表 expectedAdminRouteScopes ↔ routeContracts 双向一致性核对（打破自证循环）。
@@ -337,7 +343,12 @@ func TestRouteRegistryMatchesGinBidirectionally(t *testing.T) {
 			}
 			continue
 		}
-		exact := &models.User{ID: 6, Role: models.UserRoleAdmin, Enabled: true, AdminPermissions: models.AdminPermissions{wantScope}}
+		exactPerms := models.AdminPermissions{wantScope}
+		if wantScope == models.AdminExports {
+			// exports 属于附属权限，不能单独构成管理员身份，必须配至少一项业务权限。
+			exactPerms = models.AdminPermissions{models.AdminExports, models.AdminOverview}
+		}
+		exact := &models.User{ID: 6, Role: models.UserRoleAdmin, Enabled: true, AdminPermissions: exactPerms}
 		if !canManageRoute(exact, key.method, key.path) {
 			t.Fatalf("admin with %q denied on %s %s", wantScope, key.method, key.path)
 		}
@@ -399,6 +410,7 @@ func TestAllAdminRoutesReturn404ForUnauthorizedHTTPRequests(t *testing.T) {
 			"{message_id}", "msg-1",
 			"{version}", "1",
 			"{ref}", "admin_domain_check_1",
+			"{exportId}", "1",
 		)
 		return r.Replace(tmpl)
 	}
@@ -541,6 +553,10 @@ func TestRouteRegistryMatchesInternalContractAndFrontendPermissions(t *testing.T
 		{method: http.MethodGet, path: "/api/app/tasks"},
 		{method: http.MethodGet, path: "/api/app/tasks/{ref}"},
 		{method: http.MethodGet, path: "/api/app/tasks/stream"},
+		{method: http.MethodPost, path: "/api/app/exports"},
+		{method: http.MethodGet, path: "/api/app/exports"},
+		{method: http.MethodGet, path: "/api/app/exports/{exportId}"},
+		{method: http.MethodGet, path: "/api/app/exports/{exportId}/download"},
 	} {
 		if !internalSessionRoutes[requiredSession] {
 			t.Fatalf("internal contract missing non-admin session route %s %s", requiredSession.method, requiredSession.path)

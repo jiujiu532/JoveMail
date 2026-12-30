@@ -470,4 +470,119 @@ describe('taskMerge', () => {
     });
     expect(refreshRes.page.items[0].stop_requested).toBe(true);
   });
+
+  it('merges export tasks monotonically across revisions for file_status, expires_at, and available_actions', () => {
+    const readyExport = makeTask({
+      task_ref: 'admin_export_501',
+      side: 'admin',
+      kind: 'export',
+      source_id: 501,
+      title: '订单列表导出',
+      family: undefined,
+      status: 'completed',
+      source_status: 'completed',
+      revision: 4,
+      total: 1200,
+      processed: 1200,
+      succeeded: 1200,
+      failed: 0,
+      progress_percent: 100,
+      file_status: 'ready',
+      expires_at: '2026-12-30T10:00:00Z',
+      dataset: 'admin_orders',
+      format: 'xlsx',
+      artifact_filename: 'admin_orders_20261229.xlsx',
+      artifact_size_bytes: 65536,
+      available_actions: ['view_detail', 'download'],
+    });
+
+    // 1. 更高 revision 将文件推进到 expired 并移除 download 动作
+    const expiredExport = makeTask({
+      ...readyExport,
+      revision: 5,
+      file_status: 'expired',
+      expires_at: '2026-12-30T10:00:00Z',
+      available_actions: ['view_detail'],
+      updated_at: '2026-12-30T10:00:01Z',
+    });
+    const advanced = mergeTaskSummary(readyExport, expiredExport);
+    expect(advanced.revision).toBe(5);
+    expect(advanced.status).toBe('completed');
+    expect(advanced.file_status).toBe('expired');
+    expect(advanced.available_actions).toEqual(['view_detail']);
+
+    // 2. 低 revision 迟到摘要（仍为 ready + download）绝不回写旧修订
+    const staleRes = mergeTaskSummary(advanced, readyExport);
+    expect(staleRes).toBe(advanced);
+    expect(staleRes.revision).toBe(5);
+    expect(staleRes.file_status).toBe('expired');
+    expect(staleRes.available_actions).toEqual(['view_detail']);
+
+    // 3. 同 revision 下文件终态（revoked / expired）绝不倒退回 ready 或恢复 download
+    const revokedAtSameRev = makeTask({
+      ...readyExport,
+      revision: 5,
+      file_status: 'revoked',
+      available_actions: ['view_detail'],
+      updated_at: '2026-12-29T11:00:00Z',
+    });
+    const lateReadyAtSameRev = makeTask({
+      ...readyExport,
+      revision: 5,
+      file_status: 'ready',
+      expires_at: '2026-12-31T10:00:00Z',
+      available_actions: ['view_detail', 'download'],
+      updated_at: '2026-12-29T11:05:00Z',
+    });
+    const guarded = mergeTaskSummary(revokedAtSameRev, lateReadyAtSameRev);
+    expect(guarded.file_status).toBe('revoked');
+    expect(guarded.expires_at).toBe('2026-12-30T10:00:00Z');
+    expect(guarded.available_actions).toEqual(['view_detail']);
+
+    // 4. 分页流事件检测到仅 file_status 与 available_actions 变化时正确更新并剥离 download
+    const page = makePage([readyExport]);
+    const deltaRes = mergeTaskPageWithEvent(page, {
+      side: 'admin',
+      task_ref: 'admin_export_501',
+      kind: 'export',
+      revision: 5,
+      status: 'completed',
+      file_status: 'revoked',
+    });
+    expect(deltaRes.updated).toBe(true);
+    expect(deltaRes.needsRefetch).toBe(true);
+    expect(deltaRes.page.items[0].file_status).toBe('revoked');
+    expect(deltaRes.page.items[0].available_actions).toEqual(['view_detail']);
+
+    // 5. 低 revision 的 delta 事件被静默丢弃且不触发补读
+    const staleDeltaRes = mergeTaskPageWithEvent(deltaRes.page, {
+      side: 'admin',
+      task_ref: 'admin_export_501',
+      kind: 'export',
+      revision: 4,
+      status: 'completed',
+      file_status: 'ready',
+    });
+    expect(staleDeltaRes.updated).toBe(false);
+    expect(staleDeltaRes.needsRefetch).toBe(false);
+    expect(staleDeltaRes.page.items[0].file_status).toBe('revoked');
+
+    // 6. mergeTaskDetail 在同 revision 下若 prev 文件已过期，则保留 prev.detail 绝不回退
+    const newerExpiredDetail: ConsoleTaskDetail = {
+      ...expiredExport,
+      detail: { export_id: '501', file_status: 'expired', downloadable: false },
+    };
+    const lateReadyDetail: ConsoleTaskDetail = {
+      ...lateReadyAtSameRev,
+      detail: { export_id: '501', file_status: 'ready', downloadable: true },
+    };
+    const mergedDetail = mergeTaskDetail(newerExpiredDetail, lateReadyDetail);
+    expect(mergedDetail.file_status).toBe('expired');
+    expect(mergedDetail.available_actions).toEqual(['view_detail']);
+    expect(mergedDetail.detail).toEqual({
+      export_id: '501',
+      file_status: 'expired',
+      downloadable: false,
+    });
+  });
 });

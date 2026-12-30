@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"jovemail/internal/config"
+	"jovemail/internal/exportstore"
 	"jovemail/internal/models"
 	"jovemail/internal/scheduler"
 	"jovemail/internal/sitecal"
@@ -36,10 +37,14 @@ type BlobStore interface {
 }
 
 func StartCleanup(ctx context.Context, db *gorm.DB, cfg config.Config) {
-	StartCleanupWithStore(ctx, db, cfg, nil)
+	StartCleanupWithStores(ctx, db, cfg, nil, nil)
 }
 
 func StartCleanupWithStore(ctx context.Context, db *gorm.DB, cfg config.Config, store BlobStore) {
+	StartCleanupWithStores(ctx, db, cfg, store, nil)
+}
+
+func StartCleanupWithStores(ctx context.Context, db *gorm.DB, cfg config.Config, store BlobStore, exportStore *exportstore.Store) {
 	// 此入口在站点巡检调度和 HTTP 启动前同步执行。恢复失败时下次维护再试。
 	recoverChecks := func() bool {
 		count, err := recoverInterruptedDomainChecks(db, domainHealthProcessStart)
@@ -58,7 +63,7 @@ func StartCleanupWithStore(ctx context.Context, db *gorm.DB, cfg config.Config, 
 		if !recovered {
 			recovered = recoverChecks()
 		}
-		if err := runCleanup(db.WithContext(taskCtx), time.Now(), cfg, store, &cursor); err != nil {
+		if err := runCleanup(db.WithContext(taskCtx), time.Now(), cfg, store, exportStore, &cursor); err != nil {
 			slog.Warn("maintenance finished with failed steps")
 		}
 	})
@@ -73,11 +78,15 @@ func RunCleanupWithConfig(db *gorm.DB, now time.Time, cfg config.Config) error {
 }
 
 func RunCleanupWithConfigAndStore(db *gorm.DB, now time.Time, cfg config.Config, store BlobStore) error {
-	return runCleanup(db, now, cfg, store, nil)
+	return RunCleanupWithConfigAndStores(db, now, cfg, store, nil)
+}
+
+func RunCleanupWithConfigAndStores(db *gorm.DB, now time.Time, cfg config.Config, store BlobStore, exportStore *exportstore.Store) error {
+	return runCleanup(db, now, cfg, store, exportStore, nil)
 }
 
 // 各步骤独立提交，保留原有执行顺序。单步出错不阻塞其余维护工作。
-func runCleanup(db *gorm.DB, now time.Time, cfg config.Config, store BlobStore, cursor *backfillCursor) error {
+func runCleanup(db *gorm.DB, now time.Time, cfg config.Config, store BlobStore, exportStore *exportstore.Store, cursor *backfillCursor) error {
 	var stepErrors []error
 	run := func(name string, fn func() error) {
 		if err := runMaintenanceStep(name, fn); err != nil {
@@ -112,6 +121,15 @@ func runCleanup(db *gorm.DB, now time.Time, cfg config.Config, store BlobStore, 
 		return err
 	})
 	run("storage_warnings", func() error { return RunStorageWarnNotifications(db, now) })
+	run("export_expiry", func() error {
+		_, err := RunExpiredExportCleanup(db, now)
+		return err
+	})
+	// 导出私有对象清理与孤儿扫描同样采用安全独立步骤，引用查询失败时只记录告警、绝不误删。
+	_ = runMaintenanceStep("export_objects", func() error {
+		_, err := RunExportObjectGCCleanup(db, exportStore, now, defaultOrphanBlobMinAge)
+		return err
+	})
 	// 孤儿清理仍是尽力补偿。引用查询失败时只记录告警，不能改走按后缀清理。
 	_ = runMaintenanceStep("orphan_blobs", func() error {
 		_, err := RunOrphanBlobCleanup(db, store, now, defaultOrphanBlobMinAge)

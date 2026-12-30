@@ -45,6 +45,7 @@ const (
 
 	taskActionViewDetail = "view_detail"
 	taskActionStop       = "stop"
+	taskActionDownload   = "download"
 
 	taskImportNotResumableCode = "IMPORT_NOT_RESUMABLE_RESUBMIT"
 
@@ -59,33 +60,40 @@ var (
 
 // ConsoleTaskSummary 是 W02（个人任务中心）与 A02（管理任务中心）共用的统一只读任务投影摘要。
 type ConsoleTaskSummary struct {
-	TaskRef          string     `json:"task_ref"`
-	Side             string     `json:"side"`
-	Kind             string     `json:"kind"`
-	SourceID         uint       `json:"source_id"`
-	Title            string     `json:"title"`
-	Family           string     `json:"family,omitempty"`
-	Origin           string     `json:"origin"`
-	Status           string     `json:"status"`
-	SourceStatus     string     `json:"source_status"`
-	Revision         int64      `json:"revision"`
-	StopRequested    bool       `json:"stop_requested"`
-	Total            int64      `json:"total"`
-	Processed        int64      `json:"processed"`
-	Succeeded        int64      `json:"succeeded"`
-	Failed           int64      `json:"failed"`
-	Skipped          int64      `json:"skipped"`
-	Unknown          int64      `json:"unknown"`
-	ProgressPercent  *int       `json:"progress_percent"`
-	RoundID          *uint      `json:"round_id,omitempty"`
-	CheckUntil       *time.Time `json:"check_until,omitempty"`
-	DetailPath       string     `json:"detail_path"`
-	PublicReason     string     `json:"public_reason,omitempty"`
-	AvailableActions []string   `json:"available_actions"`
-	AcceptedAt       time.Time  `json:"accepted_at"`
-	StartedAt        *time.Time `json:"started_at,omitempty"`
-	FinishedAt       *time.Time `json:"finished_at,omitempty"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	TaskRef           string     `json:"task_ref"`
+	Side              string     `json:"side"`
+	Kind              string     `json:"kind"`
+	SourceID          uint       `json:"source_id"`
+	Title             string     `json:"title"`
+	Family            string     `json:"family,omitempty"`
+	Origin            string     `json:"origin"`
+	Status            string     `json:"status"`
+	SourceStatus      string     `json:"source_status"`
+	Revision          int64      `json:"revision"`
+	StopRequested     bool       `json:"stop_requested"`
+	Total             int64      `json:"total"`
+	Processed         int64      `json:"processed"`
+	Succeeded         int64      `json:"succeeded"`
+	Failed            int64      `json:"failed"`
+	Skipped           int64      `json:"skipped"`
+	Unknown           int64      `json:"unknown"`
+	ProgressPercent   *int       `json:"progress_percent"`
+	RoundID           *uint      `json:"round_id,omitempty"`
+	CheckUntil        *time.Time `json:"check_until,omitempty"`
+	DetailPath        string     `json:"detail_path"`
+	PublicReason      string     `json:"public_reason,omitempty"`
+	AvailableActions  []string   `json:"available_actions"`
+	FileStatus        string     `json:"file_status,omitempty"`
+	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
+	Dataset           string     `json:"dataset,omitempty"`
+	Format            string     `json:"format,omitempty"`
+	DownloadPath      string     `json:"download_path,omitempty"`
+	ArtifactFilename  string     `json:"artifact_filename,omitempty"`
+	ArtifactSizeBytes int64      `json:"artifact_size_bytes,omitempty"`
+	AcceptedAt        time.Time  `json:"accepted_at"`
+	StartedAt         *time.Time `json:"started_at,omitempty"`
+	FinishedAt        *time.Time `json:"finished_at,omitempty"`
+	UpdatedAt         time.Time  `json:"updated_at"`
 }
 
 // ConsoleTaskStatsSummary 表示同一只读视图全量授权过滤集合上的分状态统计。
@@ -222,8 +230,31 @@ type taskDomainCheckDetail struct {
 	RecentRecords []taskDomainCheckRecordDTO `json:"recent_records"`
 }
 
+// taskExportDetail 仅承载快照导出任务的脱敏元数据，严禁包含 object_key、原始筛选条件、行内容或凭据。
+type taskExportDetail struct {
+	ExportID          string     `json:"export_id"`
+	Dataset           string     `json:"dataset"`
+	Format            string     `json:"format"`
+	ScopeMode         string     `json:"scope_mode"`
+	RowCount          int64      `json:"row_count"`
+	WrittenRows       int64      `json:"written_rows"`
+	FileStatus        string     `json:"file_status"`
+	ArtifactFilename  string     `json:"artifact_filename,omitempty"`
+	ArtifactSizeBytes int64      `json:"artifact_size_bytes"`
+	RetentionHours    int        `json:"retention_hours"`
+	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
+	DownloadPath      string     `json:"download_path,omitempty"`
+	Downloadable      bool       `json:"downloadable"`
+	ReasonCode        string     `json:"reason_code,omitempty"`
+	Resumable         bool       `json:"resumable"`
+}
+
 func taskAppUserKey(ownerID uint) string {
 	return "app:user:" + strconv.FormatUint(uint64(ownerID), 10)
+}
+
+func taskAdminUserKey(userID uint) string {
+	return "admin:user:" + strconv.FormatUint(uint64(userID), 10)
 }
 
 func taskAdminPermKey(perm string) string {
@@ -242,6 +273,22 @@ func (h *Handler) publishAppTaskEvent(ownerID uint, summary ConsoleTaskSummary) 
 		Kind:     summary.Kind,
 		Revision: summary.Revision,
 		Status:   summary.Status,
+	})
+}
+
+// publishAdminExportTaskEvent 仅向管理端发起人私人频道 admin:user:<id> 推送导出事件，绝不发往 admin:all。
+func (h *Handler) publishAdminExportTaskEvent(initiatorID uint, summary ConsoleTaskSummary) {
+	if h == nil || h.Hub == nil || initiatorID == 0 {
+		return
+	}
+	h.Hub.PublishTask([]string{taskAdminUserKey(initiatorID)}, events.TaskEvent{
+		Side:         taskSideAdmin,
+		OwnerID:      initiatorID,
+		RequiredPerm: models.AdminExports,
+		TaskRef:      summary.TaskRef,
+		Kind:         summary.Kind,
+		Revision:     summary.Revision,
+		Status:       summary.Status,
 	})
 }
 
@@ -273,9 +320,9 @@ func parseTaskRef(expectedSide, raw string) (string, uint, bool) {
 	var allowedKinds []string
 	switch expectedSide {
 	case taskSideApp:
-		allowedKinds = []string{taskKindRemoteRefresh, taskKindRemoteImport, taskKindBatchReview}
+		allowedKinds = []string{taskKindRemoteRefresh, taskKindRemoteImport, taskKindBatchReview, taskKindExport}
 	case taskSideAdmin:
-		allowedKinds = []string{taskKindDomainCheck}
+		allowedKinds = []string{taskKindDomainCheck, taskKindExport}
 	default:
 		return "", 0, false
 	}
@@ -407,9 +454,10 @@ func (h *Handler) listAppTasks(c *gin.Context) {
 		return
 	}
 
+	now := h.currentTime()
 	var result ConsoleTaskPage
 	err = withReadView(h.DB, func(tx *gorm.DB) error {
-		rows, loadErr := loadAppTaskSummaries(tx, user.ID, filter.Kind, filter.Family)
+		rows, loadErr := loadAppTaskSummaries(tx, user.ID, filter.Kind, filter.Family, now)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -436,11 +484,12 @@ func (h *Handler) getAppTask(c *gin.Context) {
 		return
 	}
 
+	now := h.currentTime()
 	var detail ConsoleTaskDetail
 	var found bool
 	err := withReadView(h.DB, func(tx *gorm.DB) error {
 		var loadErr error
-		detail, found, loadErr = loadAppTaskDetail(tx, user.ID, kind, sourceID)
+		detail, found, loadErr = loadAppTaskDetail(tx, user.ID, kind, sourceID, now)
 		return loadErr
 	})
 	if err != nil {
@@ -467,9 +516,10 @@ func (h *Handler) listAdminTasks(c *gin.Context) {
 		return
 	}
 
+	now := h.currentTime()
 	var result ConsoleTaskPage
 	err = withReadView(h.DB, func(tx *gorm.DB) error {
-		rows, loadErr := loadAdminTaskSummaries(tx, user, filter.Kind)
+		rows, loadErr := loadAdminTaskSummaries(tx, user, filter.Kind, now)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -496,11 +546,12 @@ func (h *Handler) getAdminTask(c *gin.Context) {
 		return
 	}
 
+	now := h.currentTime()
 	var detail ConsoleTaskDetail
 	var found bool
 	err := withReadView(h.DB, func(tx *gorm.DB) error {
 		var loadErr error
-		detail, found, loadErr = loadAdminTaskDetail(tx, user, kind, sourceID)
+		detail, found, loadErr = loadAdminTaskDetail(tx, user, kind, sourceID, now)
 		return loadErr
 	})
 	if err != nil {
@@ -530,13 +581,14 @@ func (h *Handler) streamAppTasks(c *gin.Context) {
 		return
 	}
 
+	now := h.currentTime()
 	var snapshot taskStreamSnapshot
 	err := withReadView(h.DB, func(tx *gorm.DB) error {
-		rows, loadErr := loadAppTaskSummaries(tx, user.ID, "", "")
+		rows, loadErr := loadAppTaskSummaries(tx, user.ID, "", "", now)
 		if loadErr != nil {
 			return loadErr
 		}
-		snapshot = buildTaskStreamSnapshot(taskSideApp, rows, h.currentTime())
+		snapshot = buildTaskStreamSnapshot(taskSideApp, rows, now)
 		return nil
 	})
 	if err != nil {
@@ -599,14 +651,16 @@ func (h *Handler) streamAdminTasks(c *gin.Context) {
 		initialRev = 1
 	}
 	initialHasDomains := canViewAdminDomainChecks(user)
+	initialHasExports := canViewAdminExports(user)
 
+	now := h.currentTime()
 	var snapshot taskStreamSnapshot
 	err := withReadView(h.DB, func(tx *gorm.DB) error {
-		rows, loadErr := loadAdminTaskSummaries(tx, user, "")
+		rows, loadErr := loadAdminTaskSummaries(tx, user, "", now)
 		if loadErr != nil {
 			return loadErr
 		}
-		snapshot = buildTaskStreamSnapshot(taskSideAdmin, rows, h.currentTime())
+		snapshot = buildTaskStreamSnapshot(taskSideAdmin, rows, now)
 		return nil
 	})
 	if err != nil {
@@ -647,7 +701,7 @@ func (h *Handler) streamAdminTasks(c *gin.Context) {
 		case <-c.Request.Context().Done():
 			return
 		case <-authCheck.C:
-			currentRev, _, stillValid := h.verifyAdminTaskStreamAuthz(user.ID, initialRev, initialHasDomains)
+			currentRev, _, stillValid := h.verifyAdminTaskStreamAuthz(user.ID, initialRev, initialHasDomains, initialHasExports)
 			if !stillValid {
 				emitAuthzClosed(currentRev)
 				return
@@ -659,7 +713,11 @@ func (h *Handler) streamAdminTasks(c *gin.Context) {
 			if ev.Side != taskSideAdmin {
 				continue
 			}
-			currentRev, freshUser, stillValid := h.verifyAdminTaskStreamAuthz(user.ID, initialRev, initialHasDomains)
+			// 管理端发起人专属事件（如导出）严格限制仅投递本人，绝不泄漏给其他管理员或站长。
+			if ev.OwnerID != 0 && ev.OwnerID != user.ID {
+				continue
+			}
+			currentRev, freshUser, stillValid := h.verifyAdminTaskStreamAuthz(user.ID, initialRev, initialHasDomains, initialHasExports)
 			if !stillValid {
 				emitAuthzClosed(currentRev)
 				return
@@ -676,7 +734,7 @@ func (h *Handler) streamAdminTasks(c *gin.Context) {
 	}
 }
 
-func (h *Handler) verifyAdminTaskStreamAuthz(userID uint, initialRev int64, initialHasDomains bool) (int64, *models.User, bool) {
+func (h *Handler) verifyAdminTaskStreamAuthz(userID uint, initialRev int64, initialHasDomains, initialHasExports bool) (int64, *models.User, bool) {
 	if h == nil || h.DB == nil {
 		return 0, nil, false
 	}
@@ -697,6 +755,9 @@ func (h *Handler) verifyAdminTaskStreamAuthz(userID uint, initialRev int64, init
 	if canViewAdminDomainChecks(&fresh) != initialHasDomains {
 		return currentRev, nil, false
 	}
+	if canViewAdminExports(&fresh) != initialHasExports {
+		return currentRev, nil, false
+	}
 	return currentRev, &fresh, true
 }
 
@@ -704,13 +765,16 @@ func adminTaskStreamSubscribeKeys(user *models.User) []string {
 	if user == nil {
 		return nil
 	}
+	keys := make([]string, 0, 3)
 	if user.IsSiteRoot() {
-		return []string{taskAdminAllKey, taskAdminPermKey(models.AdminDomains)}
+		keys = append(keys, taskAdminAllKey, taskAdminPermKey(models.AdminDomains))
+	} else if user.HasAdminPermission(models.AdminDomains) {
+		keys = append(keys, taskAdminPermKey(models.AdminDomains))
 	}
-	if user.HasAdminPermission(models.AdminDomains) {
-		return []string{taskAdminPermKey(models.AdminDomains)}
+	if canViewAdminExports(user) {
+		keys = append(keys, taskAdminUserKey(user.ID))
 	}
-	return nil
+	return keys
 }
 
 func setTaskStreamHeaders(c *gin.Context) {
@@ -732,8 +796,13 @@ func canViewAdminDomainChecks(user *models.User) bool {
 		(user.IsSiteRoot() || user.HasAdminPermission(models.AdminDomains))
 }
 
+func canViewAdminExports(user *models.User) bool {
+	return user != nil && user.Enabled && user.Role == models.UserRoleAdmin &&
+		(user.IsSiteRoot() || (models.HasBusinessAdminPermission(user.AdminPermissions) && user.HasAdminPermission(models.AdminExports)))
+}
+
 // loadAppTaskSummaries 在单一只读事务中读取当前账号有权可见的全部个人任务来源并投影为摘要。
-func loadAppTaskSummaries(tx *gorm.DB, ownerID uint, kindFilter, familyFilter string) ([]ConsoleTaskSummary, error) {
+func loadAppTaskSummaries(tx *gorm.DB, ownerID uint, kindFilter, familyFilter string, now time.Time) ([]ConsoleTaskSummary, error) {
 	summaries := make([]ConsoleTaskSummary, 0)
 
 	if kindFilter == "" || kindFilter == taskKindRemoteRefresh {
@@ -788,16 +857,27 @@ func loadAppTaskSummaries(tx *gorm.DB, ownerID uint, kindFilter, familyFilter st
 		}
 	}
 
+	if (kindFilter == "" || kindFilter == taskKindExport) && familyFilter == "" && tx.Migrator().HasTable(&models.ExportJob{}) {
+		var exportJobs []models.ExportJob
+		if err := tx.Where("scope = ? AND initiator_id = ?", models.ExportScopeApp, ownerID).Find(&exportJobs).Error; err != nil {
+			return nil, err
+		}
+		for i := range exportJobs {
+			authzOK, reasonCode, err := jobs.VerifyExportJobAuthzTx(tx, &exportJobs[i], false)
+			if err != nil {
+				return nil, err
+			}
+			summaries = append(summaries, projectExportTaskSummary(exportJobs[i], now, authzOK, reasonCode))
+		}
+	}
+
 	return summaries, nil
 }
 
-// loadAdminTaskSummaries 在单一只读事务中按模块权限读取管理端共享任务（严禁混入任何个人任务）。
-func loadAdminTaskSummaries(tx *gorm.DB, user *models.User, kindFilter string) ([]ConsoleTaskSummary, error) {
+// loadAdminTaskSummaries 在单一只读事务中按模块权限读取管理端共享任务与发起人本人管理导出（严禁混入任何个人任务或他人导出）。
+func loadAdminTaskSummaries(tx *gorm.DB, user *models.User, kindFilter string, now time.Time) ([]ConsoleTaskSummary, error) {
 	summaries := make([]ConsoleTaskSummary, 0)
-	if !canViewAdminDomainChecks(user) {
-		return summaries, nil
-	}
-	if kindFilter == "" || kindFilter == taskKindDomainCheck {
+	if canViewAdminDomainChecks(user) && (kindFilter == "" || kindFilter == taskKindDomainCheck) {
 		var runs []models.DomainCheckRun
 		if err := tx.Find(&runs).Error; err != nil {
 			return nil, err
@@ -806,10 +886,30 @@ func loadAdminTaskSummaries(tx *gorm.DB, user *models.User, kindFilter string) (
 			summaries = append(summaries, projectDomainCheckSummary(run))
 		}
 	}
+	if canViewAdminExports(user) && (kindFilter == "" || kindFilter == taskKindExport) && tx.Migrator().HasTable(&models.ExportJob{}) {
+		var exportJobs []models.ExportJob
+		if err := tx.Where("scope = ? AND initiator_id = ?", models.ExportScopeAdmin, user.ID).Find(&exportJobs).Error; err != nil {
+			return nil, err
+		}
+		for i := range exportJobs {
+			visible, err := adminExportJobVisibleInTaskCenterTx(tx, user, exportJobs[i])
+			if err != nil {
+				return nil, err
+			}
+			if !visible {
+				continue
+			}
+			authzOK, reasonCode, err := jobs.VerifyExportJobAuthzTx(tx, &exportJobs[i], false)
+			if err != nil {
+				return nil, err
+			}
+			summaries = append(summaries, projectExportTaskSummary(exportJobs[i], now, authzOK, reasonCode))
+		}
+	}
 	return summaries, nil
 }
 
-func loadAppTaskDetail(tx *gorm.DB, ownerID uint, kind string, sourceID uint) (ConsoleTaskDetail, bool, error) {
+func loadAppTaskDetail(tx *gorm.DB, ownerID uint, kind string, sourceID uint, now time.Time) (ConsoleTaskDetail, bool, error) {
 	switch kind {
 	case taskKindRemoteRefresh:
 		var job models.RemoteRefreshJob
@@ -982,54 +1082,140 @@ func loadAppTaskDetail(tx *gorm.DB, ownerID uint, kind string, sourceID uint) (C
 				Rounds: roundDTOs,
 			},
 		}, true, nil
+
+	case taskKindExport:
+		if !tx.Migrator().HasTable(&models.ExportJob{}) {
+			return ConsoleTaskDetail{}, false, nil
+		}
+		var job models.ExportJob
+		err := tx.Where("id = ? AND scope = ? AND initiator_id = ?", sourceID, models.ExportScopeApp, ownerID).First(&job).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ConsoleTaskDetail{}, false, nil
+		}
+		if err != nil {
+			return ConsoleTaskDetail{}, false, err
+		}
+		authzOK, reasonCode, err := jobs.VerifyExportJobAuthzTx(tx, &job, false)
+		if err != nil {
+			return ConsoleTaskDetail{}, false, err
+		}
+		summary := projectExportTaskSummary(job, now, authzOK, reasonCode)
+		return ConsoleTaskDetail{
+			ConsoleTaskSummary: summary,
+			Detail:             buildTaskExportDetail(job, summary),
+		}, true, nil
 	default:
 		return ConsoleTaskDetail{}, false, nil
 	}
 }
 
-func loadAdminTaskDetail(tx *gorm.DB, user *models.User, kind string, sourceID uint) (ConsoleTaskDetail, bool, error) {
-	if kind != taskKindDomainCheck || !canViewAdminDomainChecks(user) {
+func loadAdminTaskDetail(tx *gorm.DB, user *models.User, kind string, sourceID uint, now time.Time) (ConsoleTaskDetail, bool, error) {
+	switch kind {
+	case taskKindDomainCheck:
+		if !canViewAdminDomainChecks(user) {
+			return ConsoleTaskDetail{}, false, nil
+		}
+		var run models.DomainCheckRun
+		err := tx.Where("id = ?", sourceID).First(&run).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ConsoleTaskDetail{}, false, nil
+		}
+		if err != nil {
+			return ConsoleTaskDetail{}, false, err
+		}
+		var records []models.DomainCheckResultRecord
+		if err := tx.Where("run_id = ?", run.ID).Order("id DESC").Limit(50).Find(&records).Error; err != nil {
+			return ConsoleTaskDetail{}, false, err
+		}
+		recentRecords := make([]taskDomainCheckRecordDTO, 0, len(records))
+		for _, rec := range records {
+			recentRecords = append(recentRecords, taskDomainCheckRecordDTO{
+				ID:         rec.ID,
+				DomainID:   rec.DomainID,
+				Domain:     rec.Domain,
+				ExpectedMX: rec.ExpectedMX,
+				MXVerified: rec.MXVerified,
+				WildcardOK: rec.WildcardOK,
+				Status:     rec.Status,
+				DurationMS: rec.DurationMS,
+				CreatedAt:  rec.CreatedAt,
+			})
+		}
+		summary := projectDomainCheckSummary(run)
+		return ConsoleTaskDetail{
+			ConsoleTaskSummary: summary,
+			Detail: taskDomainCheckDetail{
+				Trigger:       run.Trigger,
+				Origin:        summary.Origin,
+				Total:         run.Total,
+				Checked:       run.Checked,
+				Passed:        run.Passed,
+				Failed:        run.Failed,
+				RecentRecords: recentRecords,
+			},
+		}, true, nil
+
+	case taskKindExport:
+		if !canViewAdminExports(user) || !tx.Migrator().HasTable(&models.ExportJob{}) {
+			return ConsoleTaskDetail{}, false, nil
+		}
+		var job models.ExportJob
+		err := tx.Where("id = ? AND scope = ? AND initiator_id = ?", sourceID, models.ExportScopeAdmin, user.ID).First(&job).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ConsoleTaskDetail{}, false, nil
+		}
+		if err != nil {
+			return ConsoleTaskDetail{}, false, err
+		}
+		visible, err := adminExportJobVisibleInTaskCenterTx(tx, user, job)
+		if err != nil {
+			return ConsoleTaskDetail{}, false, err
+		}
+		if !visible {
+			return ConsoleTaskDetail{}, false, nil
+		}
+		authzOK, reasonCode, err := jobs.VerifyExportJobAuthzTx(tx, &job, false)
+		if err != nil {
+			return ConsoleTaskDetail{}, false, err
+		}
+		summary := projectExportTaskSummary(job, now, authzOK, reasonCode)
+		return ConsoleTaskDetail{
+			ConsoleTaskSummary: summary,
+			Detail:             buildTaskExportDetail(job, summary),
+		}, true, nil
+
+	default:
 		return ConsoleTaskDetail{}, false, nil
 	}
-	var run models.DomainCheckRun
-	err := tx.Where("id = ?", sourceID).First(&run).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return ConsoleTaskDetail{}, false, nil
+}
+
+func adminExportJobVisibleInTaskCenterTx(tx *gorm.DB, user *models.User, job models.ExportJob) (bool, error) {
+	if user == nil || !canViewAdminExports(user) {
+		return false, nil
 	}
+	if user.IsSiteRoot() {
+		return job.InitiatorID == user.ID, nil
+	}
+	if !hasAdminDatasetExportPermission(user, job.RequiredModule) {
+		return false, nil
+	}
+	exportsGen, err := jobs.LoadPermissionRevocationGenTx(tx, user.ID, models.AdminExports)
 	if err != nil {
-		return ConsoleTaskDetail{}, false, err
+		return false, err
 	}
-	var records []models.DomainCheckResultRecord
-	if err := tx.Where("run_id = ?", run.ID).Order("id DESC").Limit(50).Find(&records).Error; err != nil {
-		return ConsoleTaskDetail{}, false, err
+	if exportsGen != job.AcceptedExportsRevocationGen {
+		return false, nil
 	}
-	recentRecords := make([]taskDomainCheckRecordDTO, 0, len(records))
-	for _, rec := range records {
-		recentRecords = append(recentRecords, taskDomainCheckRecordDTO{
-			ID:         rec.ID,
-			DomainID:   rec.DomainID,
-			Domain:     rec.Domain,
-			ExpectedMX: rec.ExpectedMX,
-			MXVerified: rec.MXVerified,
-			WildcardOK: rec.WildcardOK,
-			Status:     rec.Status,
-			DurationMS: rec.DurationMS,
-			CreatedAt:  rec.CreatedAt,
-		})
+	if job.RequiredModule != "" {
+		modGen, err := jobs.LoadPermissionRevocationGenTx(tx, user.ID, job.RequiredModule)
+		if err != nil {
+			return false, err
+		}
+		if modGen != job.AcceptedModuleRevocationGen {
+			return false, nil
+		}
 	}
-	summary := projectDomainCheckSummary(run)
-	return ConsoleTaskDetail{
-		ConsoleTaskSummary: summary,
-		Detail: taskDomainCheckDetail{
-			Trigger:       run.Trigger,
-			Origin:        summary.Origin,
-			Total:         run.Total,
-			Checked:       run.Checked,
-			Passed:        run.Passed,
-			Failed:        run.Failed,
-			RecentRecords: recentRecords,
-		},
-	}, true, nil
+	return true, nil
 }
 
 type batchTargetAggCounts struct {
@@ -1336,6 +1522,129 @@ func projectDomainCheckSummary(run models.DomainCheckRun) ConsoleTaskSummary {
 	}
 }
 
+func mapExportTaskStatus(rawStatus string) string {
+	switch strings.ToLower(strings.TrimSpace(rawStatus)) {
+	case models.ExportStatusQueued:
+		return taskStatusQueued
+	case models.ExportStatusClaimed, models.ExportStatusRunning:
+		return taskStatusRunning
+	case models.ExportStatusWaitingWorker:
+		return taskStatusWaitingWorker
+	case models.ExportStatusCompleted:
+		return taskStatusCompleted
+	case models.ExportStatusStopped:
+		return taskStatusStopped
+	case models.ExportStatusFailed, models.ExportStatusInterrupted:
+		return taskStatusFailed
+	default:
+		return taskStatusFailed
+	}
+}
+
+func projectExportTaskSummary(job models.ExportJob, now time.Time, authzOK bool, authzReason string) ConsoleTaskSummary {
+	status := mapExportTaskStatus(job.Status)
+	fileStatus, reasonCode, downloadable := projectExportEffectiveFileStatus(job, now, authzOK, authzReason)
+
+	total := max(job.RowCount, 0)
+	processed := max(job.WrittenRows, 0)
+	if total > 0 && processed > total {
+		processed = total
+	}
+	var succeeded int64
+	if status == taskStatusCompleted {
+		succeeded = total
+		if processed == 0 {
+			processed = total
+		}
+	}
+
+	revision := job.Revision
+	if revision < 1 {
+		revision = 1
+	}
+	updatedAt := job.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = job.AcceptedAt
+	}
+
+	detailPath := "/app/tasks"
+	titleLabel := job.Dataset
+	if meta, ok := lookupExportDataset(job.Dataset); ok {
+		detailPath = meta.DetailPath
+		titleLabel = meta.TitleZH
+	}
+	if job.Dataset == models.ExportResourceAppBatchResults && job.ParentResourceID != nil && *job.ParentResourceID > 0 {
+		detailPath = "/app/batch-review/" + strconv.FormatUint(uint64(*job.ParentResourceID), 10)
+	}
+
+	actions := []string{taskActionViewDetail}
+	downloadPath := ""
+	if downloadable {
+		actions = append(actions, taskActionDownload)
+		downloadPath = fmt.Sprintf("/api/%s/exports/%d/download", job.Scope, job.ID)
+	}
+
+	var expiresAt *time.Time
+	if job.ExpiresAt != nil {
+		t := job.ExpiresAt.UTC()
+		expiresAt = &t
+	}
+
+	return ConsoleTaskSummary{
+		TaskRef:           jobs.FormatExportTaskRef(job.Scope, job.ID),
+		Side:              job.Scope,
+		Kind:              taskKindExport,
+		SourceID:          job.ID,
+		Title:             fmt.Sprintf("%s导出 (%s) #%d", titleLabel, strings.ToUpper(job.Format), job.ID),
+		Origin:            taskOriginManual,
+		Status:            status,
+		SourceStatus:      job.Status,
+		Revision:          revision,
+		StopRequested:     job.StopRequested,
+		Total:             total,
+		Processed:         processed,
+		Succeeded:         succeeded,
+		Failed:            0,
+		Skipped:           0,
+		Unknown:           0,
+		ProgressPercent:   computeProgressPercent(processed, total),
+		DetailPath:        detailPath,
+		PublicReason:      reasonCode,
+		AvailableActions:  actions,
+		FileStatus:        fileStatus,
+		ExpiresAt:         expiresAt,
+		Dataset:           job.Dataset,
+		Format:            job.Format,
+		DownloadPath:      downloadPath,
+		ArtifactFilename:  job.ArtifactFilename,
+		ArtifactSizeBytes: job.ArtifactSizeBytes,
+		AcceptedAt:        job.AcceptedAt.UTC(),
+		StartedAt:         job.StartedAt,
+		FinishedAt:        job.FinishedAt,
+		UpdatedAt:         updatedAt.UTC(),
+	}
+}
+
+func buildTaskExportDetail(job models.ExportJob, summary ConsoleTaskSummary) taskExportDetail {
+	return taskExportDetail{
+		ExportID:          strconv.FormatUint(uint64(job.ID), 10),
+		Dataset:           job.Dataset,
+		Format:            job.Format,
+		ScopeMode:         job.ScopeMode,
+		RowCount:          job.RowCount,
+		WrittenRows:       job.WrittenRows,
+		FileStatus:        summary.FileStatus,
+		ArtifactFilename:  job.ArtifactFilename,
+		ArtifactSizeBytes: job.ArtifactSizeBytes,
+		RetentionHours:    job.RetentionHours,
+		ExpiresAt:         summary.ExpiresAt,
+		DownloadPath:      summary.DownloadPath,
+		Downloadable:      slices.Contains(summary.AvailableActions, taskActionDownload),
+		ReasonCode:        summary.PublicReason,
+		Resumable:         false,
+	}
+}
+
 func mapRemoteRefreshStatus(job models.RemoteRefreshJob) string {
 	switch strings.ToLower(strings.TrimSpace(job.Status)) {
 	case "pending", "queued":
@@ -1592,7 +1901,9 @@ func matchesTaskFilter(item ConsoleTaskSummary, filter taskListQueryFilter) bool
 		if strings.Contains(strings.ToLower(item.TaskRef), needle) ||
 			strings.Contains(strings.ToLower(item.Title), needle) ||
 			strings.Contains(strings.ToLower(item.Family), needle) ||
-			strings.Contains(strings.ToLower(item.Origin), needle) {
+			strings.Contains(strings.ToLower(item.Origin), needle) ||
+			strings.Contains(strings.ToLower(item.Dataset), needle) ||
+			strings.Contains(strings.ToLower(item.Format), needle) {
 			return true
 		}
 		return false

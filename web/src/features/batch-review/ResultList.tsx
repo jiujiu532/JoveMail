@@ -1,19 +1,29 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, SearchX } from 'lucide-react';
+import { toast } from 'sonner';
 import {
+  BulkActionDock,
   DEFAULT_STANDARD_PAGE_SIZE,
+  DataTable,
+  DataTableViewOptions,
   DataWorkbenchToolbar,
-  EmptyState,
-  LoadingState,
   PaginationControls,
   STANDARD_PAGE_SIZE_OPTIONS,
   SelectDropdown,
+  useWorkbenchCopy,
+  type DataTableColumn,
+  type DataTableRow,
+  type DataTableSortState,
   type DataWorkbenchStatItem,
 } from '../../components/shared';
 import { Badge, Button, Input, Panel } from '../../components/ui';
+import { useSessionUser } from '../../hooks/useSessionUser';
+import { useTableSelection } from '../../hooks/useTableSelection';
 import { useTableUrlState } from '../../hooks/useTableUrlState';
+import { useTableViewPreferences } from '../../hooks/useTableViewPreferences';
 import { getAppRouterBridge } from '../../lib/routerBridge';
+import { ExportHistoryDrawer, ExportSplitButton, useTableExport } from '../exports';
 import { appBatchTaskItemsRootKey, fetchAppBatchTaskItems } from './api';
 import { useBatchReviewCopy } from './copy';
 import type { Target, Task } from './types';
@@ -65,6 +75,25 @@ const ITEM_FILTER_VALIDATORS = {
 
 const ITEM_SORT_KEYS: readonly ItemSortKey[] = ['id', 'email', 'status'];
 
+const COLUMN_TO_SORT_KEY: Partial<Record<string, ItemSortKey>> = {
+  email: 'email',
+  status: 'status',
+};
+
+/** D02 个人批量核对结果统一导出白名单映射：严禁导出 expected、邮件正文或操作列。 */
+const BATCH_RESULT_EXPORT_COLUMN_MAP: Readonly<Record<string, string | null>> = {
+  select: null,
+  email: 'email',
+  expected: null,
+  status: 'status',
+  original_status: 'original_status',
+  problem: 'problem',
+  round_id: 'round_id',
+  corrected: 'corrected',
+  message_available: 'message_available',
+  actions: null,
+};
+
 type ResultListQueryState = {
   page: number;
   pageSize: number;
@@ -74,6 +103,7 @@ type ResultListQueryState = {
   direction: 'asc' | 'desc';
   missingSearchKeyword: boolean;
   queryScopeDegraded: boolean;
+  scopeActionsPaused: boolean;
   setPage: (next: number) => void;
   setPageSize: (next: number) => void;
   setSearch: (next: string) => void;
@@ -131,6 +161,7 @@ function UrlSyncedResultList(props: Props) {
     direction: urlState.direction,
     missingSearchKeyword: urlState.missingSearchKeyword,
     queryScopeDegraded: urlState.queryScopeDegraded,
+    scopeActionsPaused: urlState.scopeActionsPaused,
     setPage: (next) => urlState.setPage(next),
     setPageSize: (next) => urlState.setPageSize(next),
     setSearch: (next) => urlState.setSearch(next),
@@ -161,6 +192,7 @@ function LocalResultList(props: Props) {
     direction,
     missingSearchKeyword: false,
     queryScopeDegraded: false,
+    scopeActionsPaused: false,
     setPage,
     setPageSize: (next) => {
       setPageSize(next);
@@ -206,6 +238,10 @@ function ResultListContent({
 }: Props & { queryState: ResultListQueryState }) {
   const { t, common, date, status, problems } = useReviewText();
   const { copy } = useBatchReviewCopy();
+  const workbenchCopy = useWorkbenchCopy();
+  const sessionUser = useSessionUser();
+  const canExportResults =
+    sessionUser !== undefined ? Boolean(sessionUser && sessionUser.enabled) : userId > 0;
   const [resetVersion, setResetVersion] = useState(0);
 
   const itemsQuery = useQuery({
@@ -298,6 +334,331 @@ function ResultListContent({
   const totalPages = Math.max(1, itemsQuery.data?.total_pages ?? 1);
   const totalItems = itemsQuery.data?.total;
 
+  const pageItemIds = useMemo(() => items.map((row) => row.id), [items]);
+  const selectionScopeKey = [
+    `u${userId}`,
+    `task${task.id}`,
+    queryState.filters.status,
+    queryState.filters.corrected,
+    queryState.filters.round_id,
+    queryState.search.trim(),
+    queryState.sort,
+    queryState.direction,
+    queryState.page,
+    queryState.pageSize,
+  ].join('|');
+
+  const resolvedMatchingCount = useMemo(() => {
+    if (itemsQuery.isError || itemsQuery.isPlaceholderData || !itemsQuery.data) return null;
+    return itemsQuery.data.total ?? itemsQuery.data.summary?.total ?? null;
+  }, [itemsQuery.data, itemsQuery.isError, itemsQuery.isPlaceholderData]);
+
+  const handleMembersInvalidated = useCallback(
+    (clearedCount: number) => {
+      toast.info(
+        t(
+          `当前页核对结果已变化，已清空 ${clearedCount} 条勾选`,
+          `Current page results changed — cleared ${clearedCount} selected items`
+        )
+      );
+    },
+    [t]
+  );
+
+  const selection = useTableSelection<number>({
+    pageItemIds,
+    matchingCount: resolvedMatchingCount,
+    scopeKey: selectionScopeKey,
+    loading: itemsQuery.isLoading || itemsQuery.isFetching,
+    error: itemsQuery.isError,
+    isPlaceholderData: itemsQuery.isPlaceholderData,
+    scopeActionsPaused: queryState.scopeActionsPaused,
+    onMembersInvalidated: handleMembersInvalidated,
+  });
+
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = selection.somePageSelected;
+    }
+  }, [selection.somePageSelected]);
+
+  const selectionInputsDisabled =
+    items.length === 0 ||
+    itemsQuery.isLoading ||
+    itemsQuery.isFetching ||
+    itemsQuery.isPlaceholderData ||
+    itemsQuery.isError ||
+    queryState.scopeActionsPaused;
+
+  const columns = useMemo<DataTableColumn[]>(
+    () => [
+      {
+        key: 'select',
+        header: (
+          <input
+            ref={selectAllRef}
+            type="checkbox"
+            checked={selection.allPageSelected}
+            disabled={selectionInputsDisabled}
+            aria-label={
+              selection.allPageSelected
+                ? workbenchCopy.deselectCurrentPage
+                : workbenchCopy.selectCurrentPage
+            }
+            onChange={() => selection.toggleAllOnPage()}
+          />
+        ),
+        align: 'center',
+        width: '2.5rem',
+        hideable: false,
+        lockedOrder: true,
+        mobileHidden: true,
+      },
+      {
+        key: 'email',
+        header: t('目标地址', 'Address'),
+        minWidth: '12rem',
+        sortable: true,
+        mobileTitle: true,
+      },
+      {
+        key: 'expected',
+        header: t('预期值', 'Expected'),
+        minWidth: '9.5rem',
+      },
+      {
+        key: 'status',
+        header: t('状态', 'Status'),
+        width: '7.5rem',
+        sortable: true,
+        mobileBadge: true,
+      },
+      {
+        key: 'original_status',
+        header: t('原结论', 'Original'),
+        width: '7.5rem',
+      },
+      {
+        key: 'problem',
+        header: t('说明', 'Issue'),
+        minWidth: '8rem',
+      },
+      {
+        key: 'round_id',
+        header: t('轮次', 'Round'),
+        width: '5.5rem',
+      },
+      {
+        key: 'corrected',
+        header: t('更正', 'Corrected'),
+        width: '5.5rem',
+      },
+      {
+        key: 'message_available',
+        header: t('原信状态', 'Original mail'),
+        width: '7.5rem',
+      },
+      {
+        key: 'actions',
+        role: 'actions',
+        header: t('操作', 'Actions'),
+        align: 'right',
+        width: '6.5rem',
+        hideable: false,
+      },
+    ],
+    [
+      selection,
+      selectionInputsDisabled,
+      t,
+      workbenchCopy.deselectCurrentPage,
+      workbenchCopy.selectCurrentPage,
+    ]
+  );
+
+  const viewPrefs = useTableViewPreferences({
+    tableId: 'app_batch_results',
+    mode: 'workspace',
+    userId,
+    schemaVersion: 1,
+    columns,
+    defaultDensity: 'compact',
+  });
+
+  const getExportFilters = useCallback(() => {
+    const next: Record<string, unknown> = {
+      task_id: task.id,
+    };
+    if (queryState.filters.status !== 'all') next.status = queryState.filters.status;
+    if (queryState.filters.corrected !== 'all') next.corrected = queryState.filters.corrected;
+    if (queryState.filters.round_id !== 'all') {
+      const roundIdNum = Number(queryState.filters.round_id);
+      if (Number.isSafeInteger(roundIdNum) && roundIdNum > 0) {
+        next.round_id = roundIdNum;
+      }
+    }
+    if (queryState.search.trim()) next.q = queryState.search.trim();
+    return next;
+  }, [
+    queryState.filters.corrected,
+    queryState.filters.round_id,
+    queryState.filters.status,
+    queryState.search,
+    task.id,
+  ]);
+
+  const effectivePage = itemsQuery.isError ? 1 : itemsQuery.data?.page || queryState.page;
+
+  const getExportQueryMeta = useCallback(
+    () => ({
+      page: effectivePage,
+      perPage: queryState.pageSize,
+      sort: queryState.sort,
+      direction: queryState.direction,
+    }),
+    [effectivePage, queryState.direction, queryState.pageSize, queryState.sort]
+  );
+
+  const exportModel = useTableExport({
+    resource: 'app_batch_results',
+    columnOrder: viewPrefs.columnOrder,
+    hiddenColumnKeys: viewPrefs.hiddenColumnKeys,
+    columnKeyMap: BATCH_RESULT_EXPORT_COLUMN_MAP,
+    getFilters: getExportFilters,
+    getQueryMeta: getExportQueryMeta,
+    selectedIds: selection.selectedIds,
+    matchingCount: selection.matchingCount,
+    scopeActionsPaused: queryState.scopeActionsPaused,
+    canExportOverride: canExportResults,
+  });
+
+  const tableSortState = useMemo<DataTableSortState | null>(
+    () =>
+      queryState.sort === 'email' || queryState.sort === 'status'
+        ? { key: queryState.sort, direction: queryState.direction }
+        : null,
+    [queryState.direction, queryState.sort]
+  );
+
+  const rows: DataTableRow[] = items.map((row) => {
+    const pending = row.status === 'pending' && !row.round_id;
+    const canReview =
+      task.mode === 'precise' &&
+      !!row.round_id &&
+      ended.has(row.round_id) &&
+      row.status !== 'pending';
+    const rowSelected = selection.isSelected(row.id);
+
+    return {
+      key: row.id,
+      selected: rowSelected,
+      cells: [
+        <input
+          key="select"
+          type="checkbox"
+          checked={rowSelected}
+          disabled={selectionInputsDisabled}
+          aria-label={workbenchCopy.selectRow(row.email)}
+          onChange={(event) => {
+            const native = event.nativeEvent as MouseEvent;
+            selection.toggleRow(row.id, { shiftKey: Boolean(native.shiftKey) });
+          }}
+        />,
+        <strong
+          key="email"
+          className="block min-w-0 truncate font-mono text-xs font-semibold text-[var(--foreground)]"
+        >
+          {row.email}
+        </strong>,
+        editable && pending ? (
+          <Input
+            key="expected-input"
+            controlSize="sm"
+            aria-label={`${t('预期值', 'Expected value')} ${row.email}`}
+            placeholder={t('预期值（可选）', 'Expected value (optional)')}
+            value={edits[row.id] ?? row.expected ?? ''}
+            disabled={disabled}
+            onChange={(e) => onEdit(row.id, e.target.value)}
+          />
+        ) : row.expected ? (
+          <span key="expected-value" className="font-mono text-xs text-[var(--foreground)]">
+            {row.expected}
+          </span>
+        ) : (
+          <span key="expected-empty" className="text-xs text-[var(--muted)]">
+            —
+          </span>
+        ),
+        <Badge key="status" size="sm" variant={variant(row.status)}>
+          {status[row.status]}
+        </Badge>,
+        row.original_status ? (
+          <span key="original-status" className="text-xs text-[var(--muted)]">
+            {status[row.original_status]}
+          </span>
+        ) : (
+          <span key="original-status-empty" className="text-xs text-[var(--muted)]">
+            —
+          </span>
+        ),
+        row.problem ? (
+          <span key="problem" className="text-xs text-[var(--muted)]">
+            {problems[row.problem] ?? row.problem}
+          </span>
+        ) : (
+          <span key="problem-empty" className="text-xs text-[var(--muted)]">
+            —
+          </span>
+        ),
+        row.round_id ? (
+          <span key="round" className="font-mono text-xs text-[var(--muted)]">
+            #{row.round_id}
+          </span>
+        ) : (
+          <span key="round-empty" className="text-xs text-[var(--muted)]">
+            —
+          </span>
+        ),
+        row.corrected ? (
+          <Badge key="corrected" size="sm" variant="outline">
+            {t('已更正', 'Corrected')}
+          </Badge>
+        ) : (
+          <span key="corrected-empty" className="text-xs text-[var(--muted)]">
+            —
+          </span>
+        ),
+        row.message_available === false &&
+        (row.status === 'confirmed' || row.original_status === 'confirmed') ? (
+          <span key="msg-unavail" className="text-xs text-[var(--muted)]">
+            {t('原信已不可用', 'Original unavailable')}
+          </span>
+        ) : row.message_available === true ? (
+          <span key="msg-avail" className="text-xs text-[var(--muted)]">
+            {t('原信可用', 'Original available')}
+          </span>
+        ) : (
+          <span key="msg-empty" className="text-xs text-[var(--muted)]">
+            —
+          </span>
+        ),
+        canReview ? (
+          <Button
+            key="review"
+            size="sm"
+            variant="secondary"
+            disabled={disabled || !Number.isSafeInteger(row.revision) || row.revision < 1}
+            aria-label={`${t('核对', 'Review')} ${row.email}`}
+            onClick={() => onReview(row)}
+          >
+            {row.status === 'confirmed' ? t('更正', 'Correct') : t('核对', 'Review')}
+          </Button>
+        ) : null,
+      ],
+    };
+  });
+
   const actions = {
     confirm: t('人工确认', 'Confirmed'),
     replace: t('替换证据', 'Replaced evidence'),
@@ -380,6 +741,7 @@ function ResultListContent({
           }
           hasActiveFilters={hasActiveFilters}
           onReset={handleResetAll}
+          actions={<ExportSplitButton {...exportModel.toolbarButtonProps} />}
           stats={statsItems}
           statsAriaLabel={copy.itemsStatsAria}
           statsUnavailable={statsUnavailable}
@@ -416,6 +778,25 @@ function ResultListContent({
               </Button>
             </div>
           }
+          viewOptions={
+            <DataTableViewOptions
+              size="sm"
+              columns={columns}
+              hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+              onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
+              columnOrder={viewPrefs.columnOrder}
+              onMoveColumn={viewPrefs.moveColumn}
+              columnWidths={viewPrefs.columnWidths}
+              onColumnWidthChange={viewPrefs.setColumnWidth}
+              density={viewPrefs.density}
+              onDensityChange={viewPrefs.setDensity}
+              isCustomized={viewPrefs.isCustomized}
+              onResetView={viewPrefs.resetView}
+              label={common.view}
+              menuLabel={common.toggleColumns}
+              emptyLabel={common.noToggleColumns}
+            />
+          }
           onRefresh={() => void itemsQuery.refetch()}
           refreshDisabled={itemsQuery.isFetching}
         />
@@ -430,126 +811,42 @@ function ResultListContent({
             </div>
           </div>
 
-          {itemsQuery.isPending ? (
-            <LoadingState label={common.loading} />
-          ) : itemsQuery.isError ? (
-            <EmptyState
-              variant="quiet"
-              tone="error"
-              label={copy.itemsLoadError}
-              action={
-                <Button size="sm" variant="secondary" onClick={() => void itemsQuery.refetch()}>
-                  {common.retry}
+          <DataTable
+            ariaLabel={t('逐址结果', 'Results by address')}
+            density={viewPrefs.density}
+            columns={columns}
+            columnOrder={viewPrefs.columnOrder}
+            columnWidths={viewPrefs.columnWidths}
+            hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+            onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
+            hiddenLabel={common.noColumnsSelected}
+            showAllColumnsLabel={common.showAllColumns}
+            sortState={tableSortState}
+            onSortChange={(nextSort) => {
+              const mapped = COLUMN_TO_SORT_KEY[nextSort.key];
+              if (!mapped) return;
+              queryState.setSort(mapped, nextSort.direction);
+            }}
+            loading={itemsQuery.isPending}
+            refreshing={itemsQuery.isFetching && !itemsQuery.isLoading}
+            loadingLabel={common.loading}
+            error={itemsQuery.isError}
+            errorLabel={copy.itemsLoadError}
+            retryLabel={common.retry}
+            retryPending={itemsQuery.isFetching}
+            onRetry={() => void itemsQuery.refetch()}
+            emptyLabel={hasActiveFilters ? copy.itemsEmptyFiltered : copy.itemsEmptyAll}
+            emptyIcon={hasActiveFilters ? <SearchX size={18} strokeWidth={1.65} /> : undefined}
+            emptyDescription={hasActiveFilters ? copy.itemsEmptyFilteredDesc : undefined}
+            emptyAction={
+              hasActiveFilters ? (
+                <Button size="sm" variant="secondary" onClick={handleResetAll}>
+                  {common.reset}
                 </Button>
-              }
-            />
-          ) : !items.length ? (
-            <EmptyState
-              variant="quiet"
-              icon={hasActiveFilters ? <SearchX size={18} strokeWidth={1.65} /> : undefined}
-              label={hasActiveFilters ? copy.itemsEmptyFiltered : copy.itemsEmptyAll}
-              description={hasActiveFilters ? copy.itemsEmptyFilteredDesc : undefined}
-              action={
-                hasActiveFilters ? (
-                  <Button size="sm" variant="secondary" onClick={handleResetAll}>
-                    {common.reset}
-                  </Button>
-                ) : undefined
-              }
-            />
-          ) : (
-            <ul className="divide-y divide-[var(--border)]">
-              {items.map((row) => {
-                const pending = row.status === 'pending' && !row.round_id;
-                const canReview =
-                  task.mode === 'precise' &&
-                  !!row.round_id &&
-                  ended.has(row.round_id) &&
-                  row.status !== 'pending';
-                return (
-                  <li key={row.id} className="batch-result-row">
-                    <div className="grid min-w-0 gap-1.5">
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <strong className="min-w-0 truncate font-mono text-xs font-semibold text-[var(--foreground)]">
-                          {row.email}
-                        </strong>
-                        {row.round_id && (
-                          <span className="font-mono text-xs text-[var(--muted)]">
-                            {t('轮次', 'Round')} #{row.round_id}
-                          </span>
-                        )}
-                      </div>
-                      {editable && pending ? (
-                        <Input
-                          controlSize="sm"
-                          aria-label={`${t('预期值', 'Expected value')} ${row.email}`}
-                          placeholder={t('预期值（可选）', 'Expected value (optional)')}
-                          value={edits[row.id] ?? row.expected ?? ''}
-                          disabled={disabled}
-                          onChange={(e) => onEdit(row.id, e.target.value)}
-                        />
-                      ) : (
-                        row.expected && (
-                          <span className="text-xs text-[var(--muted)]">
-                            {t('预期值', 'Expected')} ·{' '}
-                            <span className="font-mono text-[var(--foreground)]">
-                              {row.expected}
-                            </span>
-                          </span>
-                        )
-                      )}
-                    </div>
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-                      <Badge size="sm" variant={variant(row.status)}>
-                        {status[row.status]}
-                      </Badge>
-                      {row.corrected && (
-                        <Badge size="sm" variant="outline">
-                          {t('已更正', 'Corrected')}
-                        </Badge>
-                      )}
-                      {row.problem && (
-                        <span className="text-[var(--muted)]">
-                          {problems[row.problem] ?? row.problem}
-                        </span>
-                      )}
-                      {row.original_status && (
-                        <span className="text-[var(--muted)]">
-                          {t('原结论', 'Original')} · {status[row.original_status]}
-                        </span>
-                      )}
-                      {row.message_available === false &&
-                        (row.status === 'confirmed' || row.original_status === 'confirmed') && (
-                          <span className="text-[var(--muted)]">
-                            {t('原信已不可用', 'Original unavailable')}
-                          </span>
-                        )}
-                      {row.message_available === true && (
-                        <span className="text-[var(--muted)]">
-                          {t('原信可用', 'Original available')}
-                        </span>
-                      )}
-                    </div>
-                    <div className="md:w-24 md:text-right">
-                      {canReview && (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={
-                            disabled || !Number.isSafeInteger(row.revision) || row.revision < 1
-                          }
-                          aria-label={`${t('核对', 'Review')} ${row.email}`}
-                          onClick={() => onReview(row)}
-                        >
-                          {row.status === 'confirmed' ? t('更正', 'Correct') : t('核对', 'Review')}
-                        </Button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+              ) : undefined
+            }
+            rows={rows}
+          />
         </Panel>
 
         <div className="domain-table-pager">
@@ -565,6 +862,28 @@ function ResultListContent({
             onRowsPerPageChange={queryState.setPageSize}
           />
         </div>
+
+        <BulkActionDock
+          count={itemsQuery.isError || itemsQuery.isPlaceholderData ? 0 : selection.selectedCount}
+          onClear={selection.clearSelection}
+          disabled={!selection.canRunSelectionAction}
+          clearDisabled={false}
+        >
+          {exportModel.canExport ? (
+            <ExportSplitButton
+              {...exportModel.dockButtonProps}
+              disabled={exportModel.dockButtonProps.disabled || !selection.canRunSelectionAction}
+            />
+          ) : (
+            <span className="text-xs text-[var(--muted)] tabular-nums">
+              {selection.matchingCount !== null
+                ? workbenchCopy.matchingSummary(selection.matchingCount)
+                : t('仅针对当前页已勾选记录', 'Current-page selection only')}
+            </span>
+          )}
+        </BulkActionDock>
+
+        <ExportHistoryDrawer {...exportModel.historyDrawerProps} />
       </section>
 
       {!!task.corrections?.length && (

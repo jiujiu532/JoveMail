@@ -26,6 +26,16 @@ const (
 	ErrorCodePreviewExpired = "PREVIEW_EXPIRED"
 	// ErrorCodeTargetScopeChanged 表示确认期间目标集合成员已变化（含同数换人），需重新预览确认。
 	ErrorCodeTargetScopeChanged = "TARGET_SCOPE_CHANGED"
+	// ErrorCodeExportEmptyResult 表示当前筛选或选择下零匹配，拒绝受理导出且不扩大范围。
+	ErrorCodeExportEmptyResult = "EXPORT_EMPTY_RESULT"
+	// ErrorCodeExportScopeChanged 表示所选导出目标不在当前页或已变化，拒绝受理。
+	ErrorCodeExportScopeChanged = "EXPORT_SCOPE_CHANGED"
+	// ErrorCodeExportScopeRevoked 表示导出目标或父对象授权已失效，整份拒绝。
+	ErrorCodeExportScopeRevoked = "EXPORT_SCOPE_REVOKED"
+	// ErrorCodeExportFileExpired 表示导出成品已过期，不可下载且不复活。
+	ErrorCodeExportFileExpired = "EXPORT_FILE_EXPIRED"
+	// ErrorCodeExportNotReady 表示导出尚未发布完成，暂不可下载。
+	ErrorCodeExportNotReady = "EXPORT_NOT_READY"
 )
 
 const consoleContractMismatchMessage = "client version mismatch, please refresh the page"

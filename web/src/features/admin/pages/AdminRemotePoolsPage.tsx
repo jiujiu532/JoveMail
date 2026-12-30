@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDownWideNarrow,
@@ -10,6 +10,7 @@ import {
 import { toast } from 'sonner';
 import type { MessageSummary, PaginatedResponse } from '../../../api';
 import {
+  BulkActionDock,
   ConfirmModal,
   DEFAULT_STANDARD_PAGE_SIZE,
   DataTable,
@@ -21,6 +22,7 @@ import {
   PaginationControls,
   STANDARD_PAGE_SIZE_OPTIONS,
   SelectDropdown,
+  useWorkbenchCopy,
   type DataTableColumn,
   type DataTableRow,
   type DataTableSortState,
@@ -28,11 +30,13 @@ import {
 } from '../../../components/shared';
 import { Button } from '../../../components/ui';
 import { useSessionUser } from '../../../hooks/useSessionUser';
+import { useTableSelection } from '../../../hooks/useTableSelection';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
 import { useTableViewPreferences } from '../../../hooks/useTableViewPreferences';
 import { runDeleteRowsEffect } from '../../../lib/feedback';
 import { useText } from '../../../locales';
 import { useAppStore } from '../../../store';
+import { ExportHistoryDrawer, ExportSplitButton, useTableExport } from '../../exports';
 import {
   deleteAdminRemoteInventoryMessage,
   listAdminRemoteInventoryMessages,
@@ -125,6 +129,19 @@ const INVENTORY_FILTER_OPTIONS = {
   inventory_status: INVENTORY_STATUS_FILTERS,
 } as const;
 
+/** A04 远程号池库存统一导出白名单映射：邮箱地址列强制映射为脱敏列 masked_address，严禁暴露原始地址与凭据字段。 */
+const INVENTORY_EXPORT_COLUMN_MAP: Readonly<Record<string, string | null>> = {
+  select: null,
+  address: 'masked_address',
+  provider: 'provider_kind',
+  status: 'inventory_status',
+  access_generation: 'access_generation',
+  assignee: null,
+  assigned: null,
+  created_at: 'created_at',
+  actions: null,
+};
+
 function defaultSortDirection(sortKey: AdminRemoteInventorySortKey): 'asc' | 'desc' {
   if (sortKey === 'email' || sortKey === 'inventory_status') return 'asc';
   return 'desc';
@@ -169,6 +186,7 @@ function RemoteInventoryWorkbench({
   embedded: boolean;
 }) {
   const text = useText();
+  const workbenchCopy = useWorkbenchCopy();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const labels = text.adminPlaceholders;
   const queryClient = useQueryClient();
@@ -292,6 +310,66 @@ function RemoteInventoryWorkbench({
     [canInventory, inventory.data, parsedPoolId]
   );
 
+  // 多选状态严格与当前查看邮件详情项 selectedId 解耦，避免勾选干扰筛删视图。
+  const pageItemIds = useMemo(() => inventoryItems.map((row) => row.id), [inventoryItems]);
+  const selectionScopeKey = [
+    accountScope,
+    urlState.page,
+    urlState.pageSize,
+    familyFilter,
+    parsedPoolId ?? 'all',
+    statusFilter,
+    urlState.search.trim(),
+    urlState.createdFrom,
+    urlState.createdBefore,
+    sortKey,
+    urlState.direction,
+  ].join('|');
+
+  const resolvedMatchingCount = useMemo(() => {
+    if (!canInventory || inventory.isError || inventory.isPlaceholderData || !inventory.data) {
+      return null;
+    }
+    return inventory.data.summary?.total ?? inventory.data.total ?? null;
+  }, [canInventory, inventory.data, inventory.isError, inventory.isPlaceholderData]);
+
+  const handleMembersInvalidated = useCallback(
+    (clearedCount: number) => {
+      toast.info(
+        isZh
+          ? `当前页库存记录已变化，已清空 ${clearedCount} 条勾选`
+          : `Current page inventory changed — cleared ${clearedCount} selected items`
+      );
+    },
+    [isZh]
+  );
+
+  const selection = useTableSelection<number>({
+    pageItemIds,
+    matchingCount: resolvedMatchingCount,
+    scopeKey: selectionScopeKey,
+    loading: inventory.isLoading || inventory.isFetching,
+    error: inventory.isError,
+    isPlaceholderData: inventory.isPlaceholderData,
+    scopeActionsPaused: urlState.scopeActionsPaused,
+    onMembersInvalidated: handleMembersInvalidated,
+  });
+
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = selection.somePageSelected;
+    }
+  }, [selection.somePageSelected]);
+
+  const selectionInputsDisabled =
+    inventoryItems.length === 0 ||
+    inventory.isLoading ||
+    inventory.isFetching ||
+    inventory.isPlaceholderData ||
+    inventory.isError ||
+    urlState.scopeActionsPaused;
+
   const selected = inventoryItems.find((row) => row.id === selectedId) ?? null;
 
   useEffect(() => {
@@ -394,6 +472,28 @@ function RemoteInventoryWorkbench({
   const columns = useMemo<DataTableColumn[]>(
     () => [
       {
+        key: 'select',
+        header: (
+          <input
+            ref={selectAllRef}
+            type="checkbox"
+            checked={selection.allPageSelected}
+            disabled={selectionInputsDisabled}
+            aria-label={
+              selection.allPageSelected
+                ? workbenchCopy.deselectCurrentPage
+                : workbenchCopy.selectCurrentPage
+            }
+            onChange={() => selection.toggleAllOnPage()}
+          />
+        ),
+        align: 'center',
+        width: '2.5rem',
+        hideable: false,
+        lockedOrder: true,
+        mobileHidden: true,
+      },
+      {
         key: 'address',
         header: labels.colAddress,
         minWidth: '14rem',
@@ -434,7 +534,14 @@ function RemoteInventoryWorkbench({
         hideable: false,
       },
     ],
-    [isZh, labels]
+    [
+      isZh,
+      labels,
+      selection,
+      selectionInputsDisabled,
+      workbenchCopy.deselectCurrentPage,
+      workbenchCopy.selectCurrentPage,
+    ]
   );
 
   const viewPrefs = useTableViewPreferences({
@@ -444,6 +551,48 @@ function RemoteInventoryWorkbench({
     schemaVersion: 1,
     columns,
     defaultDensity: 'compact',
+  });
+
+  const getExportFilters = useCallback(() => {
+    const next: Record<string, unknown> = {};
+    if (familyFilter !== 'all') next.family = familyFilter;
+    if (parsedPoolId !== undefined) next.pool_id = parsedPoolId;
+    if (statusFilter !== 'all') next.inventory_status = statusFilter;
+    if (urlState.createdFrom) next.created_from = urlState.createdFrom;
+    if (urlState.createdBefore) next.created_before = urlState.createdBefore;
+    if (urlState.search.trim()) next.q = urlState.search.trim();
+    return next;
+  }, [
+    familyFilter,
+    parsedPoolId,
+    statusFilter,
+    urlState.createdBefore,
+    urlState.createdFrom,
+    urlState.search,
+  ]);
+
+  const effectivePage = inventory.isError ? 1 : inventory.data?.page || urlState.page;
+
+  const getExportQueryMeta = useCallback(
+    () => ({
+      page: effectivePage,
+      perPage: urlState.pageSize,
+      sort: sortKey,
+      direction: urlState.direction,
+    }),
+    [effectivePage, sortKey, urlState.direction, urlState.pageSize]
+  );
+
+  const exportModel = useTableExport({
+    resource: 'admin_remote_inventory',
+    columnOrder: viewPrefs.columnOrder,
+    hiddenColumnKeys: viewPrefs.hiddenColumnKeys,
+    columnKeyMap: INVENTORY_EXPORT_COLUMN_MAP,
+    getFilters: getExportFilters,
+    getQueryMeta: getExportQueryMeta,
+    selectedIds: selection.selectedIds,
+    matchingCount: selection.matchingCount,
+    scopeActionsPaused: urlState.scopeActionsPaused,
   });
 
   const tableSortState = useMemo<DataTableSortState>(
@@ -495,58 +644,73 @@ function RemoteInventoryWorkbench({
     [isZh, labels, statsUnavailable, summary]
   );
 
-  const rows: DataTableRow[] = inventoryItems.map((row) => ({
-    key: row.id,
-    selected: selectedId === row.id,
-    cells: [
-      {
-        content: (
-          <button
-            type="button"
-            className="min-w-0 text-left"
-            onClick={() => setSelectedId(row.id)}
-          >
-            <b className="block truncate">{row.address}</b>
-            <small className="block truncate text-[var(--muted)]">
-              {isZh ? '号池' : 'Pool'} #{row.pool_id}
-              {row.display_name ? ` · ${row.display_name}` : ''}
-            </small>
-          </button>
+  const rows: DataTableRow[] = inventoryItems.map((row) => {
+    const rowChecked = selection.isSelected(row.id);
+    return {
+      key: row.id,
+      selected: selectedId === row.id || rowChecked,
+      cells: [
+        <input
+          key="select"
+          type="checkbox"
+          checked={rowChecked}
+          disabled={selectionInputsDisabled}
+          aria-label={workbenchCopy.selectRow(row.address)}
+          onClick={(event) => event.stopPropagation()}
+          onChange={(event) => {
+            const native = event.nativeEvent as MouseEvent;
+            selection.toggleRow(row.id, { shiftKey: Boolean(native.shiftKey) });
+          }}
+        />,
+        {
+          content: (
+            <button
+              type="button"
+              className="min-w-0 text-left"
+              onClick={() => setSelectedId(row.id)}
+            >
+              <b className="block truncate">{row.address}</b>
+              <small className="block truncate text-[var(--muted)]">
+                {isZh ? '号池' : 'Pool'} #{row.pool_id}
+                {row.display_name ? ` · ${row.display_name}` : ''}
+              </small>
+            </button>
+          ),
+        },
+        canDeleteProvider(row.provider_kind) ? labels.providerGraph : labels.providerImap,
+        <InventoryStatus key="status" row={row} />,
+        <span
+          key="generation"
+          className="mail-inline-chip tabular-nums"
+          data-access-generation={row.access_generation}
+        >
+          {isZh ? `第 ${row.access_generation} 代` : `Gen ${row.access_generation}`}
+        </span>,
+        isLeased(row) ? `${labels.leased} #${row.assignee_user_id}` : '—',
+        row.assigned_at ? (
+          <div key="assigned" className="text-xs tabular-nums">
+            <div>{new Date(row.assigned_at).toLocaleString()}</div>
+            {row.expires_at ? (
+              <div>
+                {isZh ? '至' : 'Until'} {new Date(row.expires_at).toLocaleString()}
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          '—'
         ),
-      },
-      canDeleteProvider(row.provider_kind) ? labels.providerGraph : labels.providerImap,
-      <InventoryStatus key="status" row={row} />,
-      <span
-        key="generation"
-        className="mail-inline-chip tabular-nums"
-        data-access-generation={row.access_generation}
-      >
-        {isZh ? `第 ${row.access_generation} 代` : `Gen ${row.access_generation}`}
-      </span>,
-      isLeased(row) ? `${labels.leased} #${row.assignee_user_id}` : '—',
-      row.assigned_at ? (
-        <div key="assigned" className="text-xs tabular-nums">
-          <div>{new Date(row.assigned_at).toLocaleString()}</div>
-          {row.expires_at ? (
-            <div>
-              {isZh ? '至' : 'Until'} {new Date(row.expires_at).toLocaleString()}
-            </div>
-          ) : null}
-        </div>
-      ) : (
-        '—'
-      ),
-      <span key="created_at" className="text-xs tabular-nums text-[var(--muted)]">
-        {row.created_at ? new Date(row.created_at).toLocaleString() : '—'}
-      </span>,
-      <InventoryActions
-        key="actions"
-        row={row}
-        disabled={inventory.isFetching || Boolean(pendingAction)}
-        onChange={setPendingAction}
-      />,
-    ],
-  }));
+        <span key="created_at" className="text-xs tabular-nums text-[var(--muted)]">
+          {row.created_at ? new Date(row.created_at).toLocaleString() : '—'}
+        </span>,
+        <InventoryActions
+          key="actions"
+          row={row}
+          disabled={inventory.isFetching || Boolean(pendingAction)}
+          onChange={setPendingAction}
+        />,
+      ],
+    };
+  });
 
   const hasActiveFilter =
     familyFilter !== 'all' ||
@@ -679,6 +843,7 @@ function RemoteInventoryWorkbench({
                 #{activePool.id} · {activePool.name}
               </span>
             ) : null}
+            <ExportSplitButton {...exportModel.toolbarButtonProps} />
             <Button
               size="sm"
               variant="secondary"
@@ -823,7 +988,7 @@ function RemoteInventoryWorkbench({
 
       <div className="console-list-pager-bar">
         <PaginationControls
-          page={inventory.isError ? 1 : inventory.data?.page || urlState.page}
+          page={effectivePage}
           totalPages={inventory.isError ? 1 : Math.max(1, inventory.data?.total_pages || 1)}
           totalItems={inventory.isError ? undefined : inventory.data?.total}
           disabled={inventory.isError}
@@ -844,6 +1009,28 @@ function RemoteInventoryWorkbench({
           }}
         />
       </div>
+
+      <BulkActionDock
+        count={inventory.isError || inventory.isPlaceholderData ? 0 : selection.selectedCount}
+        onClear={selection.clearSelection}
+        disabled={!selection.canRunSelectionAction}
+        clearDisabled={false}
+      >
+        {exportModel.canExport ? (
+          <ExportSplitButton
+            {...exportModel.dockButtonProps}
+            disabled={exportModel.dockButtonProps.disabled || !selection.canRunSelectionAction}
+          />
+        ) : (
+          <span className="text-xs text-[var(--muted)] tabular-nums">
+            {selection.matchingCount !== null
+              ? workbenchCopy.matchingSummary(selection.matchingCount)
+              : isZh
+                ? '仅针对当前页已勾选记录'
+                : 'Current-page selection only'}
+          </span>
+        )}
+      </BulkActionDock>
 
       {selected ? (
         <section className="panel admin-table-panel" ref={messagesSectionRef}>
@@ -959,6 +1146,8 @@ function RemoteInventoryWorkbench({
           });
         }}
       />
+
+      <ExportHistoryDrawer {...exportModel.historyDrawerProps} />
     </div>
   ) : null;
 

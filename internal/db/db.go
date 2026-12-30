@@ -301,6 +301,10 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.FeedbackMessage{},
 		&models.SiteCalendar{},
 		&models.CalendarJobRun{},
+		&models.UserPermissionRevocation{},
+		&models.ExportJob{},
+		&models.ExportJobScopeTarget{},
+		&models.ExportObject{},
 	); err != nil {
 		return err
 	}
@@ -320,6 +324,9 @@ func AutoMigrate(db *gorm.DB) error {
 		return err
 	}
 	if err := EnsureTaskCenterAndRefreshRecoverySchema(db); err != nil {
+		return err
+	}
+	if err := EnsureExportSchema(db); err != nil {
 		return err
 	}
 	if err := EnsureDNSChangeSetContextSchema(db); err != nil {
@@ -413,6 +420,40 @@ func EnsureTaskCenterAndRefreshRecoverySchema(db *gorm.DB) error {
 	if session.Migrator().HasTable(&models.BatchTask{}) {
 		if err := session.Exec(`CREATE INDEX IF NOT EXISTS idx_batch_tasks_owner_created_id ON batch_tasks (owner_id, created_at DESC, id DESC)`).Error; err != nil {
 			return fmt.Errorf("ensure batch_tasks task index: %w", err)
+		}
+	}
+	return nil
+}
+
+// EnsureExportSchema 在 AutoMigrate 之后幂等确保 T16 快照导出与分模块撤权代次相关索引存在，
+// 兼容 SQLite 与 PostgreSQL 16 双库、全新空库、存量升级库与双次 AutoMigrate。
+func EnsureExportSchema(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	session := db.Session(&gorm.Session{NewDB: true})
+	if session.Migrator().HasTable(&models.ExportJob{}) {
+		for _, stmt := range []string{
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_export_jobs_scope_initiator_req ON export_jobs (scope, initiator_id, request_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_export_jobs_scope_initiator_accepted_id ON export_jobs (scope, initiator_id, accepted_at DESC, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_export_jobs_scope_initiator_module_status ON export_jobs (scope, initiator_id, required_module, status)`,
+			`CREATE INDEX IF NOT EXISTS idx_export_jobs_queue ON export_jobs (status, stop_requested, available_at, id)`,
+			`CREATE INDEX IF NOT EXISTS idx_export_jobs_lease ON export_jobs (status, lease_expires_at)`,
+			`CREATE INDEX IF NOT EXISTS idx_export_jobs_file_expires ON export_jobs (file_status, expires_at)`,
+		} {
+			if err := session.Exec(stmt).Error; err != nil {
+				return fmt.Errorf("ensure export_jobs index: %w", err)
+			}
+		}
+	}
+	if session.Migrator().HasTable(&models.ExportObject{}) {
+		for _, stmt := range []string{
+			`CREATE INDEX IF NOT EXISTS idx_export_objects_state_delete_after ON export_objects (state, delete_after)`,
+			`CREATE INDEX IF NOT EXISTS idx_export_objects_job_purpose ON export_objects (job_id, purpose)`,
+		} {
+			if err := session.Exec(stmt).Error; err != nil {
+				return fmt.Errorf("ensure export_objects index: %w", err)
+			}
 		}
 	}
 	return nil

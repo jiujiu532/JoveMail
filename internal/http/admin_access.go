@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"jovemail/internal/billing"
+	"jovemail/internal/jobs"
 	"jovemail/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -62,8 +63,12 @@ func canManageRoute(user *models.User, method, routePath string) bool {
 	if contract.AdminRootOnly {
 		return false
 	}
+	// exports 属于附属能力，必须伴随至少一项业务管理权限才能进入任何管理面路由。
+	if !models.HasBusinessAdminPermission(user.AdminPermissions) {
+		return false
+	}
 	if contract.AdminAnyBusinessPerm {
-		return models.HasBusinessAdminPermission(user.AdminPermissions)
+		return true
 	}
 	if contract.AdminPermission == "" {
 		return false
@@ -162,6 +167,24 @@ func applyUserAuthorization(tx *gorm.DB, targetID uint, nextRole string, nextPer
 	}
 	if result.RowsAffected != 1 {
 		return models.User{}, errAuthzRevisionConflict
+	}
+	// 同事务递增被撤销权限的撤权代次并停止受影响的管理导出（严格遵守 users -> revocations -> export_jobs -> export_objects 锁顺序）。
+	if current.Role == models.UserRoleAdmin {
+		var removedPerms []string
+		if nextRole == models.UserRoleUser {
+			removedPerms = append(removedPerms, current.AdminPermissions...)
+		} else {
+			for _, perm := range current.AdminPermissions {
+				if !slices.Contains(nextPermissions, perm) {
+					removedPerms = append(removedPerms, perm)
+				}
+			}
+		}
+		if len(removedPerms) > 0 {
+			if _, revokeErr := jobs.RevokeAdminExportsForRemovedPermsTx(tx, current.ID, removedPerms, time.Now().UTC()); revokeErr != nil {
+				return models.User{}, revokeErr
+			}
+		}
 	}
 	var updated models.User
 	if err := tx.First(&updated, "id = ?", current.ID).Error; err != nil {

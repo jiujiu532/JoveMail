@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDownWideNarrow,
@@ -31,9 +31,12 @@ import { queryKeys } from '../lib/queryKeys';
 import { useAppStore } from '../store';
 import { boolBadge, formatAPIKeyExpiry, relativeTime } from '../lib/display';
 import { displayName, displaySubtitle } from '../lib/userDisplay';
+import { useSessionUser } from '../hooks/useSessionUser';
+import { useTableSelection } from '../hooks/useTableSelection';
 import { useTableUrlState } from '../hooks/useTableUrlState';
 import { useTableViewPreferences } from '../hooks/useTableViewPreferences';
 import {
+  BulkActionDock,
   ConfirmModal,
   DEFAULT_STANDARD_PAGE_SIZE,
   DataTable,
@@ -46,6 +49,7 @@ import {
   QuotaThermometer,
   STANDARD_PAGE_SIZE_OPTIONS,
   SelectDropdown,
+  useWorkbenchCopy,
 } from '../components/shared';
 import type {
   DataTableColumn,
@@ -54,7 +58,8 @@ import type {
 } from '../components/shared';
 import { AdminPermissionsDialog } from '../features/admin/components/AdminPermissionsDialog';
 import { UserEntitlementsDialog } from '../features/admin/components/UserEntitlementsDialog';
-import { isSiteRoot } from '../features/admin/permissions';
+import { canExportAdminResource, isSiteRoot } from '../features/admin/permissions';
+import { ExportHistoryDrawer, ExportSplitButton, useTableExport } from '../features/exports';
 import { CreateUserDialog } from './CreateUserDialog';
 import { EditUserDialog } from './EditUserDialog';
 import { type UserForm, buildCreatePayload, buildUpdatePayload } from './userFormHelpers';
@@ -123,6 +128,21 @@ const USER_FILTER_VALIDATORS = {
   plan_id: isValidPlanFilterValue,
 } as const;
 
+/** A12 用户管理统一导出白名单映射：仅允许登记基础安全列，严禁映射密码、管理权限、配额密钥或操作列。 */
+const USER_EXPORT_COLUMN_MAP: Readonly<Record<string, string | null>> = {
+  select: null,
+  expand: null,
+  email: 'email',
+  role: 'role',
+  plan: 'effective_plan_name',
+  enabled: 'enabled',
+  'today-usage': null,
+  'total-usage': null,
+  'last-used': null,
+  created: 'created_at',
+  actions: null,
+};
+
 type AdminUsersResponse = PaginatedResponse<User> & {
   plan_options: Pick<PlanDTO, 'id' | 'code' | 'name'>[];
   summary?: AdminUsersSummary;
@@ -131,7 +151,11 @@ type AdminUsersResponse = PaginatedResponse<User> & {
 export function UsersPage({ currentUser }: { currentUser: User }) {
   const queryClient = useQueryClient();
   const text = useText();
+  const workbenchCopy = useWorkbenchCopy();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
+  const sessionUser = useSessionUser();
+  const effectiveActor = sessionUser !== undefined ? sessionUser : currentUser;
+  const canExportUsers = canExportAdminResource(effectiveActor, 'users');
   const root = isSiteRoot(currentUser);
   const [grantTarget, setGrantTarget] = useState<User | null>(null);
   const [entitlementsTarget, setEntitlementsTarget] = useState<User | null>(null);
@@ -270,6 +294,63 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
     planOptions.push({ value: planFilter, label: `#${planFilter}` });
   }
   const visibleUsers = useMemo(() => userPage?.items ?? [], [userPage?.items]);
+  const pageItemIds = useMemo(() => visibleUsers.map((item) => item.id), [visibleUsers]);
+  const selectionScopeKey = [
+    `u${currentUser.id}`,
+    root ? 'root' : 'admin',
+    page,
+    pageSize,
+    search.trim(),
+    roleFilter,
+    statusFilter,
+    planFilter,
+    urlState.createdFrom,
+    urlState.createdBefore,
+    sortKey,
+    urlState.direction,
+  ].join('|');
+
+  const resolvedMatchingCount = useMemo(() => {
+    if (users.isError || users.isPlaceholderData || !userPage) return null;
+    return userPage.total ?? userPage.summary?.total ?? null;
+  }, [userPage, users.isError, users.isPlaceholderData]);
+
+  const handleMembersInvalidated = useCallback(
+    (clearedCount: number) => {
+      toast.info(
+        isZh
+          ? `当前页用户列表已变化，已清空 ${clearedCount} 条勾选`
+          : `Current page users changed — cleared ${clearedCount} selected items`
+      );
+    },
+    [isZh]
+  );
+
+  const selection = useTableSelection<number>({
+    pageItemIds,
+    matchingCount: resolvedMatchingCount,
+    scopeKey: selectionScopeKey,
+    loading: users.isLoading || users.isFetching,
+    error: users.isError,
+    isPlaceholderData: users.isPlaceholderData,
+    scopeActionsPaused,
+    onMembersInvalidated: handleMembersInvalidated,
+  });
+
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = selection.somePageSelected;
+    }
+  }, [selection.somePageSelected]);
+
+  const selectionInputsDisabled =
+    visibleUsers.length === 0 ||
+    users.isLoading ||
+    users.isFetching ||
+    users.isPlaceholderData ||
+    users.isError ||
+    scopeActionsPaused;
   const latestGrantTarget = useMemo(() => {
     if (!grantTarget) return null;
     return visibleUsers.find((item) => item.id === grantTarget.id) ?? grantTarget;
@@ -306,6 +387,28 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
 
   const userColumns = useMemo<DataTableColumn[]>(
     () => [
+      {
+        key: 'select',
+        header: (
+          <input
+            ref={selectAllRef}
+            type="checkbox"
+            checked={selection.allPageSelected}
+            disabled={selectionInputsDisabled}
+            aria-label={
+              selection.allPageSelected
+                ? workbenchCopy.deselectCurrentPage
+                : workbenchCopy.selectCurrentPage
+            }
+            onChange={() => selection.toggleAllOnPage()}
+          />
+        ),
+        align: 'center',
+        width: '2.5rem',
+        hideable: false,
+        lockedOrder: true,
+        mobileHidden: true,
+      },
       {
         key: 'expand',
         header: <span className="sr-only">{text.users.apiKeysTitle}</span>,
@@ -364,7 +467,13 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
         hideable: false,
       },
     ],
-    [text]
+    [
+      selection,
+      selectionInputsDisabled,
+      text,
+      workbenchCopy.deselectCurrentPage,
+      workbenchCopy.selectCurrentPage,
+    ]
   );
 
   const viewPrefs = useTableViewPreferences({
@@ -374,6 +483,50 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
     schemaVersion: 1,
     columns: userColumns,
     defaultDensity: 'default',
+  });
+
+  const getExportFilters = useCallback(() => {
+    const next: Record<string, unknown> = {};
+    const term = search.trim();
+    if (term) next.q = term;
+    if (roleFilter !== 'all') next.role = roleFilter;
+    if (statusFilter !== 'all') next.status = statusFilter;
+    if (planFilter !== 'all') next.plan_id = planFilter;
+    if (urlState.createdFrom) next.created_from = urlState.createdFrom;
+    if (urlState.createdBefore) next.created_before = urlState.createdBefore;
+    return next;
+  }, [
+    planFilter,
+    roleFilter,
+    search,
+    statusFilter,
+    urlState.createdBefore,
+    urlState.createdFrom,
+  ]);
+
+  const effectivePage = users.isError ? 1 : userPage?.page || page;
+
+  const getExportQueryMeta = useCallback(
+    () => ({
+      page: effectivePage,
+      perPage: pageSize,
+      sort: sortKey,
+      direction: urlState.direction,
+    }),
+    [effectivePage, pageSize, sortKey, urlState.direction]
+  );
+
+  const exportModel = useTableExport({
+    resource: 'admin_users',
+    columnOrder: viewPrefs.columnOrder,
+    hiddenColumnKeys: viewPrefs.hiddenColumnKeys,
+    columnKeyMap: USER_EXPORT_COLUMN_MAP,
+    getFilters: getExportFilters,
+    getQueryMeta: getExportQueryMeta,
+    selectedIds: selection.selectedIds,
+    matchingCount: selection.matchingCount,
+    scopeActionsPaused,
+    canExportOverride: canExportUsers,
   });
 
   const summary = userPage?.summary;
@@ -496,7 +649,6 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
   };
 
   const isNonDefaultSort = sortKey !== 'created_at' || urlState.direction !== 'desc';
-  const effectivePage = users.isError ? 1 : userPage?.page || page;
   const effectiveTotalPages = users.isError ? 1 : Math.max(1, userPage?.total_pages || 1);
   const effectiveTotalItems = users.isError ? undefined : summary?.total ?? userPage?.total;
 
@@ -586,6 +738,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
             hasActiveFilters={hasActiveUserQuery}
             onReset={handleResetAll}
             resetLabel={text.common.reset}
+            actions={<ExportSplitButton {...exportModel.toolbarButtonProps} />}
             primaryAction={
               root ? (
                 <button
@@ -742,6 +895,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
             columns={userColumns}
             rows={visibleUsers.flatMap((user) => {
               const expanded = root && expandedUserIds.includes(user.id);
+              const rowChecked = selection.isSelected(user.id);
               const protectedAccount =
                 user.id === currentUser.id || user.is_root || (!root && user.role === 'admin');
               const toggleLabel = expanded ? text.users.collapseApiKeys : text.users.expandApiKeys;
@@ -749,9 +903,20 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
               const userSubtitle = displaySubtitle(user);
               const userRow = {
                 key: user.id,
-                selected: expanded,
+                selected: expanded || rowChecked,
                 className: expanded ? 'users-row-expanded' : undefined,
                 cells: [
+                  <input
+                    key="select"
+                    type="checkbox"
+                    checked={rowChecked}
+                    disabled={selectionInputsDisabled}
+                    aria-label={workbenchCopy.selectRow(user.email)}
+                    onChange={(event) => {
+                      const native = event.nativeEvent as MouseEvent;
+                      selection.toggleRow(user.id, { shiftKey: Boolean(native.shiftKey) });
+                    }}
+                  />,
                   root && (
                     <button
                       type="button"
@@ -891,6 +1056,27 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
             rowsPerPageLabel={text.common.rowsPerPage}
             disabled={users.isError}
           />
+          <BulkActionDock
+            count={users.isError || users.isPlaceholderData ? 0 : selection.selectedCount}
+            onClear={selection.clearSelection}
+            disabled={!selection.canRunSelectionAction}
+            clearDisabled={false}
+          >
+            {exportModel.canExport ? (
+              <ExportSplitButton
+                {...exportModel.dockButtonProps}
+                disabled={exportModel.dockButtonProps.disabled || !selection.canRunSelectionAction}
+              />
+            ) : (
+              <span className="text-xs text-[var(--muted)] tabular-nums">
+                {selection.matchingCount !== null
+                  ? workbenchCopy.matchingSummary(selection.matchingCount)
+                  : isZh
+                    ? '仅针对当前页已勾选记录'
+                    : 'Current-page selection only'}
+              </span>
+            )}
+          </BulkActionDock>
         </section>
       </div>
 
@@ -1016,6 +1202,8 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
           }}
         />
       )}
+
+      <ExportHistoryDrawer {...exportModel.historyDrawerProps} />
     </>
   );
 }

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, ScrollText, SearchX } from 'lucide-react';
+import { toast } from 'sonner';
 import { api } from '../../../api';
 import type { AuditLog, AuditLogPage } from '../../../types';
 import { relativeTime } from '../../../lib/display';
@@ -8,9 +9,11 @@ import { currentText, useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useAppStore } from '../../../store';
 import { useSessionUser } from '../../../hooks/useSessionUser';
+import { useTableSelection } from '../../../hooks/useTableSelection';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
 import { useTableViewPreferences } from '../../../hooks/useTableViewPreferences';
 import {
+  BulkActionDock,
   DEFAULT_STANDARD_PAGE_SIZE,
   DataTable,
   DataTableViewOptions,
@@ -20,12 +23,14 @@ import {
   PaginationControls,
   STANDARD_PAGE_SIZE_OPTIONS,
   SelectDropdown,
+  useWorkbenchCopy,
 } from '../../../components/shared';
 import type {
   DataTableColumn,
   DataTableSortState,
   DataWorkbenchStatItem,
 } from '../../../components/shared';
+import { ExportHistoryDrawer, ExportSplitButton, useTableExport } from '../../exports';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import '../../../styles/automation.css';
 import '../../../styles/data-workspace.css';
@@ -148,6 +153,18 @@ const COLUMN_KEY_TO_SORT_KEY: Record<string, AuditSortKey> = {
   event: 'action',
 };
 
+/** A24 审计日志统一导出白名单映射：metadata 载荷列与详情展开列一律映射为 null，绝不可进入导出列请求。 */
+const AUDIT_EXPORT_COLUMN_MAP: Readonly<Record<string, string | null>> = {
+  select: null,
+  'created-at': 'created_at',
+  event: 'action',
+  severity: 'severity',
+  actor: 'actor',
+  target: 'target',
+  metadata: null,
+  actions: null,
+};
+
 export function AdminAuditPage() {
   const text = useText();
   return (
@@ -159,6 +176,7 @@ export function AdminAuditPage() {
 
 export function AdminAuditLog() {
   const text = useText();
+  const workbenchCopy = useWorkbenchCopy();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const sessionUser = useSessionUser();
   const accountScope = sessionUser?.id != null ? `u${sessionUser.id}` : 'anon';
@@ -199,6 +217,7 @@ export function AdminAuditLog() {
     setFilter: setAuditFilter,
     missingSearchKeyword: auditMissingSearchKeyword,
     queryScopeDegraded: auditQueryScopeDegraded,
+    scopeActionsPaused: auditScopeActionsPaused,
     confirmBroadenedScope: confirmAuditBroadenedScope,
   } = urlState;
 
@@ -273,8 +292,89 @@ export function AdminAuditLog() {
     }
   }, [auditLogs.data, auditLogs.isError, auditLogs.isFetching, auditPage, urlState]);
 
+  const auditItems = useMemo(() => auditLogs.data?.items ?? [], [auditLogs.data?.items]);
+  const pageItemIds = useMemo(() => auditItems.map((item) => item.id), [auditItems]);
+  const selectionScopeKey = [
+    accountScope,
+    auditFilters.category,
+    auditFilters.severity,
+    auditFilters.action,
+    auditFilters.targetType,
+    auditSearch.trim(),
+    auditPage,
+    auditPerPage,
+    urlState.createdFrom,
+    urlState.createdBefore,
+    sortKey,
+    urlState.direction,
+  ].join('|');
+
+  const resolvedMatchingCount = useMemo(() => {
+    if (auditLogs.isError || auditLogs.isPlaceholderData || !auditLogs.data) return null;
+    return auditLogs.data.total ?? auditLogs.data.summary?.total ?? null;
+  }, [auditLogs.data, auditLogs.isError, auditLogs.isPlaceholderData]);
+
+  const handleMembersInvalidated = useCallback(
+    (clearedCount: number) => {
+      toast.info(
+        isZh
+          ? `当前页审计日志已变化，已清空 ${clearedCount} 条勾选`
+          : `Current page audit logs changed — cleared ${clearedCount} selected items`
+      );
+    },
+    [isZh]
+  );
+
+  const selection = useTableSelection<number>({
+    pageItemIds,
+    matchingCount: resolvedMatchingCount,
+    scopeKey: selectionScopeKey,
+    loading: auditLogs.isLoading || auditLogs.isFetching,
+    error: auditLogs.isError,
+    isPlaceholderData: auditLogs.isPlaceholderData,
+    scopeActionsPaused: auditScopeActionsPaused,
+    onMembersInvalidated: handleMembersInvalidated,
+  });
+
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = selection.somePageSelected;
+    }
+  }, [selection.somePageSelected]);
+
+  const selectionInputsDisabled =
+    auditItems.length === 0 ||
+    auditLogs.isLoading ||
+    auditLogs.isFetching ||
+    auditLogs.isPlaceholderData ||
+    auditLogs.isError ||
+    auditScopeActionsPaused;
+
   const columns = useMemo<DataTableColumn[]>(
     () => [
+      {
+        key: 'select',
+        header: (
+          <input
+            ref={selectAllRef}
+            type="checkbox"
+            checked={selection.allPageSelected}
+            disabled={selectionInputsDisabled}
+            aria-label={
+              selection.allPageSelected
+                ? workbenchCopy.deselectCurrentPage
+                : workbenchCopy.selectCurrentPage
+            }
+            onChange={() => selection.toggleAllOnPage()}
+          />
+        ),
+        align: 'center',
+        width: '2.5rem',
+        hideable: false,
+        lockedOrder: true,
+        mobileHidden: true,
+      },
       {
         key: 'created-at',
         header: text.admin.auditLogs.colTime,
@@ -306,7 +406,13 @@ export function AdminAuditLog() {
         mobilePriority: 2,
       },
     ],
-    [text]
+    [
+      selection,
+      selectionInputsDisabled,
+      text,
+      workbenchCopy.deselectCurrentPage,
+      workbenchCopy.selectCurrentPage,
+    ]
   );
 
   const viewPrefs = useTableViewPreferences({
@@ -318,7 +424,50 @@ export function AdminAuditLog() {
     defaultDensity: 'default',
   });
 
-  const auditItems = auditLogs.data?.items || [];
+  const getExportFilters = useCallback(() => {
+    const next: Record<string, unknown> = {};
+    if (auditFilters.category !== 'all') next.category = auditFilters.category;
+    if (auditFilters.severity !== 'all') next.severity = auditFilters.severity;
+    if (auditFilters.action !== 'all') next.action = auditFilters.action;
+    if (auditFilters.targetType !== 'all') next.target_type = auditFilters.targetType;
+    if (auditSearch.trim()) next.q = auditSearch.trim();
+    if (urlState.createdFrom) next.created_from = urlState.createdFrom;
+    if (urlState.createdBefore) next.created_before = urlState.createdBefore;
+    return next;
+  }, [
+    auditFilters.action,
+    auditFilters.category,
+    auditFilters.severity,
+    auditFilters.targetType,
+    auditSearch,
+    urlState.createdBefore,
+    urlState.createdFrom,
+  ]);
+
+  const effectivePage = auditLogs.isError ? 1 : auditLogs.data?.page || auditPage;
+
+  const getExportQueryMeta = useCallback(
+    () => ({
+      page: effectivePage,
+      perPage: auditPerPage,
+      sort: sortKey,
+      direction: urlState.direction,
+    }),
+    [auditPerPage, effectivePage, sortKey, urlState.direction]
+  );
+
+  const exportModel = useTableExport({
+    resource: 'admin_audit_logs',
+    columnOrder: viewPrefs.columnOrder,
+    hiddenColumnKeys: viewPrefs.hiddenColumnKeys,
+    columnKeyMap: AUDIT_EXPORT_COLUMN_MAP,
+    getFilters: getExportFilters,
+    getQueryMeta: getExportQueryMeta,
+    selectedIds: selection.selectedIds,
+    matchingCount: selection.matchingCount,
+    scopeActionsPaused: auditScopeActionsPaused,
+  });
+
   const summary = auditLogs.data?.summary;
   const statsUnavailable = auditLogs.isError || (auditLogs.isLoading && !auditLogs.data);
   const isRefreshing = auditLogs.isFetching && !auditLogs.isLoading && Boolean(auditLogs.data);
@@ -375,7 +524,6 @@ export function AdminAuditLog() {
   };
 
   const isNonDefaultSort = sortKey !== 'created_at' || urlState.direction !== 'desc';
-  const effectivePage = auditLogs.isError ? 1 : auditLogs.data?.page || auditPage;
   const effectiveTotalPages = auditLogs.isError ? 1 : Math.max(1, auditLogs.data?.total_pages || 1);
   const effectiveTotalItems = auditLogs.isError ? undefined : summary?.total ?? auditLogs.data?.total;
 
@@ -494,6 +642,7 @@ export function AdminAuditLog() {
         hasActiveFilters={hasActiveAuditQuery}
         onReset={handleResetAll}
         resetLabel={text.common.reset}
+        actions={<ExportSplitButton {...exportModel.toolbarButtonProps} />}
         stats={statItems}
         statsAriaLabel={isZh ? '审计日志统计摘要' : 'Audit log summary'}
         statsUnavailable={statsUnavailable}
@@ -631,28 +780,43 @@ export function AdminAuditLog() {
           }}
           retryPending={auditLogs.isFetching}
           columns={columns}
-          rows={auditItems.map((log) => ({
-            key: log.id,
-            cells: [
-              relativeTime(log.created_at),
-              <div className="admin-audit-event">
-                <b>{auditActionLabel(log.action)}</b>
-                <small>
-                  {auditCategoryLabel(log.category)}
-                  {auditMetadataLabel(log.action, log.metadata)
-                    ? ` / ${auditMetadataLabel(log.action, log.metadata)}`
-                    : ''}
-                </small>
-              </div>,
-              <SeverityPill severity={auditSeverityLevel(log.severity)}>
-                {auditSeverityLabel(log.severity)}
-              </SeverityPill>,
-              log.actor || '-',
-              <span className="admin-log-target" title={log.target || undefined}>
-                {log.target || '-'}
-              </span>,
-            ],
-          }))}
+          rows={auditItems.map((log) => {
+            const rowSelected = selection.isSelected(log.id);
+            return {
+              key: log.id,
+              selected: rowSelected,
+              cells: [
+                <input
+                  key="select"
+                  type="checkbox"
+                  checked={rowSelected}
+                  disabled={selectionInputsDisabled}
+                  aria-label={workbenchCopy.selectRow(`#${log.id}`)}
+                  onChange={(event) => {
+                    const native = event.nativeEvent as MouseEvent;
+                    selection.toggleRow(log.id, { shiftKey: Boolean(native.shiftKey) });
+                  }}
+                />,
+                relativeTime(log.created_at),
+                <div className="admin-audit-event">
+                  <b>{auditActionLabel(log.action)}</b>
+                  <small>
+                    {auditCategoryLabel(log.category)}
+                    {auditMetadataLabel(log.action, log.metadata)
+                      ? ` / ${auditMetadataLabel(log.action, log.metadata)}`
+                      : ''}
+                  </small>
+                </div>,
+                <SeverityPill severity={auditSeverityLevel(log.severity)}>
+                  {auditSeverityLabel(log.severity)}
+                </SeverityPill>,
+                log.actor || '-',
+                <span className="admin-log-target" title={log.target || undefined}>
+                  {log.target || '-'}
+                </span>,
+              ],
+            };
+          })}
         />
       </div>
       <div className="console-list-pager-bar">
@@ -668,6 +832,30 @@ export function AdminAuditLog() {
           disabled={auditLogs.isError}
         />
       </div>
+
+      <BulkActionDock
+        count={auditLogs.isError || auditLogs.isPlaceholderData ? 0 : selection.selectedCount}
+        onClear={selection.clearSelection}
+        disabled={!selection.canRunSelectionAction}
+        clearDisabled={false}
+      >
+        {exportModel.canExport ? (
+          <ExportSplitButton
+            {...exportModel.dockButtonProps}
+            disabled={exportModel.dockButtonProps.disabled || !selection.canRunSelectionAction}
+          />
+        ) : (
+          <span className="text-xs text-[var(--muted)] tabular-nums">
+            {selection.matchingCount !== null
+              ? workbenchCopy.matchingSummary(selection.matchingCount)
+              : isZh
+                ? '仅针对当前页已勾选记录'
+                : 'Current-page selection only'}
+          </span>
+        )}
+      </BulkActionDock>
+
+      <ExportHistoryDrawer {...exportModel.historyDrawerProps} />
     </div>
   );
 }
