@@ -23,7 +23,6 @@ import { HeaderVersionCheck } from './HeaderVersionCheck';
 import { NotificationBell } from './NotificationBell';
 import { PublicHeaderTools } from './PublicHeaderTools';
 import { ShortcutsModal } from './ShortcutsModal';
-import { UserProfileDialog } from '../../pages/UserProfileDialog';
 
 export type TopbarProps = {
   user: User;
@@ -63,7 +62,6 @@ export function Topbar({
   const queryClient = useQueryClient();
   const text = useText();
   const [accountOpen, setAccountOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
   const [fallbackCmdkOpen, setFallbackCmdkOpen] = useState(false);
   const [fallbackShortcutsOpen, setFallbackShortcutsOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
@@ -297,7 +295,7 @@ export function Topbar({
               className={`header-account-btn ${accountOpen ? 'header-account-btn-active' : ''}`}
               type="button"
               title={accountTitle}
-              aria-label={text.profile.open}
+              aria-label={text.navRoutes['/app/account']}
               aria-haspopup="menu"
               aria-expanded={accountOpen}
               onClick={() => setAccountOpen((value) => !value)}
@@ -306,7 +304,7 @@ export function Topbar({
             </button>
             {accountOpen && (
               <div className="header-account-popover" role="menu" aria-label={accountTitle}>
-                {/* 顶部用户信息摘要保持静态展示，避免与下方「个人资料」菜单项重复触发同一弹窗 */}
+                {/* 顶部用户信息摘要保持静态展示，避免与下方「账号设置」菜单项重复触发导航 */}
                 <div className="header-account-card" style={{ cursor: 'default' }}>
                   <UserAvatar user={user} className="header-account-card-avatar" />
                   <span className="header-account-copy">
@@ -319,12 +317,12 @@ export function Topbar({
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    setProfileOpen(true);
-                    setAccountOpen(false);
+                    const moved = navigatePath('/app/account', { fallbackPage: 'dashboard' });
+                    if (moved) setAccountOpen(false);
                   }}
                 >
                   <UserCircle size={15} />
-                  <span>{text.profile.open}</span>
+                  <span>{text.navRoutes['/app/account']}</span>
                 </button>
                 <button
                   className="header-account-menu-item"
@@ -357,7 +355,6 @@ export function Topbar({
           </div>
         </div>
       </div>
-      <UserProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} user={user} />
       {!onOpenCommandPalette && (
         <CommandPalette
           open={fallbackCmdkOpen}

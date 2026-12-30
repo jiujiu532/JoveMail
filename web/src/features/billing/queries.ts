@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { api } from '../../api';
 import { queryKeys } from '../../lib/queryKeys';
 import type {
@@ -18,7 +18,6 @@ export function useWallet(page = 1, enabled = true) {
       ].every(value => Number.isSafeInteger(value) && value >= 0)) throw new Error('Invalid wallet response');
       return data;
     },
-    placeholderData: keepPreviousData,
     refetchOnMount: 'always',
     retry: false,
     enabled
@@ -31,13 +30,28 @@ export type UseBillingTimelineParams = {
   category: BillingTimelineCategory;
   status: BillingTimelineStatus;
   q: string;
+  createdFrom?: string;
+  createdBefore?: string;
 };
 
 /** 统一账单流水查询（默认同日同密钥聚合 API 扣次，切换到 api_calls 时拉取逐条明细） */
 export function useBillingTimeline(params: UseBillingTimelineParams, enabled = true) {
   const trimmedQ = params.q.trim();
+  const createdFrom = params.createdFrom?.trim() || '';
+  const createdBefore = params.createdBefore?.trim() || '';
+  const baseKey = queryKeys.billing.timeline(
+    params.page,
+    params.perPage,
+    params.category,
+    params.status,
+    trimmedQ
+  );
+  const queryKey =
+    createdFrom || createdBefore
+      ? ([...baseKey, createdFrom, createdBefore] as const)
+      : baseKey;
   return useQuery({
-    queryKey: queryKeys.billing.timeline(params.page, params.perPage, params.category, params.status, trimmedQ),
+    queryKey,
     queryFn: ({ signal }) => {
       const search = new URLSearchParams({
         page: String(params.page),
@@ -46,9 +60,10 @@ export function useBillingTimeline(params: UseBillingTimelineParams, enabled = t
         status: params.status
       });
       if (trimmedQ) search.set('q', trimmedQ);
+      if (createdFrom) search.set('created_from', createdFrom);
+      if (createdBefore) search.set('created_before', createdBefore);
       return api<BillingTimelinePage>(`/api/billing/timeline?${search.toString()}`, { signal });
     },
-    placeholderData: keepPreviousData,
     refetchOnMount: 'always',
     enabled
   });

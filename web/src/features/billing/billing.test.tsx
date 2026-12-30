@@ -857,4 +857,38 @@ describe('key billing', () => {
     expect(reducedBenefits(higher, [plan])[0].fields).toEqual(['domain_free_monthly', 'rental_discount_bps']);
     expect(reducedBenefits({ ...higher, quota_json: '{}' }, [plan])[0].fields).not.toContain('domain_mailbox_daily');
   });
+
+  it('T14.2: personal BillingPage never requests /api/admin/*, uses standard 50 page size, and keeps account summary independent of history filters', async () => {
+    window.history.replaceState(null, '', '/app/billing');
+    const seenUrls: string[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input);
+      seenUrls.push(url);
+      if (url.startsWith('/api/billing/balance')) {
+        return response({ ...wallet, entries: page([]) });
+      }
+      if (url.startsWith('/api/billing/timeline')) {
+        return response(timelinePage([pendingManualOrderItem, autoExchangeItem]));
+      }
+      return response({});
+    });
+
+    await render(<BillingPage />);
+
+    // 绝不请求任何全站管理端接口，且个人账单流水默认 per_page=50
+    expect(seenUrls.some((url) => url.startsWith('/api/admin'))).toBe(false);
+    expect(seenUrls.some((url) => url.includes('/api/billing/timeline?') && url.includes('per_page=50'))).toBe(true);
+    // 顶部个人余额与次数摘要正常渲染
+    expect(host.textContent).toContain('¥25.00');
+
+    // 切换筛选条件后，仅重查个人 /api/billing/timeline，绝不请求 /api/admin/*，且顶部账户概览不变
+    await click(get('button[aria-label="按类型筛选"]'));
+    const ordersOption = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+      (node) => node.textContent?.includes('订单与充值')
+    )!;
+    await click(ordersOption);
+    expect(seenUrls.some((url) => url.startsWith('/api/admin'))).toBe(false);
+    expect(seenUrls.some((url) => url.includes('category=orders'))).toBe(true);
+    expect(host.textContent).toContain('¥25.00');
+  });
 });

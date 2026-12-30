@@ -296,7 +296,11 @@ func (h *Handler) listShareLinks(c *gin.Context) {
 	}
 	now := time.Now()
 	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 10, 100)
+	perPage, err := parseStrictPerPage(c.Query("per_page"), 10, consoleMaxPerPage)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	resourceType := strings.ToLower(strings.TrimSpace(c.Query("resource_type")))
 	switch resourceType {

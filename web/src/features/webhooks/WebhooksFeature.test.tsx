@@ -36,6 +36,7 @@ describe('Webhook test deliveries', () => {
     vi.stubGlobal('fetch', fetchMock);
     fetchMock.mockReset();
     vi.clearAllMocks();
+    window.history.replaceState(null, '', '/app/webhooks');
     window.location.hash = '';
     client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     container = document.createElement('div');
@@ -48,6 +49,7 @@ describe('Webhook test deliveries', () => {
     act(() => root.unmount());
     client.clear();
     container.remove();
+    window.history.replaceState(null, '', '/app/webhooks');
     window.location.hash = '';
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -142,9 +144,8 @@ describe('Webhook test deliveries', () => {
       .mockResolvedValueOnce(page(endpoint));
     await render(<WebhooksFeature />);
     const initialFailurePill = Array.from(container.querySelectorAll<HTMLElement>('.external-stat-pill'))
-      .find((pill) => pill.textContent?.includes('Consecutive failures'));
+      .find((pill) => pill.textContent?.includes('Failing endpoints'));
     expect(initialFailurePill?.textContent).toContain('1');
-    expect(initialFailurePill?.textContent).toContain('1 affected');
     expect(initialFailurePill?.querySelector('.external-stat-bar.is-bad')).toBeTruthy();
     await act(async () => button(`button[title="${enUS.webhooks.test}"]`).click());
     await settle();
@@ -160,11 +161,9 @@ describe('Webhook test deliveries', () => {
     await act(async () => button(`.automation-log-modal button[title="${enUS.common.close}"]`).click());
     await settle();
     const recoveredFailurePill = Array.from(container.querySelectorAll<HTMLElement>('.external-stat-pill'))
-      .find((pill) => pill.textContent?.includes('Consecutive failures'));
-    expect(recoveredFailurePill?.textContent).toBe('Consecutive failures0');
-    expect(recoveredFailurePill?.getAttribute('title')).toBe('No current failures on this page');
+      .find((pill) => pill.textContent?.includes('Failing endpoints'));
+    expect(recoveredFailurePill?.textContent).toBe('Failing endpoints0');
     expect(recoveredFailurePill?.querySelector('.external-stat-bar.is-neutral')).toBeTruthy();
-    expect(container.textContent).not.toContain('1 affected');
     expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/test'))).toHaveLength(1);
   });
 
@@ -248,39 +247,67 @@ describe('Webhook test deliveries', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  it('renders the 2-row quadrant toolbar with read-only stat pills, bulk dock separator, and clears selection on filter/reset/pagination', async () => {
+  it('renders the 2-row quadrant toolbar with read-only server summary stat pills, bulk dock separator, and clears selection on filter/reset/pagination', async () => {
     useAppStore.setState({ language: 'zh-CN' });
     const items: WebhookEndpointDTO[] = [
       { ...endpoint, id: 15, name: 'Orders', url: 'https://notify.example.test/orders', enabled: true, scope: 'all', failure_count: 2 },
       { ...endpoint, id: 16, name: 'Domain Hook', url: 'https://notify.example.test/domains', enabled: false, disabled_at: '2026-01-01T10:00:00Z', scope: 'domain', domain_id: 3, failure_count: 0 },
       { ...endpoint, id: 17, name: 'Mailbox Hook', url: 'https://notify.example.test/mailboxes', enabled: true, scope: 'mailbox', mailbox_id: 9, failure_count: 0 }
     ];
-    fetchMock
-      .mockResolvedValueOnce(success({ items, total: 12, page: 1, total_pages: 2 }))
-      .mockResolvedValueOnce(success({ items: [items[0]], total: 12, page: 2, total_pages: 2 }))
-      .mockResolvedValueOnce(success({ items, total: 12, page: 1, total_pages: 1 }));
+    const fullSummary = { total: 12, enabled_count: 8, disabled_count: 4, failing_count: 3 };
+    fetchMock.mockImplementation(async (url: string) => {
+      const parsed = new URL(url, window.location.origin);
+      const q = parsed.searchParams.get('q') || '';
+      const status = parsed.searchParams.get('status') || '';
+      const reqPage = Number(parsed.searchParams.get('page') || 1);
+      if (q === 'Orders') {
+        return success({
+          items: [items[0]],
+          total: 1,
+          page: 1,
+          per_page: 50,
+          total_pages: 1,
+          summary: { total: 1, enabled_count: 1, disabled_count: 0, failing_count: 1 }
+        });
+      }
+      if (status === 'enabled') {
+        return success({
+          items: [items[0], items[2]],
+          total: 8,
+          page: 1,
+          per_page: 50,
+          total_pages: 1,
+          summary: { total: 8, enabled_count: 8, disabled_count: 0, failing_count: 3 }
+        });
+      }
+      return success({
+        items: reqPage === 2 ? [items[0]] : items,
+        total: 12,
+        page: reqPage,
+        per_page: 50,
+        total_pages: 2,
+        summary: fullSummary
+      });
+    });
 
     await render(<WebhooksFeature />);
 
-    // 顶部 4 张大卡片已移除，改用四象限双行工具栏
+    // 顶部 4 张大卡片已移除，改用四象限双行工具栏，优先展示后端全量 summary 而非本页切片统计
     expect(container.querySelector('.table-summary-strip')).toBeNull();
     const toolbar = container.querySelector('.console-list-toolbar.is-quadrant');
     expect(toolbar).toBeTruthy();
 
-    // Row 2 左只读统计胶囊与 Row 2 右维护控件
     const row2 = toolbar!.querySelector('.external-toolbar-row-secondary')!;
     expect(row2).toBeTruthy();
     expect(row2.querySelectorAll('.external-stat-pill button')).toHaveLength(0);
     const pills = Array.from(row2.querySelectorAll<HTMLElement>('.external-stat-pill'));
     expect(pills.map((el) => el.textContent?.trim())).toEqual([
       '全部12',
-      '启用2',
-      '连续失败2(1 异常)',
-      '全域1'
+      '启用8',
+      '停用4',
+      '异常端点3'
     ]);
-    expect(pills[1].getAttribute('title')).toBe('已停用 1 个');
-    expect(pills[2].querySelector('.external-stat-bar.is-bad')).toBeTruthy();
-    expect(pills[3].getAttribute('title')).toBe('域 1 · 箱 1');
+    expect(pills[3].querySelector('.external-stat-bar.is-bad')).toBeTruthy();
     const maint = row2.querySelector('.external-toolbar-maint')!;
     expect(maint.querySelector('.data-table-view-trigger')).toBeTruthy();
     expect(maint.querySelector(`button[title="${zhCN.common.refresh}"]`)).toBeTruthy();
@@ -300,14 +327,18 @@ describe('Webhook test deliveries', () => {
     expect(deleteBtnIdx).toBe(testBtnIdx + 2);
     expect(dockChildren[testBtnIdx + 1].classList.contains('bulk-dock-sep')).toBe(true);
 
-    // 搜索关键词变化清空勾选并展示匹配提示
+    // 手动提交搜索透传后端 q=... 并清空勾选
     const searchInput = container.querySelector<HTMLInputElement>('.console-list-toolbar-search input')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(searchInput, 'Orders');
       searchInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    await act(async () => {
+      searchInput.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await settle();
     expect(container.querySelector('.bulk-dock')).toBeNull();
-    expect(row2.querySelector('.external-toolbar-match-meta')?.textContent?.trim()).toBe('已匹配 1 / 3');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('q=Orders'))).toBe(true);
 
     // 再次勾选后点击重置，清空筛选与勾选
     await act(async () => {
@@ -317,10 +348,10 @@ describe('Webhook test deliveries', () => {
     await act(async () => {
       button('.console-toolbar-reset').click();
     });
+    await settle();
     expect(container.querySelector('.bulk-dock')).toBeNull();
-    expect(row2.querySelector('.external-toolbar-match-meta')).toBeNull();
 
-    // 再次勾选后切换状态下拉，清空勾选
+    // 再次勾选后切换状态下拉，透传 status=enabled 并清空勾选
     await act(async () => {
       getFirstRowCheckbox().click();
     });
@@ -334,12 +365,15 @@ describe('Webhook test deliveries', () => {
     await act(async () => {
       enabledOption!.click();
     });
+    await settle();
     expect(container.querySelector('.bulk-dock')).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('status=enabled'))).toBe(true);
 
     // 重置回全部后勾选并翻页，清空勾选
     await act(async () => {
       button('.console-toolbar-reset').click();
     });
+    await settle();
     await act(async () => {
       getFirstRowCheckbox().click();
     });
@@ -361,11 +395,11 @@ describe('Webhook test deliveries', () => {
     await act(async () => {
       button('.pagination-page-size-select button').click();
     });
-    const perPage20Option = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
-      .find((option) => option.textContent?.trim() === '20');
-    expect(perPage20Option).toBeTruthy();
+    const perPage200Option = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+      .find((option) => option.textContent?.trim() === '200');
+    expect(perPage200Option).toBeTruthy();
     await act(async () => {
-      perPage20Option!.click();
+      perPage200Option!.click();
     });
     await settle();
     expect(container.querySelector('.bulk-dock')).toBeNull();

@@ -208,6 +208,8 @@ var routeContracts = []RouteContract{
 	sessionRoute(http.MethodPost, "/api/batch-tasks/{id}/key", "first_party_mail"),
 	sessionRoute(http.MethodDelete, "/api/batch-tasks/{id}/key/{keyID}", "first_party_mail"),
 	sessionRoute(http.MethodDelete, "/api/batch-tasks/{id}", "first_party_mail"),
+	sessionRoute(http.MethodGet, "/api/app/batch-tasks", "first_party_mail"),
+	sessionRoute(http.MethodGet, "/api/app/batch-tasks/{id}/items", "first_party_mail"),
 
 	// ===== 账号会话、引导、购买确认与工作台个人能力 (registerAuthUserRoutes) =====
 	sessionRoute(http.MethodGet, "/api/user/purchase-consents", "auth_user"),
@@ -246,6 +248,7 @@ var routeContracts = []RouteContract{
 	sessionRoute(http.MethodPost, "/api/feedback/tickets/{id}/replies", "auth_user"),
 	sessionRoute(http.MethodGet, "/api/donate-rewards/me", "auth_user"),
 	sessionRoute(http.MethodPost, "/api/donate-rewards/draws", "auth_user"),
+	sessionRoute(http.MethodGet, "/api/app/donations", "auth_user"),
 
 	// ===== 第一方本地域名邮件平面 (registerFirstPartyMailRoutes) =====
 	sharedRoute(http.MethodGet, "/api/emails", "first_party_mail", "listEmails", "第一方收件箱列表"),

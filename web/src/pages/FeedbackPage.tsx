@@ -1,12 +1,20 @@
-import { useState } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, MessageSquare, MessageSquarePlus, MessagesSquare, RefreshCw, SearchX, Send } from 'lucide-react';
-import { EmptyState, IconButton, LoadingState, PaginationControls, SelectDropdown } from '../components/shared';
+import {
+  DEFAULT_STANDARD_PAGE_SIZE,
+  EmptyState,
+  IconButton,
+  LoadingState,
+  PaginationControls,
+  STANDARD_PAGE_SIZE_OPTIONS,
+  SelectDropdown
+} from '../components/shared';
 import { Button, Input, PageHeader, Panel } from '../components/ui';
 import { createFeedbackTicket, getFeedbackTicket, listFeedbackTickets, replyFeedbackTicket } from '../features/feedback/feedbackApi';
 import type { FeedbackTicket } from '../features/feedback/types';
 import { useMutationFeedback } from '../hooks/useMutationFeedback';
-import { useHashSearchState } from '../hooks/useTableUrlState';
+import { useHashSearchState, useTableUrlState } from '../hooks/useTableUrlState';
 import { relativeTime } from '../lib/display';
 import { queryKeys } from '../lib/queryKeys';
 import { normalizePathname } from '../lib/routeCatalog';
@@ -14,6 +22,9 @@ import { useText } from '../locales';
 import '../styles/automation.css';
 
 type TicketFilter = 'all' | 'open' | 'closed';
+
+const TICKET_FILTER_OPTIONS = ['all', 'open', 'closed'] as const;
+const DEFAULT_TICKET_FILTERS: { status: TicketFilter } = { status: 'all' };
 
 function positiveNumber(value: string | null) {
   const number = Number(value);
@@ -35,34 +46,50 @@ export function FeedbackPage() {
   const [body, setBody] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
   const { params, setParams } = useHashSearchState();
-  const status = params.get('status');
-  const statusFilter: TicketFilter = status === 'open' || status === 'closed' ? status : 'all';
-  const page = positiveNumber(params.get('page')) ?? 1;
+  const {
+    page,
+    setPage,
+    pageSize,
+    setPageSize,
+    filters,
+    setFilter,
+    clampPage,
+  } = useTableUrlState<{ status: TicketFilter }>({
+    defaultPageSize: DEFAULT_STANDARD_PAGE_SIZE,
+    pageSizeOptions: STANDARD_PAGE_SIZE_OPTIONS,
+    defaultFilters: DEFAULT_TICKET_FILTERS,
+    filterOptions: { status: TICKET_FILTER_OPTIONS },
+  });
+  const statusFilter: TicketFilter = filters.status;
   const selectedId = positiveNumber(params.get('ticket'));
   const [draft, setDraft] = useState<{ id: number; body: string } | null>(null);
   const reply = draft && draft.id === selectedId ? draft.body : '';
 
   function filterTickets(next: TicketFilter) {
+    setFilter('status', next);
     setParams((search) => {
-      if (next === 'all') search.delete('status');
-      else search.set('status', next);
-      search.delete('page');
       search.delete('ticket');
     });
   }
 
   const tickets = useQuery({
-    queryKey: [...queryKeys.feedback.tickets, statusFilter, page],
-    queryFn: () => listFeedbackTickets({ page, per_page: 50, status: statusFilter }),
-    placeholderData: keepPreviousData,
+    queryKey: [...queryKeys.feedback.tickets, statusFilter, page, pageSize],
+    queryFn: ({ signal }) => listFeedbackTickets({ page, per_page: pageSize, status: statusFilter }, { signal }),
     retry: false
   });
   const detail = useQuery({
     queryKey: queryKeys.feedback.ticket(selectedId ?? 0),
-    queryFn: () => getFeedbackTicket(selectedId!),
+    queryFn: ({ signal }) => getFeedbackTicket(selectedId!, { signal }),
     enabled: selectedId != null,
     retry: false
   });
+
+  useEffect(() => {
+    if (tickets.isSuccess && tickets.data) {
+      clampPage(tickets.data.total_pages || 1);
+    }
+  }, [clampPage, tickets.data, tickets.isSuccess]);
+
   const create = useMutationFeedback({
     mutationFn: createFeedbackTicket,
     successMessage: text.feedback.submitted,
@@ -72,10 +99,7 @@ export function FeedbackPage() {
       setSubject('');
       setBody('');
       setComposerOpen(false);
-      if (
-        normalizePathname(window.location.pathname) !== '/app/feedback' &&
-        window.location.hash.split('?')[0] !== '#/feedback'
-      ) {
+      if (normalizePathname(window.location.pathname) !== '/app/feedback') {
         return;
       }
       setParams((search) => {
@@ -274,10 +298,17 @@ export function FeedbackPage() {
               totalPages={tickets.data.total_pages}
               totalItems={tickets.data.total}
               totalLabel={statusFilter === 'all' ? text.feedback.filterAll : text.feedback[statusFilter]}
-              onPageChange={(next) => setParams(search => {
-                search.set('page', String(next));
-                search.delete('ticket');
-              })}
+              disabled={tickets.isError}
+              rowsPerPage={pageSize}
+              rowsPerPageOptions={STANDARD_PAGE_SIZE_OPTIONS}
+              onRowsPerPageChange={(nextSize) => {
+                setPageSize(nextSize);
+                setParams((search) => search.delete('ticket'));
+              }}
+              onPageChange={(next) => {
+                setPage(next);
+                setParams((search) => search.delete('ticket'));
+              }}
             />
           )}
         </Panel>

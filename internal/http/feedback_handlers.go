@@ -58,7 +58,11 @@ func (h *Handler) listFeedbackTickets(c *gin.Context) {
 		return
 	}
 	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 10, 100)
+	perPage, err := parseStrictPerPage(c.Query("per_page"), 10, consoleMaxPerPage)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	query := h.DB.Model(&models.FeedbackTicket{}).Where("user_id = ?", user.ID)
 	if status := feedbackStatusFilter(c.Query("status")); status != "" {
 		query = query.Where("status = ?", status)

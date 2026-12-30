@@ -2,8 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
-import { patchJSON, type PaginatedResponse } from '../../api';
-import type { WebhookEditorTarget, WebhookEndpointDTO, WebhookPendingAction, WebhookPendingTarget } from './types';
+import { patchJSON } from '../../api';
+import type {
+  WebhookEditorTarget,
+  WebhookEndpointDTO,
+  WebhookPendingAction,
+  WebhookPendingTarget,
+  WebhookStatusFilter,
+  WebhooksListResponse
+} from './types';
 import {
   deleteWebhook,
   isWebhookEnabled,
@@ -15,19 +22,28 @@ import {
   useWebhooksQuery,
   webhookKeys
 } from './queries';
-import { WebhooksTable } from './components/WebhooksTable';
+import { WebhooksTable, type WebhooksSummary } from './components/WebhooksTable';
 import { WebhookEditorDialog } from './components/WebhookEditorDialog';
 import { WebhookDeliveriesDialog } from './components/WebhookDeliveriesDialog';
 import { WebhookSecretCard } from './components/WebhookSecretCard';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
+import { useTableSelection } from '../../hooks/useTableSelection';
 import { useTableUrlState } from '../../hooks/useTableUrlState';
-import { ConfirmModal, EmptyState, PaginationControls, SearchScopeNotice } from '../../components/shared';
+import {
+  ConfirmModal,
+  DEFAULT_STANDARD_PAGE_SIZE,
+  EmptyState,
+  PaginationControls,
+  STANDARD_PAGE_SIZE_OPTIONS,
+  SearchScopeNotice
+} from '../../components/shared';
 import { Button } from '../../components/ui';
 import { runDeleteRowsEffect } from '../../lib/feedback';
 import '../../styles/automation.css';
 
-const WEBHOOK_ROWS_PER_PAGE_OPTIONS = [10, 20, 50, 100];
+const WEBHOOK_STATUS_OPTIONS: readonly WebhookStatusFilter[] = ['all', 'enabled', 'disabled', 'failing'];
+const DEFAULT_WEBHOOK_FILTERS: { status: WebhookStatusFilter } = { status: 'all' };
 
 export function WebhooksFeature() {
   const text = useText();
@@ -38,79 +54,124 @@ export function WebhooksFeature() {
     setPage,
     pageSize: rowsPerPage,
     setPageSize: setRowsPerPage,
+    search,
+    setSearch,
+    filters,
+    setFilter,
+    createdFrom,
+    createdBefore,
+    timeRange,
+    setTimeRange,
+    resetAll,
+    clampPage,
     missingSearchKeyword,
     queryScopeDegraded,
     scopeActionsPaused,
     confirmBroadenedScope
-  } = useTableUrlState({
-    defaultPageSize: 10,
-    pageSizeParam: 'perPage',
-    pageSizeOptions: WEBHOOK_ROWS_PER_PAGE_OPTIONS
+  } = useTableUrlState<{ status: WebhookStatusFilter }>({
+    defaultPageSize: DEFAULT_STANDARD_PAGE_SIZE,
+    pageSizeOptions: STANDARD_PAGE_SIZE_OPTIONS,
+    searchParam: 'q',
+    defaultFilters: DEFAULT_WEBHOOK_FILTERS,
+    filterOptions: { status: WEBHOOK_STATUS_OPTIONS },
+    createdFromParam: 'created_from',
+    createdBeforeParam: 'created_before'
   });
+  const statusFilter = filters.status;
   const [editorTarget, setEditorTarget] = useState<WebhookEditorTarget>(null);
   const [deliveriesTarget, setDeliveriesTarget] = useState<WebhookEndpointDTO | null>(null);
   const [rotateTarget, setRotateTarget] = useState<WebhookEndpointDTO | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<WebhookEndpointDTO | null>(null);
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [oneTimeSecret, setOneTimeSecret] = useState<WebhookEndpointDTO | null>(null);
   const [pendingTargets, setPendingTargets] = useState<WebhookPendingTarget[]>([]);
   const pendingTargetKeys = useRef(new Set<string>());
   const tableBoxRef = useRef<HTMLDivElement | null>(null);
-  const webhooks = useWebhooksQuery(page, rowsPerPage);
+  const webhooks = useWebhooksQuery({
+    page,
+    perPage: rowsPerPage,
+    q: search,
+    status: statusFilter,
+    createdFrom,
+    createdBefore
+  });
   const endpoints = useMemo(() => webhooks.data?.items ?? [], [webhooks.data?.items]);
   const totalCount = webhooks.data?.total ?? endpoints.length;
 
   useEffect(() => {
-    const valid = new Set(endpoints.map((item) => item.id));
-    setSelectedIds((prev) => {
-      const next = prev.filter((id) => valid.has(id));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [endpoints]);
+    if (webhooks.isSuccess && webhooks.data) {
+      clampPage(webhooks.data.total_pages || 1);
+    }
+  }, [clampPage, webhooks.data, webhooks.isSuccess]);
 
-  // 翻页或修改每页条数时清空勾选，避免跨页误操作
+  const pageItemIds = useMemo(() => endpoints.map((item) => item.id), [endpoints]);
+  const selectionScopeKey = `${page}|${rowsPerPage}|${search}|${statusFilter}|${createdFrom}|${createdBefore}`;
+  const selection = useTableSelection<number>({
+    pageItemIds,
+    matchingCount: webhooks.isSuccess ? totalCount : null,
+    scopeKey: selectionScopeKey,
+    loading: webhooks.isLoading,
+    error: webhooks.isError,
+    scopeActionsPaused,
+    onMembersInvalidated: () => {
+      toast.info(
+        isZh
+          ? '当前页 Webhook 列表已变更，已清空原勾选，请重新确认。'
+          : 'Current page webhooks changed; selection was cleared.'
+      );
+    }
+  });
+  const selectedIds = selection.selectedIds;
+
   const handlePageChange = useCallback((nextPage: number) => {
-    setSelectedIds([]);
+    selection.clearSelection();
     setPage(nextPage);
-  }, [setPage]);
+  }, [selection, setPage]);
 
   const handleRowsPerPageChange = useCallback((nextSize: number) => {
-    setSelectedIds([]);
+    selection.clearSelection();
     setRowsPerPage(nextSize);
-  }, [setRowsPerPage]);
+  }, [selection, setRowsPerPage]);
 
-  useEffect(() => {
-    setSelectedIds([]);
-  }, [page, rowsPerPage]);
+  const handleSearchSubmit = useCallback((nextKeyword: string) => {
+    selection.clearSelection();
+    setSearch(nextKeyword.trim());
+  }, [selection, setSearch]);
 
-  const summary = useMemo(() => {
+  const handleStatusChange = useCallback((nextStatus: WebhookStatusFilter) => {
+    selection.clearSelection();
+    setFilter('status', nextStatus);
+  }, [selection, setFilter]);
+
+  const handleResetFilters = useCallback(() => {
+    selection.clearSelection();
+    resetAll({ keepPageSize: true });
+  }, [resetAll, selection]);
+
+  // 优先采用后端全量过滤统计（summary），旧响应缺失 summary 时安全回退
+  const summary = useMemo<WebhooksSummary>(() => {
+    const serverSummary = webhooks.data?.summary;
+    if (serverSummary) {
+      return {
+        totalCount: serverSummary.total,
+        enabledCount: serverSummary.enabled_count,
+        disabledCount: serverSummary.disabled_count,
+        failingCount: serverSummary.failing_count
+      };
+    }
     let enabledCount = 0;
-    let totalFailures = 0;
-    let failedEndpoints = 0;
-    let scopeAllCount = 0;
-    let scopeDomainCount = 0;
-    let scopeMailboxCount = 0;
+    let failingCount = 0;
     for (const endpoint of endpoints) {
       if (isWebhookEnabled(endpoint)) enabledCount += 1;
-      const failures = endpoint.failure_count || 0;
-      totalFailures += failures;
-      if (failures > 0) failedEndpoints += 1;
-      if (endpoint.scope === 'domain') scopeDomainCount += 1;
-      else if (endpoint.scope === 'mailbox') scopeMailboxCount += 1;
-      else scopeAllCount += 1;
+      if ((endpoint.failure_count || 0) > 0) failingCount += 1;
     }
     return {
       totalCount,
       enabledCount,
-      disabledCount: endpoints.length - enabledCount,
-      totalFailures,
-      failedEndpoints,
-      scopeAllCount,
-      scopeDomainCount,
-      scopeMailboxCount
+      disabledCount: Math.max(0, totalCount - enabledCount),
+      failingCount
     };
-  }, [endpoints, totalCount]);
+  }, [endpoints, totalCount, webhooks.data?.summary]);
   const rotateConfirmPending = rotateTarget
     ? pendingTargets.some((target) => target.endpointId === rotateTarget.id && target.action === 'rotateSecret')
     : false;
@@ -122,7 +183,7 @@ export function WebhooksFeature() {
     onSuccess: async (updated) => {
       await queryClient.cancelQueries({ queryKey: webhookKeys.all });
       // 服务端启用时会省略 disabled_at，整行替换才能去掉旧值。
-      queryClient.setQueriesData<PaginatedResponse<WebhookEndpointDTO>>({ queryKey: webhookKeys.all }, (current) =>
+      queryClient.setQueriesData<WebhooksListResponse>({ queryKey: webhookKeys.all }, (current) =>
         current && { ...current, items: current.items.map((item) => item.id === updated.id ? updated : item) }
       );
       toast.success(text.webhooks.saved);
@@ -165,7 +226,7 @@ export function WebhooksFeature() {
   const remove = useDeleteWebhookMutation({
     onSuccess: async (_data, endpoint) => {
       setDeleteTarget(null);
-      setSelectedIds((prev) => prev.filter((id) => id !== endpoint.id));
+      selection.clearSelection();
       await runDeleteRowsEffect([endpoint.id], { scope: tableBoxRef.current });
       queryClient.invalidateQueries({ queryKey: webhookKeys.all });
       toast.success(text.webhooks.deleted);
@@ -193,7 +254,7 @@ export function WebhooksFeature() {
       const deleted = deletedIds.length;
       setBulkDeleteOpen(false);
       if (deleted > 0) {
-        setSelectedIds([]);
+        selection.clearSelection();
         await runDeleteRowsEffect(deletedIds, { scope: tableBoxRef.current });
       }
       queryClient.invalidateQueries({ queryKey: webhookKeys.all });
@@ -348,6 +409,23 @@ export function WebhooksFeature() {
             <WebhooksTable
               endpoints={endpoints}
               summary={webhooks.isSuccess ? summary : null}
+              search={search}
+              statusFilter={statusFilter}
+              timeRange={timeRange}
+              hasActiveFilter={
+                Boolean(search.trim()) ||
+                statusFilter !== 'all' ||
+                Boolean(timeRange) ||
+                missingSearchKeyword ||
+                queryScopeDegraded
+              }
+              onSearchSubmit={handleSearchSubmit}
+              onStatusChange={handleStatusChange}
+              onTimeRangeChange={(next) => {
+                selection.clearSelection();
+                setTimeRange(next);
+              }}
+              onResetFilters={handleResetFilters}
               tableBoxRef={tableBoxRef}
               isLoading={webhooks.isLoading}
               isRefreshing={webhooks.isFetching}
@@ -358,7 +436,15 @@ export function WebhooksFeature() {
                 </Button>
               )}
               selectedIds={selectedIds}
-              onSelectedIdsChange={setSelectedIds}
+              allPageSelected={selection.allPageSelected}
+              somePageSelected={selection.somePageSelected}
+              onToggleRow={(id) => {
+                if (!scopeActionsPaused) selection.toggleRow(id);
+              }}
+              onToggleAll={() => {
+                if (!scopeActionsPaused) selection.toggleAllOnPage();
+              }}
+              onClearSelection={selection.clearSelection}
               scopeActionsPaused={scopeActionsPaused}
               bulkDeletePending={bulkDelete.isPending}
               bulkActionPending={bulkToggle.isPending || bulkTest.isPending}
@@ -398,9 +484,10 @@ export function WebhooksFeature() {
             page={webhooks.data?.page || page}
             totalPages={webhooks.data?.total_pages || 1}
             totalItems={webhooks.data?.total ?? totalCount}
+            disabled={webhooks.isError}
             onPageChange={handlePageChange}
             rowsPerPage={rowsPerPage}
-            rowsPerPageOptions={WEBHOOK_ROWS_PER_PAGE_OPTIONS}
+            rowsPerPageOptions={STANDARD_PAGE_SIZE_OPTIONS}
             onRowsPerPageChange={handleRowsPerPageChange}
             rowsPerPageLabel={text.common.rowsPerPage}
           />

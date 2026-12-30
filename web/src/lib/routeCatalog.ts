@@ -289,6 +289,7 @@ const DELIVERED_WORKSPACE_MAIN_PATHS = new Set<string>([
   '/app/advanced-mailboxes',
   '/app/batch-review',
   '/app/domains',
+  '/app/donations',
   '/app/external-accounts',
   '/app/share-links',
   '/app/pricing',
@@ -299,6 +300,7 @@ const DELIVERED_WORKSPACE_MAIN_PATHS = new Set<string>([
   '/app/webhooks',
   '/app/extractor-rules',
   '/app/feedback',
+  '/app/account',
 ]);
 
 /** 归一化 pathname：移除尾斜杠（根 `/` 除外）。 */

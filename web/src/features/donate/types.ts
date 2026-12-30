@@ -101,6 +101,28 @@ export type AdminDonateLedgersResponse = {
   exit_limit?: number;
 };
 
+export type AppDonationsSummary = {
+  total: number;
+  active: number;
+  cooling: number;
+  qualified: number;
+  granted: number;
+  paused: number;
+  exited: number;
+  total_reward_cents: number;
+  total_reward_api_calls: number;
+  total_reward_draws: number;
+};
+
+export type AppDonationsPageResponse = {
+  items: DonateLedger[];
+  page: number;
+  per_page: number;
+  total: number;
+  total_pages: number;
+  summary?: AppDonationsSummary;
+};
+
 export type DonateLedgerFilterPayload = {
   status?: string;
   violation?: string;

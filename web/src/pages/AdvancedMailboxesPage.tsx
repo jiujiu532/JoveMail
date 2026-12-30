@@ -105,11 +105,11 @@ function AdvancedMailboxWorkspace() {
 
   const gmailConnections = useQuery({
     queryKey: remoteMailboxKeys.connections('gmail'),
-    queryFn: () => listRemoteConnections('gmail')
+    queryFn: ({ signal }) => listRemoteConnections('gmail', undefined, { signal })
   });
   const outlookConnections = useQuery({
     queryKey: remoteMailboxKeys.connections('outlook'),
-    queryFn: () => listRemoteConnections('outlook')
+    queryFn: ({ signal }) => listRemoteConnections('outlook', undefined, { signal })
   });
 
   const allRows = useMemo(

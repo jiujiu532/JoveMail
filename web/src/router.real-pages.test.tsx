@@ -535,14 +535,66 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
       if (url.includes('/api/version')) return ok({ version: '1.1.0', console_contract: CONSOLE_CONTRACT_VERSION });
       if (url.includes('/api/user/onboarding')) return ok({ enabled: false });
       if (url.includes('/api/mail-planes')) return ok({ domain_enabled: true, advanced_enabled: true });
+      if (url.includes('/api/app/batch-tasks/77/items')) {
+        return ok({
+          items: [],
+          total: 0,
+          page: 1,
+          per_page: 50,
+          total_pages: 1,
+          summary: {
+            total: 0,
+            pending: 0,
+            waiting: 0,
+            review: 0,
+            confirmed: 0,
+            missed: 0,
+            incomplete: 0,
+            stopped: 0,
+            corrected: 0,
+          },
+        });
+      }
+      if (url.includes('/api/app/batch-tasks')) {
+        return ok({
+          items: [
+            {
+              id: 77,
+              name: '核对任务 77',
+              mode: 'precise',
+              status: 'draft',
+              duration_minutes: 15,
+              total: 2,
+              confirmed: 0,
+              pending: 2,
+              created_at: '2026-01-01T00:00:00Z',
+            },
+          ],
+          total: 1,
+          page: 1,
+          per_page: 50,
+          total_pages: 1,
+          summary: {
+            total: 1,
+            draft: 1,
+            running: 0,
+            checking: 0,
+            partial: 0,
+            completed: 0,
+            stopped: 0,
+          },
+        });
+      }
       if (url.includes('/api/batch-tasks/77')) {
         return ok({
           id: 77,
           name: '核对任务 77',
-          mode: 'code',
+          mode: 'precise',
           status: 'draft',
+          duration_minutes: 15,
           total: 2,
           confirmed: 0,
+          pending: 2,
           created_at: '2026-01-01T00:00:00Z',
           targets: [],
         });
@@ -552,10 +604,12 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
           {
             id: 77,
             name: '核对任务 77',
-            mode: 'code',
+            mode: 'precise',
             status: 'draft',
+            duration_minutes: 15,
             total: 2,
             confirmed: 0,
+            pending: 2,
             created_at: '2026-01-01T00:00:00Z',
           },
         ]);
@@ -569,11 +623,13 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
         b.textContent?.includes('核对任务 77')
       )
     );
+    expect(container.textContent).not.toContain('NaN');
     await act(async () => {
       taskBtn.click();
     });
     await waitFor(() => (window.location.pathname === '/app/batch-review/77' ? true : null));
     expect(window.location.pathname).toBe('/app/batch-review/77');
+    expect(container.textContent).not.toContain('NaN');
 
     // 返回列表页点击「新建」进入 /app/batch-review/new
     await act(async () => {

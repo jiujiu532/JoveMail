@@ -1513,6 +1513,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/app/batch-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页查询本人批量核对任务
+         * @description 仅本人会话可用，按 owner_id 隔离，支持状态、模式、时间区间、名称或精确 ID 搜索、排序与只读快照状态汇总。
+         */
+        get: operations["appListBatchTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/app/batch-tasks/{id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页查询本人批量核对任务逐址明细
+         * @description 仅本人会话可用（严禁任务 Key 或普通 API Key 调用），校验任务归属后支持状态、更正标记、轮次与邮箱/目标 ID 搜索、排序及跨页状态汇总。
+         */
+        get: operations["appListBatchTaskItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/app/donations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页查询本人捐域台账
+         * @description 仅本人会话可用，严格按当前登录用户隔离，支持状态、事件阶段、时间区间、域名或台账 ID 搜索、排序与只读快照汇总。
+         */
+        get: operations["appListDonations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/app/external-accounts/refresh-preview": {
         parameters: {
             query?: never;
@@ -3163,6 +3223,179 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        AppBatchTargetItem: {
+            corrected: boolean;
+            email: string;
+            expected?: string;
+            /** Format: uint64 */
+            id: number;
+            message_available: boolean;
+            original_status?: string;
+            problem: string;
+            /** Format: uint64 */
+            revision?: number;
+            /** Format: uint64 */
+            round_id?: number | null;
+            status: string;
+        };
+        AppBatchTaskItem: {
+            /** Format: int32 */
+            confirmed: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int32 */
+            duration_minutes: number;
+            /** Format: date-time */
+            first_started_at?: string | null;
+            /** Format: uint64 */
+            id: number;
+            /** @enum {string} */
+            mode: "precise" | "quick";
+            name: string;
+            /** Format: int32 */
+            pending: number;
+            status: string;
+            /** Format: int32 */
+            total: number;
+        };
+        AppBatchTaskItemPage: {
+            items: components["schemas"]["AppBatchTargetItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["AppBatchTaskItemsSummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        AppBatchTaskItemsSummary: {
+            /** Format: int64 */
+            confirmed: number;
+            /** Format: int64 */
+            corrected: number;
+            /** Format: int64 */
+            incomplete: number;
+            /** Format: int64 */
+            missed: number;
+            /** Format: int64 */
+            pending: number;
+            /** Format: int64 */
+            review: number;
+            /** Format: int64 */
+            stopped: number;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            waiting: number;
+        };
+        AppBatchTaskPage: {
+            items: components["schemas"]["AppBatchTaskItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["AppBatchTasksSummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        AppBatchTasksSummary: {
+            /** Format: int64 */
+            checking: number;
+            /** Format: int64 */
+            completed: number;
+            /** Format: int64 */
+            draft: number;
+            /** Format: int64 */
+            partial: number;
+            /** Format: int64 */
+            running: number;
+            /** Format: int64 */
+            stopped: number;
+            /** Format: int64 */
+            total: number;
+        };
+        AppDonationLedger: {
+            /** Format: date-time */
+            commit_until?: string | null;
+            /** Format: int32 */
+            commitment_days: number;
+            /** Format: date-time */
+            created_at: string;
+            domain: string;
+            /** Format: uint64 */
+            domain_id?: number | null;
+            /** Format: date-time */
+            eligible_from: string;
+            /** Format: date-time */
+            exited_at?: string | null;
+            /** Format: int64 */
+            factor_bps: number;
+            /** Format: date-time */
+            granted_at?: string | null;
+            /** Format: uint64 */
+            id: number;
+            /** Format: int32 */
+            min_stay_days: number;
+            /** Format: date-time */
+            paused_at?: string | null;
+            /** Format: date-time */
+            qualified_at?: string | null;
+            /** Format: int32 */
+            repair_days: number;
+            /** Format: date-time */
+            repair_until?: string | null;
+            /** Format: int64 */
+            reward_api_calls: number;
+            /** Format: int64 */
+            reward_cents: number;
+            /** Format: int64 */
+            reward_draws: number;
+            reward_eligible: boolean;
+            stage: string;
+            status: string;
+            /** Format: date-time */
+            suspended_at?: string | null;
+            /** Format: int32 */
+            violation_days: number;
+        };
+        AppDonationPage: {
+            items: components["schemas"]["AppDonationLedger"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["AppDonationsSummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        AppDonationsSummary: {
+            /** Format: int64 */
+            active: number;
+            /** Format: int64 */
+            cooling: number;
+            /** Format: int64 */
+            exited: number;
+            /** Format: int64 */
+            granted: number;
+            /** Format: int64 */
+            paused: number;
+            /** Format: int64 */
+            qualified: number;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            total_reward_api_calls: number;
+            /** Format: int64 */
+            total_reward_cents: number;
+            /** Format: int64 */
+            total_reward_draws: number;
+        };
         AuthMeData: {
             business_timezone?: string;
             /** @enum {string} */
@@ -3675,6 +3908,27 @@ export interface components {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
             data: components["schemas"]["AdminWebhookPage"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAppBatchTaskItemPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AppBatchTaskItemPage"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAppBatchTaskPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AppBatchTaskPage"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAppDonationPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AppDonationPage"];
             error: string | null;
             success: boolean;
         };
@@ -11029,6 +11283,350 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    appListBatchTasks: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 按任务状态筛选（all/draft/partial/running/checking/completed/stopped）。
+                 * @example all
+                 */
+                status?: "all" | "draft" | "partial" | "running" | "checking" | "completed" | "stopped";
+                /**
+                 * @description 按核对模式筛选（all/precise/quick）。
+                 * @example all
+                 */
+                mode?: "all" | "precise" | "quick";
+                /**
+                 * @description 综合搜索关键字（匹配任务名称与精确正整数任务 ID；最长 200 字符）。
+                 * @example
+                 */
+                q?: string;
+                /**
+                 * @description 创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。
+                 * @example 2026-05-01T00:00:00Z
+                 */
+                created_from?: string;
+                /**
+                 * @description 创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。
+                 * @example 2026-05-02T00:00:00Z
+                 */
+                created_before?: string;
+                /**
+                 * @description 排序字段（默认 created_at，始终附加 id 作为平局决胜键）。
+                 * @example created_at
+                 */
+                sort?: "created_at" | "updated_at" | "status" | "id";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAppBatchTaskPage"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    appListBatchTaskItems: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 按逐址状态筛选（all/pending/waiting/review/confirmed/missed/incomplete/stopped）。
+                 * @example all
+                 */
+                status?: "all" | "pending" | "waiting" | "review" | "confirmed" | "missed" | "incomplete" | "stopped";
+                /**
+                 * @description 按是否人工更正筛选（all/true/false）。
+                 * @example all
+                 */
+                corrected?: "all" | "true" | "false";
+                /**
+                 * @description 按轮次正整数 ID 过滤。
+                 * @example 1
+                 */
+                round_id?: number;
+                /**
+                 * @description 综合搜索关键字（仅匹配邮箱地址与精确正整数目标 ID，不搜预期值与邮件内容；最长 200 字符）。
+                 * @example
+                 */
+                q?: string;
+                /**
+                 * @description 排序字段（默认 id，始终附加 id 作为平局决胜键）。
+                 * @example id
+                 */
+                sort?: "id" | "email" | "status";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 asc）。
+                 * @example asc
+                 */
+                direction?: "asc" | "desc";
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAppBatchTaskItemPage"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    appListDonations: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 按捐域台账状态筛选（all/active/exited_user/exited_mx/exited_admin）。
+                 * @example all
+                 */
+                status?: "all" | "active" | "exited_user" | "exited_mx" | "exited_admin";
+                /**
+                 * @description 按捐域进度事件筛选（all/cooling/qualified/granted/paused/exited）。
+                 * @example all
+                 */
+                event?: "all" | "cooling" | "qualified" | "granted" | "paused" | "exited";
+                /**
+                 * @description 综合搜索关键字（匹配本人捐域域名与精确正整数台账 ID；最长 200 字符）。
+                 * @example example.test
+                 */
+                q?: string;
+                /**
+                 * @description 按单条台账正整数 ID 精确过滤（跨用户或不存在返回空集）。
+                 * @example 1
+                 */
+                donation_id?: number;
+                /**
+                 * @description 按域名正整数 ID 过滤。
+                 * @example 1
+                 */
+                domain_id?: number;
+                /**
+                 * @description 创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。
+                 * @example 2026-05-01T00:00:00Z
+                 */
+                created_from?: string;
+                /**
+                 * @description 创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。
+                 * @example 2026-05-02T00:00:00Z
+                 */
+                created_before?: string;
+                /**
+                 * @description 排序字段（默认 created_at，始终附加 id 作为平局决胜键）。
+                 * @example created_at
+                 */
+                sort?: "created_at" | "eligible_from" | "reward_cents" | "status" | "id";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeAppDonationPage"];
                 };
             };
             /** @description 请求参数错误 */

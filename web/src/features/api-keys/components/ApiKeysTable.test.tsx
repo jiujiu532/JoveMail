@@ -40,6 +40,7 @@ describe('ApiKeysTable', () => {
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    window.history.replaceState(null, '', '/app/api-keys');
     useAppStore.setState({ ...useAppStore.getInitialState(), language: 'zh-CN' });
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     container = document.createElement('div');
@@ -51,12 +52,13 @@ describe('ApiKeysTable', () => {
     act(() => root.unmount());
     container.remove();
     client.clear();
+    window.history.replaceState(null, '', '/');
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  const records = Array.from({ length: 12 }, (_, i) => ({
-    ...SAMPLE_KEY, id: i + 1, name: i === 11 ? 'other' : `job-${i + 1}`, enabled: i !== 11
+  const records = Array.from({ length: 52 }, (_, i) => ({
+    ...SAMPLE_KEY, id: i + 1, name: i === 51 ? 'other' : `job-${i + 1}`, enabled: i !== 51
   }));
 
   async function renderFeature(fetcher: typeof fetch, mailboxStats: Record<string, unknown> = {}) {
@@ -91,7 +93,7 @@ describe('ApiKeysTable', () => {
       return response(records);
     });
     await click(selectPage);
-    expect(get(bulkDelete).textContent).toContain('(10)');
+    expect(get(bulkDelete).textContent).toContain('(50)');
     expect(get(bulkClear).getAttribute('aria-label')).toBe('取消选择');
     // 确认底部批量操作浮条在「停用」和「删除」之间渲染分隔线
     const dockActions = get('.bulk-dock-actions');
@@ -114,12 +116,12 @@ describe('ApiKeysTable', () => {
     await click(bulkDelete);
     expect(get('#confirm-modal-desc').textContent).toContain('2 个');
     expect(Array.from(document.querySelectorAll('[role="alertdialog"] li'), node => node.textContent))
-      .toEqual(['job-11 (#11)', 'other (#12)']);
+      .toEqual(['job-51 (#51)', 'other (#52)']);
     await click('[role="alertdialog"] button[aria-label]');
     expect(deleted).toEqual([]);
     await click(bulkDelete);
     await click('[role="alertdialog"] button:last-of-type:not([aria-label])');
-    expect(deleted).toEqual([11, 12].map(id => `/api/api-keys/${id}`));
+    expect(deleted).toEqual([51, 52].map(id => `/api/api-keys/${id}`));
   });
 
   it('clears selection when changing page size and keeps sorted filtered results', async () => {
@@ -129,7 +131,10 @@ describe('ApiKeysTable', () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'job-');
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    expect(get('.external-toolbar-match-meta').textContent).toContain('已匹配 11 / 12');
+    await act(async () => {
+      search.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(get('.external-toolbar-match-meta').textContent).toContain('已匹配 51 / 52');
     await click('thead .data-table-sort');
     await click('thead .data-table-sort');
     await click(nextPage);
@@ -137,7 +142,7 @@ describe('ApiKeysTable', () => {
     expect(get(bulkDelete).textContent).toContain('(1)');
     expect(selected()).toEqual(['1']);
     await click('.pagination-page-size button');
-    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(node => node.textContent === '20');
+    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(node => node.textContent === '200');
     expect(option).toBeDefined();
     await act(async () => option?.click());
     // 切换每页条数自动清空勾选
@@ -145,11 +150,11 @@ describe('ApiKeysTable', () => {
     expect(get<HTMLInputElement>(selectPage).checked).toBe(false);
     expect(get<HTMLInputElement>(selectPage).indeterminate).toBe(false);
     await click(selectPage);
-    expect(get(bulkDelete).textContent).toContain('(11)');
-    expect(selected()).toEqual(Array.from({ length: 11 }, (_, i) => String(11 - i)));
+    expect(get(bulkDelete).textContent).toContain('(51)');
+    expect(selected()).toEqual(Array.from({ length: 51 }, (_, i) => String(51 - i)));
     await click(selectPage);
     expect(document.querySelector('.bulk-dock')).toBeNull();
-  });
+  }, 15_000);
 
   it('clears selection when status filter, search, or reset changes', async () => {
     const selectStatus = async (labelPrefix: string) => {
@@ -170,13 +175,16 @@ describe('ApiKeysTable', () => {
     expect(document.querySelector('.bulk-dock')).toBeNull();
     expect(selected()).toEqual([]);
 
-    // 输入搜索词清空勾选
+    // 手动提交搜索词清空勾选（Q7）
     await click('tbody tr:first-child input[type="checkbox"]');
     expect(document.querySelector('.bulk-dock')).not.toBeNull();
     const search = get<HTMLInputElement>('.console-list-shell input[placeholder]');
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'job-1');
       search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      search.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(document.querySelector('.bulk-dock')).toBeNull();
 
@@ -203,13 +211,13 @@ describe('ApiKeysTable', () => {
     const pills = Array.from(row2!.querySelectorAll<HTMLElement>('.external-stat-pill'));
     expect(pills).toHaveLength(4);
     expect(pills[0].textContent).toContain('全部');
-    expect(pills[0].textContent).toContain('12');
+    expect(pills[0].textContent).toContain('52');
     expect(pills[0].getAttribute('title')).toContain('已停用 1');
     expect(pills[1].textContent).toContain('启用');
-    expect(pills[1].textContent).toContain('11');
+    expect(pills[1].textContent).toContain('51');
     expect(pills[2].textContent).toContain('今日调用');
-    expect(pills[2].textContent).toContain('60');
-    expect(pills[2].getAttribute('title')).toContain('240');
+    expect(pills[2].textContent).toContain('260');
+    expect(pills[2].getAttribute('title')).toContain('1040');
     expect(pills[3].textContent).toContain('今日建箱');
     expect(pills[3].textContent).toContain('8 / 10');
     expect(pills[3].querySelector('.external-stat-bar')?.className).toContain('is-warn');
@@ -248,19 +256,22 @@ describe('ApiKeysTable', () => {
       .toBe('Read/Write · 2 ops · Selected resources · 2 leases');
   });
 
-  it('keeps only failed rows selected and operable after partial deletion', async () => {
+  it('clears selection with Q22 notice when page members change after partial deletion', async () => {
     const warning = vi.spyOn(toast, 'warning').mockImplementation(() => 'partial');
+    const info = vi.spyOn(toast, 'info').mockImplementation(() => 'cleared');
     await renderFeature(async (url, init) => {
-      if (init?.method !== 'DELETE') return response(records.slice(0, 11));
-      return response(null, String(url).endsWith('/11') ? 409 : 200);
+      if (init?.method !== 'DELETE') return response(records.slice(0, 51));
+      return response(null, String(url).endsWith('/51') ? 409 : 200);
     });
     await click(nextPage);
     await click(selectPage);
     await click(bulkDelete);
     await click('[role="alertdialog"] button:last-of-type:not([aria-label])');
     await act(async () => { await vi.waitFor(() => expect(warning).toHaveBeenCalledOnce()); });
-    expect(selected()).toEqual(['11']);
-    expect(get<HTMLInputElement>('tbody input:checked').disabled).toBe(false);
+    // Q22：当前页成员集合因 #52 删除而改变，清空原勾选并轻提示，且剩余 #51 仍可重新操作
+    expect(selected()).toEqual([]);
+    expect(info).toHaveBeenCalled();
+    expect(get<HTMLInputElement>('tbody input[type="checkbox"]').disabled).toBe(false);
   });
 
   it('serializes writes for one key while a different key can finish independently', async () => {
@@ -351,7 +362,7 @@ describe('ApiKeysTable', () => {
       return response(records);
     });
 
-    // 第 2 页包含 #11（已启用）与 #12（已停用）
+    // 第 2 页包含 #51（已启用）与 #52（已停用）
     await click(nextPage);
     await click(selectPage);
 
@@ -365,7 +376,7 @@ describe('ApiKeysTable', () => {
       enableBtn.click();
     });
     await act(async () => {
-      await vi.waitFor(() => expect(patches).toEqual([{ url: '/api/api-keys/12', enabled: true }]));
+      await vi.waitFor(() => expect(patches).toEqual([{ url: '/api/api-keys/52', enabled: true }]));
     });
 
     patches.length = 0;
@@ -373,7 +384,7 @@ describe('ApiKeysTable', () => {
       disableBtn.click();
     });
     await act(async () => {
-      await vi.waitFor(() => expect(patches).toEqual([{ url: '/api/api-keys/11', enabled: false }]));
+      await vi.waitFor(() => expect(patches).toEqual([{ url: '/api/api-keys/51', enabled: false }]));
     });
   });
 

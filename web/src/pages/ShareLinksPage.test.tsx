@@ -793,6 +793,9 @@ describe('ShareLinksPage', () => {
     const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]')!;
     expect(searchInput.placeholder).toContain('备注');
     await setInputValue(searchInput, '客户 A');
+    await act(async () => {
+      searchInput.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
     await vi.waitFor(() => {
       expect(requests.some((r) => r.method === 'GET' && r.url.includes('q='))).toBe(true);
     });
@@ -851,13 +854,13 @@ describe('ShareLinksPage', () => {
     const confirmDialog = document.querySelector('[role="alertdialog"]')!;
     await clickButton('删除', confirmDialog);
 
-    // 400ms 消散动画期间：已删 ID 立即从勾选态剔除，该行勾选框与全部 4 个操作按钮均禁用，且 scope 指向当前表格容器
+    // 400ms 消散动画期间：已删操作立即清空勾选态，该行勾选框与全部 4 个操作按钮均禁用，且 scope 指向当前表格容器
     await vi.waitFor(() => {
       expect(requests.some((r) => r.method === 'DELETE' && r.url === '/api/share-links/11')).toBe(true);
       expect(runDeleteRowsEffect).toHaveBeenCalledTimes(1);
     });
     expect(capturedScope).toBe(container.querySelector('.console-list-table-box'));
-    expect(document.querySelector('.bulk-dock-count-num')?.textContent).toBe('1');
+    expect(document.querySelector('.bulk-dock')).toBeNull();
 
     const row1 = container.querySelector<HTMLTableRowElement>('tbody tr[data-row-key="11"]')!;
     expect(row1.querySelector<HTMLInputElement>('input[type="checkbox"]')?.disabled).toBe(true);

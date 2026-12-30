@@ -6,8 +6,17 @@ import { Badge, Button, Panel } from '../../components/ui';
 import { useDirtyNavigationGuard } from '../../hooks/useDirtyNavigationGuard';
 import { useVisibleRefetchInterval } from '../../hooks/useVisibleRefetchInterval';
 import { runDeleteEffect } from '../../lib/feedback';
-import { changeTask, getTask, isActive, isRejection, taskKey } from './api';
+import {
+  appBatchTaskItemsRootKey,
+  appBatchTasksRootKey,
+  changeTask,
+  getTask,
+  isActive,
+  isRejection,
+  taskKey,
+} from './api';
 import type { TaskChange } from './api';
+import { returnToBatchReviewList } from './returnNavigation';
 import type { Target } from './types';
 import { CorrectionDialog } from './CorrectionDialog';
 import { ResultList } from './ResultList';
@@ -36,6 +45,7 @@ export function TaskDetail({ userId, id, created, onBack, onReuse }: Props) {
   const [dissolving, setDissolving] = useState(false);
   const detailRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
+  const lastSyncedTaskUpdateRef = useRef(0);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -61,6 +71,19 @@ export function TaskDetail({ userId, id, created, onBack, onReuse }: Props) {
     enabled: !mutation.isPending && !dissolving,
     gcTime: 0,
   });
+  // 轮询或后台刷新使任务快照更新后，同步刷新逐址结果分页查询
+  useEffect(() => {
+    if (!read.dataUpdatedAt) return;
+    if (lastSyncedTaskUpdateRef.current === 0) {
+      lastSyncedTaskUpdateRef.current = read.dataUpdatedAt;
+      return;
+    }
+    if (read.dataUpdatedAt !== lastSyncedTaskUpdateRef.current) {
+      lastSyncedTaskUpdateRef.current = read.dataUpdatedAt;
+      void client.invalidateQueries({ queryKey: appBatchTaskItemsRootKey(userId, id) });
+    }
+  }, [client, id, read.dataUpdatedAt, userId]);
+
   // 查询和写响应共用同一个任务快照，切换任务、登出后不再应用旧响应。
   const task = isRejection(read.error) ? undefined : read.data;
   const rows = task?.targets ?? [];
@@ -138,10 +161,14 @@ export function TaskDetail({ userId, id, created, onBack, onReuse }: Props) {
             }
           }
           client.removeQueries({ queryKey: key });
+          client.removeQueries({ queryKey: appBatchTaskItemsRootKey(userId, id) });
+          void client.invalidateQueries({ queryKey: appBatchTasksRootKey(userId) });
           if (mountedRef.current) onBack();
           return;
         }
         client.setQueryData(key, result);
+        void client.invalidateQueries({ queryKey: appBatchTaskItemsRootKey(userId, id) });
+        void client.invalidateQueries({ queryKey: appBatchTasksRootKey(userId) });
         if (change.action === 'start') setEdits({});
         if (change.action === 'correct') setReview(undefined);
       },
@@ -154,6 +181,7 @@ export function TaskDetail({ userId, id, created, onBack, onReuse }: Props) {
   }
   function refresh() {
     if (mutation.isPending) return;
+    void client.invalidateQueries({ queryKey: appBatchTaskItemsRootKey(userId, id) });
     void read.refetch().then((result) => {
       if (result.isSuccess) mutation.reset();
     });
@@ -169,7 +197,7 @@ export function TaskDetail({ userId, id, created, onBack, onReuse }: Props) {
           variant="ghost"
           leadingIcon={<ArrowLeft size={15} />}
           onClick={() => {
-            if (leave()) onBack();
+            if (leave()) returnToBatchReviewList(userId, onBack);
           }}
         >
           {back}
@@ -418,6 +446,7 @@ export function TaskDetail({ userId, id, created, onBack, onReuse }: Props) {
           </Panel>
           {showAccess && <TaskAccess userId={userId} task={task} disabled={blocked} />}
           <ResultList
+            userId={userId}
             task={task}
             editable={canStart}
             edits={edits}

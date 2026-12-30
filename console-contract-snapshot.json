@@ -9907,6 +9907,628 @@
         "x-jovemail-domain": "admin_governance"
       }
     },
+    "/api/app/batch-tasks": {
+      "get": {
+        "tags": [
+          "控制台本人会话"
+        ],
+        "summary": "分页查询本人批量核对任务",
+        "description": "仅本人会话可用，按 owner_id 隔离，支持状态、模式、时间区间、名称或精确 ID 搜索、排序与只读快照状态汇总。",
+        "operationId": "appListBatchTasks",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "按任务状态筛选（all/draft/partial/running/checking/completed/stopped）。",
+            "schema": {
+              "enum": [
+                "all",
+                "draft",
+                "partial",
+                "running",
+                "checking",
+                "completed",
+                "stopped"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "description": "按核对模式筛选（all/precise/quick）。",
+            "schema": {
+              "enum": [
+                "all",
+                "precise",
+                "quick"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "综合搜索关键字（匹配任务名称与精确正整数任务 ID；最长 200 字符）。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": ""
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "description": "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-01T00:00:00Z"
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-02T00:00:00Z"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "updated_at",
+                "status",
+                "id"
+              ],
+              "type": "string"
+            },
+            "example": "created_at"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向（asc 或 desc，默认 desc）。",
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "desc"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAppBatchTaskPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "session",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "first_party_mail"
+      }
+    },
+    "/api/app/batch-tasks/{id}/items": {
+      "get": {
+        "tags": [
+          "控制台本人会话"
+        ],
+        "summary": "分页查询本人批量核对任务逐址明细",
+        "description": "仅本人会话可用（严禁任务 Key 或普通 API Key 调用），校验任务归属后支持状态、更正标记、轮次与邮箱/目标 ID 搜索、排序及跨页状态汇总。",
+        "operationId": "appListBatchTaskItems",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "按逐址状态筛选（all/pending/waiting/review/confirmed/missed/incomplete/stopped）。",
+            "schema": {
+              "enum": [
+                "all",
+                "pending",
+                "waiting",
+                "review",
+                "confirmed",
+                "missed",
+                "incomplete",
+                "stopped"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "corrected",
+            "in": "query",
+            "description": "按是否人工更正筛选（all/true/false）。",
+            "schema": {
+              "enum": [
+                "all",
+                "true",
+                "false"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "round_id",
+            "in": "query",
+            "description": "按轮次正整数 ID 过滤。",
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "综合搜索关键字（仅匹配邮箱地址与精确正整数目标 ID，不搜预期值与邮件内容；最长 200 字符）。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": ""
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段（默认 id，始终附加 id 作为平局决胜键）。",
+            "schema": {
+              "default": "id",
+              "enum": [
+                "id",
+                "email",
+                "status"
+              ],
+              "type": "string"
+            },
+            "example": "id"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向（asc 或 desc，默认 asc）。",
+            "schema": {
+              "default": "asc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "asc"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAppBatchTaskItemPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "session",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "first_party_mail"
+      }
+    },
+    "/api/app/donations": {
+      "get": {
+        "tags": [
+          "控制台本人会话"
+        ],
+        "summary": "分页查询本人捐域台账",
+        "description": "仅本人会话可用，严格按当前登录用户隔离，支持状态、事件阶段、时间区间、域名或台账 ID 搜索、排序与只读快照汇总。",
+        "operationId": "appListDonations",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "按捐域台账状态筛选（all/active/exited_user/exited_mx/exited_admin）。",
+            "schema": {
+              "enum": [
+                "all",
+                "active",
+                "exited_user",
+                "exited_mx",
+                "exited_admin"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "event",
+            "in": "query",
+            "description": "按捐域进度事件筛选（all/cooling/qualified/granted/paused/exited）。",
+            "schema": {
+              "enum": [
+                "all",
+                "cooling",
+                "qualified",
+                "granted",
+                "paused",
+                "exited"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "综合搜索关键字（匹配本人捐域域名与精确正整数台账 ID；最长 200 字符）。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": "example.test"
+          },
+          {
+            "name": "donation_id",
+            "in": "query",
+            "description": "按单条台账正整数 ID 精确过滤（跨用户或不存在返回空集）。",
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "domain_id",
+            "in": "query",
+            "description": "按域名正整数 ID 过滤。",
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "description": "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-01T00:00:00Z"
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-02T00:00:00Z"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "eligible_from",
+                "reward_cents",
+                "status",
+                "id"
+              ],
+              "type": "string"
+            },
+            "example": "created_at"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向（asc 或 desc，默认 desc）。",
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "desc"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAppDonationPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "session",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "auth_user"
+      }
+    },
     "/api/app/external-accounts/refresh-preview": {
       "post": {
         "tags": [
@@ -15332,6 +15954,503 @@
         ],
         "type": "object"
       },
+      "AppBatchTargetItem": {
+        "additionalProperties": false,
+        "properties": {
+          "corrected": {
+            "type": "boolean"
+          },
+          "email": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "message_available": {
+            "type": "boolean"
+          },
+          "original_status": {
+            "type": "string"
+          },
+          "problem": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "round_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "status",
+          "problem",
+          "message_available",
+          "corrected"
+        ],
+        "type": "object"
+      },
+      "AppBatchTaskItem": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "duration_minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "first_started_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "precise",
+              "quick"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pending": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "mode",
+          "duration_minutes",
+          "status",
+          "created_at",
+          "total",
+          "confirmed",
+          "pending"
+        ],
+        "type": "object"
+      },
+      "AppBatchTaskItemPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppBatchTargetItem"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AppBatchTaskItemsSummary"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "AppBatchTaskItemsSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "corrected": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "incomplete": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "missed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "review": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "stopped": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "waiting": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "pending",
+          "waiting",
+          "review",
+          "confirmed",
+          "missed",
+          "incomplete",
+          "stopped",
+          "corrected"
+        ],
+        "type": "object"
+      },
+      "AppBatchTaskPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppBatchTaskItem"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AppBatchTasksSummary"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "AppBatchTasksSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "checking": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "completed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "draft": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "partial": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "running": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "stopped": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "draft",
+          "partial",
+          "running",
+          "checking",
+          "completed",
+          "stopped"
+        ],
+        "type": "object"
+      },
+      "AppDonationLedger": {
+        "additionalProperties": false,
+        "properties": {
+          "commit_until": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "commitment_days": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "domain_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "eligible_from": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "exited_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "factor_bps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "min_stay_days": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "paused_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "qualified_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "repair_days": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "repair_until": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "reward_api_calls": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reward_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reward_draws": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reward_eligible": {
+            "type": "boolean"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "suspended_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "violation_days": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "domain",
+          "status",
+          "stage",
+          "factor_bps",
+          "reward_eligible",
+          "reward_cents",
+          "reward_api_calls",
+          "reward_draws",
+          "eligible_from",
+          "created_at",
+          "min_stay_days",
+          "commitment_days",
+          "repair_days",
+          "violation_days"
+        ],
+        "type": "object"
+      },
+      "AppDonationPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppDonationLedger"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AppDonationsSummary"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "AppDonationsSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cooling": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "exited": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "granted": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "paused": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "qualified": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_reward_api_calls": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_reward_cents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_reward_draws": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "active",
+          "cooling",
+          "qualified",
+          "granted",
+          "paused",
+          "exited",
+          "total_reward_cents",
+          "total_reward_api_calls",
+          "total_reward_draws"
+        ],
+        "type": "object"
+      },
       "AuthMeData": {
         "additionalProperties": false,
         "properties": {
@@ -17012,6 +18131,81 @@
           },
           "data": {
             "$ref": "#/components/schemas/AdminWebhookPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAppBatchTaskItemPage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AppBatchTaskItemPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAppBatchTaskPage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AppBatchTaskPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAppDonationPage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AppDonationPage"
           },
           "error": {
             "nullable": true,

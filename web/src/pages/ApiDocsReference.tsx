@@ -29,10 +29,22 @@ export function ApiDocsReference({ endpoints, language, index = 8, onTryEndpoint
   const [query, setQuery] = useState('');
   const [authFilter, setAuthFilter] = useState<AuthFilter>('all');
 
+  const counts = useMemo(() => {
+    return {
+      all: endpoints.length,
+      public: endpoints.filter((item) => item.auth === 'public').length,
+      apiKey: endpoints.filter((item) => item.auth === 'apiKey').length,
+      session: endpoints.filter((item) => item.auth === 'session').length
+    };
+  }, [endpoints]);
+
+  const effectiveAuthFilter: AuthFilter =
+    authFilter === 'session' && counts.session === 0 ? 'all' : authFilter;
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return endpoints.filter((endpoint) => {
-      if (authFilter !== 'all' && endpoint.auth !== authFilter) return false;
+      if (effectiveAuthFilter !== 'all' && endpoint.auth !== effectiveAuthFilter) return false;
       if (!q) return true;
       const haystack = [
         endpoint.method,
@@ -45,7 +57,7 @@ export function ApiDocsReference({ endpoints, language, index = 8, onTryEndpoint
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [authFilter, endpoints, language, query]);
+  }, [effectiveAuthFilter, endpoints, language, query]);
 
   const groups = useMemo(() => {
     const map = new Map<DocResourceGroup, DocEndpoint[]>();
@@ -62,15 +74,6 @@ export function ApiDocsReference({ endpoints, language, index = 8, onTryEndpoint
       }))
       .filter((entry) => entry.items.length > 0);
   }, [filtered]);
-
-  const counts = useMemo(() => {
-    return {
-      all: endpoints.length,
-      public: endpoints.filter((item) => item.auth === 'public').length,
-      apiKey: endpoints.filter((item) => item.auth === 'apiKey').length,
-      session: endpoints.filter((item) => item.auth === 'session').length
-    };
-  }, [endpoints]);
 
   return (
     <DocsChapter
@@ -97,15 +100,18 @@ export function ApiDocsReference({ endpoints, language, index = 8, onTryEndpoint
             [
               ['all', docs.referenceFilterAll.replace('{count}', String(counts.all))],
               ['apiKey', docs.referenceFilterApiKey.replace('{count}', String(counts.apiKey))],
-              ['session', docs.referenceFilterSession.replace('{count}', String(counts.session))],
+              ...(counts.session > 0
+                ? [['session', docs.referenceFilterSession.replace('{count}', String(counts.session))] as [AuthFilter, string]]
+                : []),
               ['public', docs.referenceFilterPublic.replace('{count}', String(counts.public))]
             ] as Array<[AuthFilter, string]>
           ).map(([value, label]) => (
             <button
               key={value}
               type="button"
-              className={`api-docs-filter-chip ${authFilter === value ? 'active' : ''}`}
-              aria-pressed={authFilter === value}
+              data-auth-filter={value}
+              className={`api-docs-filter-chip ${effectiveAuthFilter === value ? 'active' : ''}`}
+              aria-pressed={effectiveAuthFilter === value}
               onClick={() => setAuthFilter(value)}
             >
               {label}

@@ -208,6 +208,12 @@ export function clearStoredRequestHistory(): void {
   } catch {
     // Storage can be unavailable in private or constrained browser contexts.
   }
+  try {
+    sessionStorage.removeItem(STORAGE_KEY);
+    sessionStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch {
+    // Storage can be unavailable in private or constrained browser contexts.
+  }
 }
 
 function generateId(): string {
@@ -250,69 +256,18 @@ function sanitizeHistoryEntry(value: unknown): HistoryEntry | null {
   };
 }
 
-function sanitizeHistory(entries: unknown[]): HistoryEntry[] {
-  return entries
-    .map(sanitizeHistoryEntry)
-    .filter((entry): entry is HistoryEntry => Boolean(entry));
-}
-
-function migrateFromLegacy(): void {
-  try {
-    const legacyData = localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (!legacyData) return;
-    if (localStorage.getItem(STORAGE_KEY)) {
-      localStorage.removeItem(LEGACY_STORAGE_KEY);
-      return;
-    }
-    localStorage.setItem(STORAGE_KEY, legacyData);
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
-  } catch {
-    // 迁移失败静默忽略，旧数据保留
-  }
-}
-
-function loadHistory(): HistoryEntry[] {
-  migrateFromLegacy();
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      localStorage.removeItem(STORAGE_KEY);
-      return [];
-    }
-    return sanitizeHistory(parsed);
-  } catch {
-    localStorage.removeItem(STORAGE_KEY);
-    return [];
-  }
-}
-
-function saveHistory(entries: HistoryEntry[]): boolean {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitizeHistory(entries)));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
+/**
+ * 纯内存请求历史（T14 / Q18）：
+ * - 绝不写入 localStorage、sessionStorage 或 URL；
+ * - 初始化时主动清除历史遗留落盘键；
+ * - 内存中仍对敏感字段与明文 API Key / Authorization 头脱敏。
+ */
 export function useRequestHistory() {
-  const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
-  const [storageError, setStorageError] = useState(false);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
 
   useEffect(() => {
-    setHistory(loadHistory());
+    clearStoredRequestHistory();
   }, []);
-
-  useEffect(() => {
-    const ok = saveHistory(history);
-    if (!ok) {
-      setStorageError(true);
-    } else {
-      setStorageError(false);
-    }
-  }, [history]);
 
   const addEntry = useCallback(
     (entry: Omit<HistoryEntry, "id" | "timestamp">) => {
@@ -339,6 +294,7 @@ export function useRequestHistory() {
 
   const clearHistory = useCallback(() => {
     setHistory([]);
+    clearStoredRequestHistory();
   }, []);
 
   const restoreEntry = useCallback(
@@ -354,6 +310,6 @@ export function useRequestHistory() {
     removeEntry,
     clearHistory,
     restoreEntry,
-    storageError,
+    storageError: false,
   };
 }

@@ -93,6 +93,260 @@ func ledgerDTO(l models.DonateDomainLedger) gin.H {
 	}
 }
 
+type appDonationsQueryFilter struct {
+	Page          int
+	PerPage       int
+	Status        string
+	Event         string
+	Q             string
+	CreatedFrom   *time.Time
+	CreatedBefore *time.Time
+	Sort          string
+	Direction     string
+	DonationID    *int64
+	DomainID      *int64
+}
+
+func parseAppDonationsQuery(c *gin.Context) (appDonationsQueryFilter, error) {
+	spec := appDonationsDatasetSpec
+	page, err := parseConsolePage(c.Query("page"))
+	if err != nil {
+		return appDonationsQueryFilter{}, err
+	}
+	perPage, err := parseConsolePerPage(c.Query("per_page"), spec)
+	if err != nil {
+		return appDonationsQueryFilter{}, err
+	}
+	status, err := parseConsoleEnumFilter("status", c.Query("status"), spec)
+	if err != nil {
+		return appDonationsQueryFilter{}, err
+	}
+	event, err := parseConsoleEnumFilter("event", c.Query("event"), spec)
+	if err != nil {
+		return appDonationsQueryFilter{}, err
+	}
+	q, err := parseConsoleSearch(c.Query("q"))
+	if err != nil {
+		return appDonationsQueryFilter{}, err
+	}
+	fromTime, beforeTime, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), spec)
+	if err != nil {
+		return appDonationsQueryFilter{}, err
+	}
+	sortKey, direction, err := parseConsoleSort(c.Query("sort"), c.Query("direction"), spec)
+	if err != nil {
+		return appDonationsQueryFilter{}, err
+	}
+
+	var donationID *int64
+	if raw := strings.TrimSpace(c.Query("donation_id")); raw != "" {
+		parsed, okID := parseConsolePositiveInt64(raw)
+		if !okID {
+			return appDonationsQueryFilter{}, errors.New("donation_id must be a positive integer")
+		}
+		donationID = &parsed
+	}
+
+	var domainID *int64
+	if raw := strings.TrimSpace(c.Query("domain_id")); raw != "" {
+		parsed, okID := parseConsolePositiveInt64(raw)
+		if !okID {
+			return appDonationsQueryFilter{}, errors.New("domain_id must be a positive integer")
+		}
+		domainID = &parsed
+	}
+
+	return appDonationsQueryFilter{
+		Page:          page,
+		PerPage:       perPage,
+		Status:        status,
+		Event:         event,
+		Q:             q,
+		CreatedFrom:   fromTime,
+		CreatedBefore: beforeTime,
+		Sort:          sortKey,
+		Direction:     direction,
+		DonationID:    donationID,
+		DomainID:      domainID,
+	}, nil
+}
+
+// 本人捐域台账五桶互斥口径（优先级：exited > paused/suspended > granted > qualified > cooling），
+// 与前端 DonationsPage 徽章渲染优先级完全一致，供 event 筛选与 summary 汇总共用，保证五桶严格互斥且求和恒等于 total。
+const (
+	appDonationCondCooling   = "donate_domain_ledgers.status = ? AND donate_domain_ledgers.paused_at IS NULL AND donate_domain_ledgers.suspended_at IS NULL AND donate_domain_ledgers.granted_at IS NULL AND donate_domain_ledgers.qualified_at IS NULL"
+	appDonationCondQualified = "donate_domain_ledgers.status = ? AND donate_domain_ledgers.paused_at IS NULL AND donate_domain_ledgers.suspended_at IS NULL AND donate_domain_ledgers.granted_at IS NULL AND donate_domain_ledgers.qualified_at IS NOT NULL"
+	appDonationCondGranted   = "donate_domain_ledgers.status = ? AND donate_domain_ledgers.paused_at IS NULL AND donate_domain_ledgers.suspended_at IS NULL AND donate_domain_ledgers.granted_at IS NOT NULL"
+	appDonationCondPaused    = "donate_domain_ledgers.status = ? AND (donate_domain_ledgers.paused_at IS NOT NULL OR donate_domain_ledgers.suspended_at IS NOT NULL)"
+	appDonationCondExited    = "donate_domain_ledgers.status <> ?"
+)
+
+// GET /api/app/donations — 本人捐域台账分页查询（仅本人会话，严格按 user_id 隔离，只读快照汇总）。
+func (h *Handler) listMyDonations(c *gin.Context) {
+	u, allowed := h.requireLogin(c)
+	if !allowed {
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+
+	filter, err := parseAppDonationsQuery(c)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var (
+		rows          []gin.H
+		total         int64
+		totalPages    int
+		effectivePage int
+		summary       map[string]int64
+	)
+
+	if err := withReadView(h.DB.WithContext(c.Request.Context()), func(tx *gorm.DB) error {
+		base := tx.Model(&models.DonateDomainLedger{}).
+			Where("donate_domain_ledgers.user_id = ?", u.ID)
+
+		if filter.DonationID != nil {
+			base = base.Where("donate_domain_ledgers.id = ?", *filter.DonationID)
+		}
+		if filter.DomainID != nil {
+			base = base.Where("donate_domain_ledgers.domain_id = ?", *filter.DomainID)
+		}
+		if filter.Status != "" {
+			base = base.Where("donate_domain_ledgers.status = ?", filter.Status)
+		}
+		switch filter.Event {
+		case "cooling":
+			base = base.Where(appDonationCondCooling, models.DonateLedgerActive)
+		case "qualified":
+			base = base.Where(appDonationCondQualified, models.DonateLedgerActive)
+		case "granted":
+			base = base.Where(appDonationCondGranted, models.DonateLedgerActive)
+		case "paused":
+			base = base.Where(appDonationCondPaused, models.DonateLedgerActive)
+		case "exited":
+			base = base.Where(appDonationCondExited, models.DonateLedgerActive)
+		}
+		if filter.Q != "" {
+			like := likeContainsLiteral(strings.ToLower(filter.Q))
+			cond := "(LOWER(donate_domain_ledgers.domain) LIKE ?" + likeEscapeClause
+			args := []any{like}
+			if exactID, okID := parseConsolePositiveInt64(filter.Q); okID {
+				cond += " OR donate_domain_ledgers.id = ?"
+				args = append(args, exactID)
+			}
+			cond += ")"
+			base = base.Where(cond, args...)
+		}
+		base = applyConsoleTimeRange(base, "donate_domain_ledgers.created_at", filter.CreatedFrom, filter.CreatedBefore)
+
+		var agg struct {
+			Total               int64
+			Active              int64
+			Cooling             int64
+			Qualified           int64
+			Granted             int64
+			Paused              int64
+			Exited              int64
+			TotalRewardCents    int64
+			TotalRewardAPICalls int64
+			TotalRewardDraws    int64
+		}
+		if err := base.Session(&gorm.Session{}).
+			Select(
+				"COUNT(*) AS total, "+
+					"COALESCE(SUM(CASE WHEN donate_domain_ledgers.status = ? THEN 1 ELSE 0 END), 0) AS active, "+
+					"COALESCE(SUM(CASE WHEN "+appDonationCondCooling+" THEN 1 ELSE 0 END), 0) AS cooling, "+
+					"COALESCE(SUM(CASE WHEN "+appDonationCondQualified+" THEN 1 ELSE 0 END), 0) AS qualified, "+
+					"COALESCE(SUM(CASE WHEN "+appDonationCondGranted+" THEN 1 ELSE 0 END), 0) AS granted, "+
+					"COALESCE(SUM(CASE WHEN "+appDonationCondPaused+" THEN 1 ELSE 0 END), 0) AS paused, "+
+					"COALESCE(SUM(CASE WHEN "+appDonationCondExited+" THEN 1 ELSE 0 END), 0) AS exited, "+
+					"COALESCE(SUM(donate_domain_ledgers.reward_cents), 0) AS total_reward_cents, "+
+					"COALESCE(SUM(donate_domain_ledgers.reward_api_calls), 0) AS total_reward_api_calls, "+
+					"COALESCE(SUM(donate_domain_ledgers.reward_draws), 0) AS total_reward_draws",
+				models.DonateLedgerActive,
+				models.DonateLedgerActive,
+				models.DonateLedgerActive,
+				models.DonateLedgerActive,
+				models.DonateLedgerActive,
+				models.DonateLedgerActive,
+			).
+			Scan(&agg).Error; err != nil {
+			return err
+		}
+
+		total = agg.Total
+		summary = map[string]int64{
+			"total":                  agg.Total,
+			"active":                 agg.Active,
+			"cooling":                agg.Cooling,
+			"qualified":              agg.Qualified,
+			"granted":                agg.Granted,
+			"paused":                 agg.Paused,
+			"exited":                 agg.Exited,
+			"total_reward_cents":     agg.TotalRewardCents,
+			"total_reward_api_calls": agg.TotalRewardAPICalls,
+			"total_reward_draws":     agg.TotalRewardDraws,
+		}
+
+		totalPages = pageCount(total, filter.PerPage)
+		effectivePage = filter.Page
+		if effectivePage > totalPages {
+			effectivePage = totalPages
+		}
+		if total == 0 {
+			rows = []gin.H{}
+			return nil
+		}
+
+		dirSQL := "DESC"
+		if filter.Direction == "asc" {
+			dirSQL = "ASC"
+		}
+		var orderSQL string
+		switch filter.Sort {
+		case "eligible_from":
+			col := consoleTimestampOrderExpr(tx, "donate_domain_ledgers.eligible_from")
+			orderSQL = "CASE WHEN donate_domain_ledgers.eligible_from IS NULL THEN 1 ELSE 0 END ASC, " + col + " " + dirSQL + ", donate_domain_ledgers.id " + dirSQL
+		case "reward_cents":
+			orderSQL = "donate_domain_ledgers.reward_cents " + dirSQL + ", donate_domain_ledgers.id " + dirSQL
+		case "status":
+			orderSQL = "donate_domain_ledgers.status " + dirSQL + ", donate_domain_ledgers.id " + dirSQL
+		case "id":
+			orderSQL = "donate_domain_ledgers.id " + dirSQL
+		default:
+			orderSQL = consoleTimestampOrderExpr(tx, "donate_domain_ledgers.created_at") + " " + dirSQL + ", donate_domain_ledgers.id " + dirSQL
+		}
+
+		var ledgers []models.DonateDomainLedger
+		if err := base.Session(&gorm.Session{}).
+			Order(orderSQL).
+			Offset((effectivePage - 1) * filter.PerPage).
+			Limit(filter.PerPage).
+			Find(&ledgers).Error; err != nil {
+			return err
+		}
+		rows = make([]gin.H, 0, len(ledgers))
+		for _, l := range ledgers {
+			rows = append(rows, ledgerDTO(l))
+		}
+		return nil
+	}); err != nil {
+		writeDonateError(c, err)
+		return
+	}
+
+	ok(c, gin.H{
+		"items":       rows,
+		"page":        effectivePage,
+		"per_page":    filter.PerPage,
+		"total":       total,
+		"total_pages": totalPages,
+		"summary":     summary,
+	})
+}
+
 func (h *Handler) donateRewardsMe(c *gin.Context) {
 	u, allowed := h.requireLogin(c)
 	if !allowed {

@@ -1,5 +1,5 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Check,
   Copy,
@@ -33,16 +33,19 @@ import { copy } from '../lib/clipboard';
 import { relativeTime } from '../lib/display';
 import { notifySuccess, runDeleteRowsEffect } from '../lib/feedback';
 import { useCopyState } from '../hooks/useCopyState';
+import { useTableSelection } from '../hooks/useTableSelection';
 import { useTableUrlState } from '../hooks/useTableUrlState';
 import {
   BulkActionDock,
   ConfirmModal,
+  DEFAULT_STANDARD_PAGE_SIZE,
   DataTable,
   DataTableViewOptions,
   DialogShell,
   EmptyState,
   IconButton,
   PaginationControls,
+  STANDARD_PAGE_SIZE_OPTIONS,
   SearchScopeNotice,
   SelectDropdown
 } from '../components/shared';
@@ -68,10 +71,15 @@ import '../styles/automation.css';
 
 export { shareErrorMessage };
 
-const SHARE_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
-
 type ShareResourceTypeFilter = 'all' | 'mailbox' | 'remote_connection';
 type ShareStatusFilter = 'all' | 'active' | 'inactive';
+
+const SHARE_RESOURCE_TYPE_OPTIONS: readonly ShareResourceTypeFilter[] = ['all', 'mailbox', 'remote_connection'];
+const SHARE_STATUS_OPTIONS: readonly ShareStatusFilter[] = ['all', 'active', 'inactive'];
+const DEFAULT_SHARE_FILTERS: { resourceType: ShareResourceTypeFilter; status: ShareStatusFilter } = {
+  resourceType: 'all',
+  status: 'all'
+};
 
 type BatchResultDialogState = {
   mode: 'created' | 'export';
@@ -107,20 +115,39 @@ export function ShareLinksPage() {
     setPage,
     pageSize,
     setPageSize,
+    search,
+    setSearch,
+    filters,
+    setFilter,
+    resetAll,
+    clampPage,
     missingSearchKeyword,
     queryScopeDegraded,
     scopeActionsPaused,
     confirmBroadenedScope
-  } = useTableUrlState({
-    defaultPageSize: 10,
-    pageSizeOptions: SHARE_PAGE_SIZE_OPTIONS
+  } = useTableUrlState<{ resourceType: ShareResourceTypeFilter; status: ShareStatusFilter }>({
+    defaultPageSize: DEFAULT_STANDARD_PAGE_SIZE,
+    pageSizeOptions: STANDARD_PAGE_SIZE_OPTIONS,
+    searchParam: 'q',
+    defaultFilters: DEFAULT_SHARE_FILTERS,
+    filterParams: {
+      resourceType: 'resource_type',
+      status: 'status'
+    },
+    filterOptions: {
+      resourceType: SHARE_RESOURCE_TYPE_OPTIONS,
+      status: SHARE_STATUS_OPTIONS
+    }
   });
 
   const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
-  const [searchTerm, setSearchTerm] = useState('');
-  const deferredSearch = useDeferredValue(searchTerm.trim());
-  const [resourceTypeFilter, setResourceTypeFilter] = useState<ShareResourceTypeFilter>('all');
-  const [statusFilter, setStatusFilter] = useState<ShareStatusFilter>('all');
+  const [searchDraft, setSearchDraft] = useState(search);
+  const resourceTypeFilter = filters.resourceType;
+  const statusFilter = filters.status;
+
+  useEffect(() => {
+    setSearchDraft(search);
+  }, [search]);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<ShareLinkDTO | null>(null);
@@ -132,7 +159,6 @@ export function ShareLinksPage() {
   const [singleDeleteAnimatingId, setSingleDeleteAnimatingId] = useState<number | null>(null);
   const tableBoxRef = useRef<HTMLDivElement | null>(null);
 
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [cleanInactiveOpen, setCleanInactiveOpen] = useState(false);
 
@@ -148,19 +174,44 @@ export function ShareLinksPage() {
   }, []);
 
   const links = useQuery({
-    queryKey: ['share-links', page, pageSize, deferredSearch, resourceTypeFilter, statusFilter],
-    queryFn: () =>
+    queryKey: ['share-links', page, pageSize, search, resourceTypeFilter, statusFilter],
+    queryFn: ({ signal }) =>
       api<ShareLinksListResponse>(
-        `/api/share-links?${buildShareLinksQuery(deferredSearch, resourceTypeFilter, statusFilter, page, pageSize)}`
+        `/api/share-links?${buildShareLinksQuery(search, resourceTypeFilter, statusFilter, page, pageSize)}`,
+        { signal }
       ),
-    placeholderData: keepPreviousData,
     retry: false
   });
+
+  useEffect(() => {
+    if (links.isSuccess && links.data) {
+      clampPage(links.data.total_pages || 1);
+    }
+  }, [clampPage, links.data, links.isSuccess]);
 
   const [mountNow] = useState(() => Date.now());
   const nowMs = links.dataUpdatedAt || mountNow;
   const list = useMemo(() => links.data?.items ?? [], [links.data?.items]);
   const totalCount = links.data?.total ?? list.length;
+
+  const pageItemIds = useMemo(() => list.map((item) => item.id), [list]);
+  const selectionScopeKey = `${page}|${pageSize}|${search}|${resourceTypeFilter}|${statusFilter}`;
+  const selection = useTableSelection<number>({
+    pageItemIds,
+    matchingCount: links.isSuccess ? totalCount : null,
+    scopeKey: selectionScopeKey,
+    loading: links.isLoading,
+    error: links.isError,
+    scopeActionsPaused,
+    onMembersInvalidated: () => {
+      toast.info(
+        isZh
+          ? '当前页分享链接列表已变更，已清空原勾选，请重新确认。'
+          : 'Current page share links changed; selection was cleared.'
+      );
+    }
+  });
+  const selectedIds = selection.selectedIds;
 
   // 优先使用后端全量统计，旧响应缺失 summary 时安全回退到当前列表计算
   const summary = useMemo<ShareLinkSummaryDTO>(() => {
@@ -184,83 +235,60 @@ export function ShareLinksPage() {
     };
   }, [links.data?.summary, links.data?.total, list, nowMs]);
 
-  const hasActiveFilter = Boolean(searchTerm.trim()) || resourceTypeFilter !== 'all' || statusFilter !== 'all';
+  const hasActiveFilter =
+    Boolean(searchDraft.trim()) ||
+    Boolean(search.trim()) ||
+    resourceTypeFilter !== 'all' ||
+    statusFilter !== 'all' ||
+    missingSearchKeyword ||
+    queryScopeDegraded;
 
-  // 翻页、修改条数或筛选变更时统一清空勾选，避免跨页误操作
   const handlePageChange = useCallback((nextPage: number) => {
-    setSelectedIds([]);
+    selection.clearSelection();
     setPage(nextPage);
-  }, [setPage]);
+  }, [selection, setPage]);
 
   const handlePageSizeChange = useCallback((nextSize: number) => {
-    setSelectedIds([]);
+    selection.clearSelection();
     setPageSize(nextSize);
-  }, [setPageSize]);
+  }, [selection, setPageSize]);
 
-  const handleSearchChange = useCallback((value: string) => {
-    setSearchTerm(value);
-    setSelectedIds([]);
-    if (page !== 1) setPage(1, 'replace');
-  }, [page, setPage]);
+  const submitSearch = useCallback((value: string) => {
+    const trimmed = value.trim();
+    setSearchDraft(trimmed);
+    selection.clearSelection();
+    setSearch(trimmed);
+  }, [selection, setSearch]);
 
   const handleResourceTypeChange = useCallback((nextType: ShareResourceTypeFilter) => {
-    setResourceTypeFilter(nextType);
-    setSelectedIds([]);
-    if (page !== 1) setPage(1, 'replace');
-  }, [page, setPage]);
+    selection.clearSelection();
+    setFilter('resourceType', nextType);
+  }, [selection, setFilter]);
 
   const handleStatusChange = useCallback((nextStatus: ShareStatusFilter) => {
-    setStatusFilter(nextStatus);
-    setSelectedIds([]);
-    if (page !== 1) setPage(1, 'replace');
-  }, [page, setPage]);
+    selection.clearSelection();
+    setFilter('status', nextStatus);
+  }, [selection, setFilter]);
 
   const resetFilters = useCallback(() => {
-    setSearchTerm('');
-    setResourceTypeFilter('all');
-    setStatusFilter('all');
-    setSelectedIds([]);
-    if (page !== 1) setPage(1, 'replace');
-  }, [page, setPage]);
-
-  useEffect(() => {
-    setSelectedIds([]);
-  }, [page, pageSize, deferredSearch, resourceTypeFilter, statusFilter]);
-
-  useEffect(() => {
-    const valid = new Set(list.map((item) => item.id));
-    setSelectedIds((prev) => {
-      const next = prev.filter((id) => valid.has(id));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [list]);
+    setSearchDraft('');
+    selection.clearSelection();
+    resetAll({ keepPageSize: true });
+  }, [resetAll, selection]);
 
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const visibleSelectedCount = useMemo(
-    () => list.filter((item) => selectedIdSet.has(item.id)).length,
-    [list, selectedIdSet]
-  );
-  const allVisibleSelected = list.length > 0 && visibleSelectedCount === list.length;
-  const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected;
+  const allVisibleSelected = selection.allPageSelected;
+  const someVisibleSelected = selection.somePageSelected;
 
   const toggleSelectAll = useCallback(() => {
     if (scopeActionsPaused) return;
-    if (allVisibleSelected) {
-      const visibleIds = new Set(list.map((item) => item.id));
-      setSelectedIds((prev) => prev.filter((id) => !visibleIds.has(id)));
-      return;
-    }
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      for (const item of list) next.add(item.id);
-      return Array.from(next);
-    });
-  }, [allVisibleSelected, list, scopeActionsPaused]);
+    selection.toggleAllOnPage();
+  }, [scopeActionsPaused, selection]);
 
-  const toggleSelectRow = (id: number) => {
+  const toggleSelectRow = useCallback((id: number) => {
     if (scopeActionsPaused) return;
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
-  };
+    selection.toggleRow(id);
+  }, [scopeActionsPaused, selection]);
 
   const resourceTypeOptions = useMemo(() => [
     { value: 'all', label: text.shareLinks.filterTypeAll },
@@ -340,7 +368,7 @@ export function ShareLinksPage() {
           : variables.ids;
       setBulkDeleteOpen(false);
       setCleanInactiveOpen(false);
-      setSelectedIds([]);
+      selection.clearSelection();
       if (deleted > 0 && dissolveIds.length > 0) {
         await runDeleteRowsEffect(dissolveIds, { scope: tableBoxRef.current });
       }
@@ -428,27 +456,33 @@ export function ShareLinksPage() {
             {/* Row 1：左搜索（邮箱/备注/链接标识）+ 类型/状态下拉 + 重置 | 右 清理已失效 + 创建分享 */}
             <div className="console-list-toolbar-row">
               <div className="console-list-toolbar-left">
-                <label className="table-toolbar-search console-list-toolbar-search">
+                <form
+                  className="table-toolbar-search console-list-toolbar-search"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    submitSearch(searchDraft);
+                  }}
+                >
                   <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
                   <input
                     type="search"
-                    value={searchTerm}
-                    onChange={(event) => handleSearchChange(event.target.value)}
+                    value={searchDraft}
+                    onChange={(event) => setSearchDraft(event.target.value)}
                     placeholder={text.shareLinks.searchPlaceholder}
                     aria-label={text.shareLinks.searchAria}
                   />
-                  {searchTerm ? (
+                  {searchDraft || search ? (
                     <button
                       type="button"
                       className="table-toolbar-search-clear"
-                      onClick={() => handleSearchChange('')}
+                      onClick={() => submitSearch('')}
                       aria-label={text.common.clear}
                       title={text.common.clear}
                     >
                       <X size={12} aria-hidden="true" />
                     </button>
                   ) : null}
-                </label>
+                </form>
                 <SelectDropdown
                   size="sm"
                   className={`console-toolbar-select${resourceTypeFilter !== 'all' ? ' is-active' : ''}`}
@@ -509,24 +543,32 @@ export function ShareLinksPage() {
                 <span className="external-stat-pill">
                   <span className="external-stat-bar is-neutral" aria-hidden="true" />
                   <span>{text.shareLinks.statAll}</span>
-                  <strong className="external-stat-value">{summary.total}</strong>
+                  <strong className="external-stat-value">
+                    {links.isLoading || links.isError ? '—' : summary.total}
+                  </strong>
                 </span>
                 <span className="external-stat-pill">
                   <span className="external-stat-bar is-good" aria-hidden="true" />
                   <span>{text.shareLinks.statActive}</span>
-                  <strong className="external-stat-value">{summary.active}</strong>
+                  <strong className="external-stat-value">
+                    {links.isLoading || links.isError ? '—' : summary.active}
+                  </strong>
                 </span>
                 <span className="external-stat-pill">
                   <span className="external-stat-bar is-warn" aria-hidden="true" />
                   <span>{text.shareLinks.statInactive}</span>
-                  <strong className="external-stat-value">{summary.inactive}</strong>
+                  <strong className="external-stat-value">
+                    {links.isLoading || links.isError ? '—' : summary.inactive}
+                  </strong>
                 </span>
                 <span className="external-stat-pill">
                   <span className="external-stat-bar is-neutral" aria-hidden="true" />
                   <span>{text.shareLinks.statAccesses}</span>
-                  <strong className="external-stat-value">{summary.total_accesses}</strong>
+                  <strong className="external-stat-value">
+                    {links.isLoading || links.isError ? '—' : summary.total_accesses}
+                  </strong>
                 </span>
-                {hasActiveFilter ? (
+                {hasActiveFilter && !links.isLoading && !links.isError ? (
                   <span className="external-toolbar-match-meta">
                     {isZh
                       ? `已匹配 ${totalCount} / ${summary.total}`
@@ -683,10 +725,11 @@ export function ShareLinksPage() {
           <PaginationControls
             page={links.data?.page || page}
             totalPages={links.data?.total_pages || 1}
-            totalItems={links.data?.total ?? totalCount}
+            totalItems={links.isLoading || links.isError ? undefined : (links.data?.total ?? totalCount)}
+            disabled={links.isError}
             onPageChange={handlePageChange}
             rowsPerPage={pageSize}
-            rowsPerPageOptions={SHARE_PAGE_SIZE_OPTIONS}
+            rowsPerPageOptions={STANDARD_PAGE_SIZE_OPTIONS}
             onRowsPerPageChange={handlePageSizeChange}
             rowsPerPageLabel={text.common.rowsPerPage}
           />
@@ -759,7 +802,7 @@ export function ShareLinksPage() {
           }
           setDeleteTarget(null);
           setDissolveTarget(null);
-          setSelectedIds((prev) => prev.filter((id) => id !== target.id));
+          selection.clearSelection();
           setSingleDeleteAnimatingId(target.id);
           try {
             await runDeleteRowsEffect([target.id], {
@@ -780,7 +823,7 @@ export function ShareLinksPage() {
 
       <BulkActionDock
         count={selectedIds.length}
-        onClear={() => setSelectedIds([])}
+        onClear={selection.clearSelection}
         clearLabel={isZh ? '取消选择' : 'Clear'}
         disabled={bulkActionPending || scopeActionsPaused}
         clearDisabled={bulkActionPending}
@@ -943,10 +986,11 @@ function ShareAccessLogsModal({ link, onClose }: { link: ShareLinkDTO; onClose: 
   const [page, setPage] = useState(1);
   const logs = useQuery({
     queryKey: ['share-link-access-logs', link.id, page],
-    queryFn: () => api<PaginatedResponse<ShareLinkAccessLogDTO>>(`/api/share-links/${link.id}/access-logs?page=${page}&per_page=20`),
-    // 同一链接翻页时保留上一页日志，防止切换链接时错显旧链接日志
-    placeholderData: (previousData, previousQuery) =>
-      previousQuery?.queryKey[1] === link.id ? keepPreviousData(previousData) : undefined,
+    queryFn: ({ signal }) =>
+      api<PaginatedResponse<ShareLinkAccessLogDTO>>(
+        `/api/share-links/${link.id}/access-logs?page=${page}&per_page=20`,
+        { signal }
+      ),
     retry: false
   });
   return (

@@ -1,11 +1,20 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory } from '@tanstack/history';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DraftForm } from '../features/batch-review/DraftForm';
+import { TaskDetail } from '../features/batch-review/TaskDetail';
+import {
+  readBatchReviewReturnSearch,
+  sanitizeBatchReviewReturnSearch,
+} from '../features/batch-review/returnNavigation';
+import { registerAppRouterBridge } from '../lib/routerBridge';
 import { resolvePageFromHash, useAppStore } from '../store';
 import { BatchReviewPage } from './BatchReviewPage';
 
 const base = '/api/batch-tasks';
+const appBase = '/api/app/batch-tasks';
 const a = 'a@example.test';
 const b = 'b@example.test';
 const date = '2026-12-18T10:00:00Z';
@@ -93,6 +102,51 @@ const summary = ({
   duration_minutes,
 });
 
+const pageTasks = (
+  items: ReturnType<typeof summary>[],
+  opts?: { page?: number; per_page?: number; total?: number; total_pages?: number }
+) => ({
+  items,
+  page: opts?.page ?? 1,
+  per_page: opts?.per_page ?? 50,
+  total: opts?.total ?? items.length,
+  total_pages: opts?.total_pages ?? 1,
+  summary: {
+    total: opts?.total ?? items.length,
+    draft: items.filter((item) => item.status === 'draft').length,
+    partial: items.filter((item) => item.status === 'partial').length,
+    running: items.filter((item) => item.status === 'running').length,
+    checking: items.filter((item) => item.status === 'checking').length,
+    completed: items.filter((item) => item.status === 'completed').length,
+    stopped: items.filter((item) => item.status === 'stopped').length,
+  },
+});
+
+const pageItems = (
+  targets: Array<Record<string, unknown>>,
+  opts?: { page?: number; per_page?: number; total?: number; total_pages?: number }
+) => ({
+  items: targets,
+  page: opts?.page ?? 1,
+  per_page: opts?.per_page ?? 50,
+  total: opts?.total ?? targets.length,
+  total_pages: opts?.total_pages ?? 1,
+  summary: {
+    total: opts?.total ?? targets.length,
+    pending: targets.filter((t) => t.status === 'pending').length,
+    waiting: targets.filter((t) => t.status === 'waiting').length,
+    review: targets.filter((t) => t.status === 'review').length,
+    confirmed: targets.filter((t) => t.status === 'confirmed').length,
+    missed: targets.filter((t) => t.status === 'missed').length,
+    incomplete: targets.filter((t) => t.status === 'incomplete').length,
+    stopped: targets.filter((t) => t.status === 'stopped').length,
+    corrected: targets.filter((t) => Boolean(t.corrected)).length,
+  },
+});
+
+const isAppListUrl = (url: string) => url === appBase || url.startsWith(`${appBase}?`);
+const isAppItemsUrl = (url: string) => /^\/api\/app\/batch-tasks\/\d+\/items(?:\?|$)/.test(url);
+
 describe('batch review workspace', () => {
   let client: QueryClient;
   let root: Root;
@@ -107,7 +161,7 @@ describe('batch review workspace', () => {
       (el) => el.getAttribute('aria-label') === label || el.textContent?.trim() === label
     );
   async function until(check: () => boolean) {
-    const deadline = Date.now() + 1600;
+    const deadline = Date.now() + 1800;
     while (!check() && Date.now() < deadline) {
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 8));
@@ -150,6 +204,9 @@ describe('batch review workspace', () => {
 
   beforeEach(() => {
     calls.length = 0;
+    registerAppRouterBridge(null);
+    sessionStorage.clear();
+    localStorage.clear();
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
       const method = init.method ?? 'GET';
@@ -161,9 +218,15 @@ describe('batch review workspace', () => {
       });
       return handle(url, method);
     });
-    handle = (url) =>
-      url === base ? ok([summary(done), summary(other)]) : ok(url.endsWith('/2') ? other : done);
-    window.history.replaceState(null, '', '/#/batch-review');
+    handle = (url) => {
+      if (isAppListUrl(url)) return ok(pageTasks([summary(done), summary(other)]));
+      if (isAppItemsUrl(url)) {
+        const taskObj = url.includes('/2/items') ? other : done;
+        return ok(pageItems(taskObj.targets));
+      }
+      return ok(url.endsWith('/2') ? other : done);
+    };
+    window.history.replaceState(null, '', '/app/batch-review');
     useAppStore.setState({ ...useAppStore.getInitialState(), language: 'zh-CN' });
     client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -172,10 +235,13 @@ describe('batch review workspace', () => {
     document.body.appendChild(container);
     root = createRoot(container);
   });
+
   afterEach(() => {
     act(() => root.unmount());
+    registerAppRouterBridge(null);
     client.clear();
     container.remove();
+    sessionStorage.clear();
     window.history.replaceState(null, '', '/');
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -183,7 +249,12 @@ describe('batch review workspace', () => {
 
   it('routes to the workspace, blocks conflicting pasted values and previews without starting', async () => {
     expect(resolvePageFromHash('#/batch-review')).toEqual({ page: 'batch-review', unknown: false });
-    handle = (url, method) => (url === base && method === 'GET' ? ok([]) : ok(draft));
+    let currentTask: typeof draft | typeof partial | typeof done = draft;
+    handle = (url, method) => {
+      if (isAppListUrl(url) && method === 'GET') return ok(pageTasks([]));
+      if (isAppItemsUrl(url)) return ok(pageItems(currentTask.targets));
+      return ok(currentTask);
+    };
     await render();
     await click('新建任务');
     await fill('任务名称', ' 发货 ');
@@ -217,14 +288,14 @@ describe('batch review workspace', () => {
     expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('1');
     await click('取消', document.querySelector('[role="alertdialog"]')!);
     expect(writes()).toHaveLength(1);
-    handle = () => ok(partial);
+    currentTask = partial;
     await click('仅启动就绪项');
     await confirm();
     await until(() => !!button('启动补充轮'));
     expect(writes()[1]).toMatchObject({ url: `${base}/1/start`, body: { split: true } });
-    expect(field(`预期值 ${a}`)).toBeNull();
+    await until(() => field(`预期值 ${a}`) === null);
     await fill(`预期值 ${b}`, 'P-2');
-    handle = () => ok(done);
+    currentTask = done;
     await click('启动补充轮');
     await until(() => !!container.textContent?.includes('待人工核对'));
     expect(writes()[2]).toMatchObject({
@@ -247,6 +318,7 @@ describe('batch review workspace', () => {
           total_pages: 2,
         });
       }
+      if (isAppListUrl(url)) return ok(pageTasks([]));
       return method === 'POST' ? fail('duration is outside the allowed range', 400) : ok([]);
     };
     await render();
@@ -287,7 +359,9 @@ describe('batch review workspace', () => {
     ).toBe(true);
     expect(
       calls.every(
-        ({ url, key }) => key === null && (url.startsWith('/api/mailboxes?') || url === base)
+        ({ url, key }) =>
+          key === null &&
+          (url.startsWith('/api/mailboxes?') || url === base || isAppListUrl(url))
       )
     ).toBe(true);
   });
@@ -301,23 +375,25 @@ describe('batch review workspace', () => {
       'evidence_unavailable',
       'check_timeout',
     ];
-    handle = (url) =>
-      url === base
-        ? ok([summary(done)])
-        : ok({
-            ...done,
-            status: 'running',
-            total: 6,
-            rounds: [round, { ...round, id: 9, status: 'checking' }],
-            targets: problems.map((problem, index) => ({
-              ...first,
-              id: index + 1,
-              problem,
-              email: `row${index}@example.test`,
-              status: 'review',
-              round_id: index === 3 ? 8 : 9,
-            })),
-          });
+    const detailedTask = {
+      ...done,
+      status: 'running',
+      total: 6,
+      rounds: [round, { ...round, id: 9, status: 'checking' }],
+      targets: problems.map((problem, index) => ({
+        ...first,
+        id: index + 1,
+        problem,
+        email: `row${index}@example.test`,
+        status: 'review',
+        round_id: index === 3 ? 8 : 9,
+      })),
+    };
+    handle = (url) => {
+      if (isAppListUrl(url)) return ok(pageTasks([summary(done)]));
+      if (isAppItemsUrl(url)) return ok(pageItems(detailedTask.targets));
+      return ok(detailedTask);
+    };
     await render();
     await open();
     await until(() => !!container.textContent?.includes('row5@'));
@@ -347,6 +423,38 @@ describe('batch review workspace', () => {
     expect(writes()).toHaveLength(0);
   });
 
+  it('T14.1: DraftForm refresh/remount does not auto-submit and restores a blank form without resurrecting unsaved draft', async () => {
+    const onBack = vi.fn();
+    const onCreated = vi.fn();
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <DraftForm userId={7} initialEmails={[]} onBack={onBack} onCreated={onCreated} />
+        </QueryClientProvider>
+      );
+    });
+    await fill('任务名称', '未保存草稿');
+    await fill('时长（分钟）', '20');
+    await fill('粘贴清单', `${a}\tCODE-1`);
+    expect(writes()).toHaveLength(0);
+    // 模拟刷新（卸载并重新挂载空白新建页）
+    await act(async () => {
+      root.render(null);
+    });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <DraftForm userId={7} initialEmails={[]} onBack={onBack} onCreated={onCreated} />
+        </QueryClientProvider>
+      );
+    });
+    expect(field('任务名称').value).toBe('');
+    expect(field('时长（分钟）').value).toBe('');
+    expect(field('粘贴清单').value).toBe('');
+    expect(writes()).toHaveLength(0);
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
   it('preselects receipt addresses, never submits on entry and clears the draft on identity change', async () => {
     await render([a, b]);
     expect(container.textContent).toContain(a);
@@ -363,22 +471,29 @@ describe('batch review workspace', () => {
     try {
       let reads = 0;
       const ready = { ...draft, targets: [first, { ...second, expected: 'P-2', problem: '' }] };
+      let currentDetail: typeof ready | typeof done = ready;
       handle = (url) => {
-        if (url === base) return ok([summary(ready)]);
-        if (url.endsWith('/start')) return ok({ ...ready, status: 'running' });
+        if (isAppListUrl(url)) return ok(pageTasks([summary(ready)]));
+        if (url.endsWith('/start')) {
+          currentDetail = { ...ready, status: 'running' };
+          return ok(currentDetail);
+        }
+        if (isAppItemsUrl(url)) return ok(pageItems(currentDetail.targets));
         reads += 1;
-        return ok(reads === 1 ? ready : reads === 2 ? { ...ready, status: 'checking' } : done);
+        currentDetail =
+          reads === 1 ? ready : reads === 2 ? { ...ready, status: 'checking' } : done;
+        return ok(currentDetail);
       };
       const advance = async (ms: number) =>
         act(async () => {
           await vi.advanceTimersByTimeAsync(ms);
         });
       await render();
-      await advance(10);
+      await advance(20);
       await act(async () => button('打开任务 #1')!.click());
-      await advance(10);
+      await advance(20);
       await act(async () => button('启动整批')!.click());
-      await advance(10);
+      await advance(20);
       expect(writes()[0]).toMatchObject({ url: `${base}/1/start`, body: { split: false } });
       await advance(15000);
       await advance(15000);
@@ -395,16 +510,22 @@ describe('batch review workspace', () => {
 
   it('rechecks an unavailable mailbox without creating it, then permits an all-blank manual round', async () => {
     let available = false;
+    let currentTargets = [
+      { ...first, expected: '' },
+      { ...second, problem: 'mailbox_unavailable' },
+    ];
     handle = (url, method) => {
-      if (url === base) return ok([summary(draft)]);
-      if (method === 'POST') return ok(done);
-      return ok({
-        ...draft,
-        targets: [
-          { ...first, expected: '' },
-          { ...second, problem: available ? '' : 'mailbox_unavailable' },
-        ],
-      });
+      if (isAppListUrl(url)) return ok(pageTasks([summary(draft)]));
+      if (method === 'POST') {
+        currentTargets = done.targets;
+        return ok(done);
+      }
+      if (isAppItemsUrl(url)) return ok(pageItems(currentTargets));
+      currentTargets = [
+        { ...first, expected: '' },
+        { ...second, problem: available ? '' : 'mailbox_unavailable' },
+      ];
+      return ok({ ...draft, targets: currentTargets });
     };
     await render();
     await open();
@@ -423,15 +544,15 @@ describe('batch review workspace', () => {
 
   it('does not replay a start when the reply is lost and re-reads the original task', async () => {
     let started = false;
+    const readyTask = { ...draft, targets: [first, { ...second, expected: 'P-2', problem: '' }] };
     handle = (url, method) => {
-      if (url === base) return ok([summary(draft)]);
+      if (isAppListUrl(url)) return ok(pageTasks([summary(draft)]));
       if (method === 'POST') {
         started = true;
         throw new TypeError('network');
       }
-      return ok(
-        started ? done : { ...draft, targets: [first, { ...second, expected: 'P-2', problem: '' }] }
-      );
+      if (isAppItemsUrl(url)) return ok(pageItems((started ? done : readyTask).targets));
+      return ok(started ? done : readyTask);
     };
     await render();
     await open();
@@ -441,26 +562,31 @@ describe('batch review workspace', () => {
     await click('刷新');
     await until(() => !!container.textContent?.includes('待人工核对'));
     expect(writes()).toHaveLength(1);
-    expect(calls.at(-1)?.url).toBe(`${base}/1`);
+    expect(calls.some((c) => c.url === `${base}/1`)).toBe(true);
   });
 
   it('shows incomplete and stopped separately and sends one stop only on confirmation', async () => {
+    let stoppedTask: typeof done | null = null;
+    const checkingTask = {
+      ...done,
+      status: 'checking',
+      rounds: [round, { ...round, id: 9, status: 'checking' }],
+    };
     handle = (url) => {
-      if (url === base) return ok([summary(draft)]);
-      if (url.endsWith('/stop'))
-        return ok({
+      if (isAppListUrl(url)) return ok(pageTasks([summary(draft)]));
+      if (url.endsWith('/stop')) {
+        stoppedTask = {
           ...done,
           status: 'stopped',
           targets: [
             { ...first, status: 'stopped', round_id: 8 },
             { ...second, status: 'incomplete', round_id: 8 },
           ],
-        });
-      return ok({
-        ...done,
-        status: 'checking',
-        rounds: [round, { ...round, id: 9, status: 'checking' }],
-      });
+        };
+        return ok(stoppedTask);
+      }
+      if (isAppItemsUrl(url)) return ok(pageItems((stoppedTask ?? checkingTask).targets));
+      return ok(stoppedTask ?? checkingTask);
     };
     await render();
     await open();
@@ -477,7 +603,8 @@ describe('batch review workspace', () => {
   it('binds confirmation to the round shown before a new round arrives', async () => {
     const running = { ...done, status: 'running', rounds: [{ ...round, status: 'running' }] };
     handle = (url, method) => {
-      if (url === base) return ok([summary(running)]);
+      if (isAppListUrl(url)) return ok(pageTasks([summary(running)]));
+      if (isAppItemsUrl(url)) return ok(pageItems(running.targets));
       return method === 'POST' ? fail('batch state changed') : ok(running);
     };
     await render();
@@ -498,7 +625,8 @@ describe('batch review workspace', () => {
 
   it('does not adopt a newer target revision while editing a correction', async () => {
     handle = (url, method) => {
-      if (url === base) return ok([summary(done)]);
+      if (isAppListUrl(url)) return ok(pageTasks([summary(done)]));
+      if (isAppItemsUrl(url)) return ok(pageItems(done.targets));
       if (url.includes('/candidates')) return ok([]);
       return method === 'POST' ? fail('version conflict') : ok(done);
     };
@@ -524,36 +652,39 @@ describe('batch review workspace', () => {
 
   it('uses only session candidates and preserves the original result after confirmation and withdrawal', async () => {
     let corrected = false;
+    const currentSnapshot = () => ({
+      ...done,
+      confirmed: corrected ? 2 : 1,
+      targets: [
+        done.targets[0],
+        {
+          ...done.targets[1],
+          revision: corrected ? 6 : 5,
+          status: corrected ? 'confirmed' : 'review',
+          original_status: 'review',
+          corrected,
+        },
+      ],
+      corrections: corrected
+        ? [{ target_id: 12, reason: '编号相符', action: 'confirm', created_at: date }]
+        : [],
+    });
     handle = (url, method) => {
-      if (url === base) return ok([summary(done)]);
+      if (isAppListUrl(url)) return ok(pageTasks([summary(done)]));
       if (url.includes('/candidates'))
         return ok([
           { id: 'm2', subject: '包裹通知', from_address: 'sender@example.test', accepted_at: date },
         ]);
       if (method === 'POST') corrected = !corrected;
-      return ok({
-        ...done,
-        confirmed: corrected ? 2 : 1,
-        targets: [
-          done.targets[0],
-          {
-            ...done.targets[1],
-            revision: corrected ? 6 : 5,
-            status: corrected ? 'confirmed' : 'review',
-            original_status: 'review',
-            corrected,
-          },
-        ],
-        corrections: corrected
-          ? [{ target_id: 12, reason: '编号相符', action: 'confirm', created_at: date }]
-          : [],
-      });
+      const snap = currentSnapshot();
+      if (isAppItemsUrl(url)) return ok(pageItems(snap.targets));
+      return ok(snap);
     };
     await render();
     await open();
     await click(`核对 ${b}`);
     await until(() => !!document.body.textContent?.includes('包裹通知'));
-    expect(calls.at(-1)?.url).toBe(`${base}/1/candidates?target_id=12`);
+    expect(calls.some((c) => c.url === `${base}/1/candidates?target_id=12`)).toBe(true);
     await act(async () => document.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
     expect(button('确认此信')?.disabled).toBe(true);
     await fill('更正原因', '编号相符');
@@ -575,7 +706,8 @@ describe('batch review workspace', () => {
 
   it('replaces evidence directly without first withdrawing the old result', async () => {
     handle = (url) => {
-      if (url === base) return ok([summary(done)]);
+      if (isAppListUrl(url)) return ok(pageTasks([summary(done)]));
+      if (isAppItemsUrl(url)) return ok(pageItems(done.targets));
       if (url.includes('/candidates'))
         return ok([
           {
@@ -607,11 +739,16 @@ describe('batch review workspace', () => {
 
   it('discards a late task response, does not offer quick corrections, and reuses only addresses', async () => {
     let resolve!: (data: Response) => void;
-    const delayed = new Promise<Response>((done) => {
-      resolve = done;
+    const delayed = new Promise<Response>((doneResolve) => {
+      resolve = doneResolve;
     });
-    handle = (url) =>
-      url === base ? ok([summary(done), summary(other)]) : url.endsWith('/1') ? delayed : ok(other);
+    handle = (url) => {
+      if (isAppListUrl(url)) return ok(pageTasks([summary(done), summary(other)]));
+      if (isAppItemsUrl(url)) {
+        return ok(pageItems(url.includes('/2/items') ? other.targets : done.targets));
+      }
+      return url.endsWith('/1') ? delayed : ok(other);
+    };
     await render();
     await open();
     await click('返回任务列表');
@@ -631,7 +768,8 @@ describe('batch review workspace', () => {
     const value = crypto.randomUUID();
     let hasKey = false;
     handle = (url, method) => {
-      if (url === base) return ok([summary(done)]);
+      if (isAppListUrl(url)) return ok(pageTasks([summary(done)]));
+      if (isAppItemsUrl(url)) return ok(pageItems(done.targets));
       if (url.endsWith('/key')) {
         hasKey = true;
         return ok({ key_id: 17, plain_key: value });
@@ -682,32 +820,11 @@ describe('batch review workspace', () => {
     ]);
   });
 
-  it('renders read-only stat pills on list and detail without fabricating zeros while loading', async () => {
+  it('T14.1: renders server-paginated W05 list with Q7 privacy search, filters, 50/200/500 pagination, and dash stats while loading', async () => {
     let resolveList!: (res: Response) => void;
     const pendingList = new Promise<Response>((resolve) => {
       resolveList = resolve;
     });
-    handle = (url) => (url === base ? pendingList : ok(done));
-    await render();
-    expect(container.querySelector('.batch-stat-pills')).toBeNull();
-    await act(async () => resolveList(ok([summary(done), summary({ ...partial, id: 3 })])));
-    await until(() => container.querySelectorAll('.batch-stat-pill').length === 4);
-    const listPills = Array.from(container.querySelectorAll('.batch-stat-pill'));
-    expect(listPills.every((el) => el.tagName !== 'BUTTON' && !el.hasAttribute('aria-pressed'))).toBe(true);
-    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('全部任务2');
-    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('进行中1');
-    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('已完成1');
-    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('草稿0');
-    await open(1);
-    await until(() => container.querySelectorAll('.batch-stat-pill').length === 4);
-    const detailPills = Array.from(container.querySelectorAll('.batch-stat-pill'));
-    expect(detailPills.every((el) => el.tagName !== 'BUTTON' && !el.hasAttribute('aria-pressed'))).toBe(true);
-    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('总地址2');
-    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('已确认1');
-    expect(container.querySelector('.batch-stat-pills')?.textContent).toContain('需人工 / 异常1');
-  });
-
-  it('places the primary create CTA in toolbar right and supports search, filters, sorting and empty states', async () => {
     const third = {
       ...draft,
       id: 3,
@@ -719,62 +836,186 @@ describe('batch review workspace', () => {
       confirmed: 5,
       pending: 0,
     };
-    handle = (url) => (url === base ? ok([summary(done), summary(other), summary(third)]) : ok(done));
+    let firstLoad = true;
+    handle = (url) => {
+      if (isAppListUrl(url)) {
+        if (firstLoad) {
+          firstLoad = false;
+          return pendingList;
+        }
+        const params = new URL(url, window.location.origin).searchParams;
+        const all = [summary(done), summary(other), summary(third)];
+        const filtered = all.filter((item) => {
+          const st = params.get('status');
+          const md = params.get('mode');
+          const q = (params.get('q') ?? '').trim().toLowerCase();
+          if (st && item.status !== st) return false;
+          if (md && item.mode !== md) return false;
+          if (q && !item.name.toLowerCase().includes(q) && !`#${item.id}`.includes(q)) return false;
+          return true;
+        });
+        return ok(pageTasks(filtered, { per_page: Number(params.get('per_page') || 50) }));
+      }
+      if (isAppItemsUrl(url)) return ok(pageItems(done.targets));
+      return ok(done);
+    };
+
     await render();
-    await until(() => container.querySelectorAll('.batch-task-row').length === 3);
+    // 加载态下统计胶囊显式显示「—」，绝不冒充 0
+    expect(container.querySelector('[data-stat-key="total"] .dwb-stat-value')?.textContent).toBe('—');
+    expect(container.querySelector('[data-stats-unavailable="true"]')).not.toBeNull();
 
-    // 页头无主按钮，主 CTA 统一位于工具栏右上侧
-    expect(container.querySelector('.ui-page-header-actions')).toBeNull();
-    const toolbarRight = container.querySelector('.console-list-toolbar-right');
-    expect(toolbarRight?.textContent).toContain('新建任务');
+    await act(async () => resolveList(ok(pageTasks([summary(done), summary(other), summary(third)]))));
+    await until(() => container.querySelectorAll('tbody .batch-task-row').length === 3);
 
-    // 搜索按名称和 #ID 过滤，并动态显示重置按钮
-    expect(container.querySelector('.console-toolbar-reset')).toBeNull();
-    await fill('搜索核对任务', '#3');
-    expect(container.querySelectorAll('.batch-task-row')).toHaveLength(1);
-    expect(container.textContent).toContain('紧急补发');
-    expect(container.textContent).toContain('已匹配 1 / 3');
-    expect(container.querySelector('.console-toolbar-reset')).toBeTruthy();
+    expect(container.querySelector('[data-stat-key="total"] .dwb-stat-value')?.textContent).toBe('3');
+    expect(container.querySelector('[data-stat-key="in_progress"] .dwb-stat-value')?.textContent).toBe('1');
+    expect(container.querySelector('[data-stat-key="completed"] .dwb-stat-value')?.textContent).toBe('2');
 
-    // 无匹配结果时展示筛选空态与重置按钮
-    await fill('搜索核对任务', '不存在的任务');
-    expect(container.querySelectorAll('.batch-task-row')).toHaveLength(0);
-    expect(container.textContent).toContain('没有符合筛选条件的核对任务');
-    await click('重置', container.querySelector('.empty-state')!);
-    expect(container.querySelectorAll('.batch-task-row')).toHaveLength(3);
-    expect(container.querySelector('.console-toolbar-reset')).toBeNull();
+    // 工具栏右上固定「新建任务」CTA
+    expect(container.querySelector('.dwb-toolbar-right')?.textContent).toContain('新建任务');
 
-    // 按模式筛选（快速收信）
-    await click('按模式筛选任务');
-    const quickOption = Array.from(document.querySelectorAll('[role="option"]')).find(
-      (el) => el.textContent?.trim() === '快速收信'
-    ) as HTMLElement | undefined;
-    expect(quickOption).toBeTruthy();
-    await act(async () => quickOption!.click());
-    expect(container.querySelectorAll('.batch-task-row')).toHaveLength(2);
-    expect(container.textContent).not.toContain('发货 #1');
+    // Q7 手动提交搜索：输入后不立即查询，点击搜索后才发 q=，且地址栏仅写 has_q=1 不暴露明文词
+    const searchInput = container.querySelector<HTMLInputElement>('.dwb-search-input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        searchInput,
+        '紧急补发'
+      );
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(calls.some((c) => c.url.includes('q='))).toBe(false);
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-search-submit="true"]')!.click();
+    });
+    await until(() => container.querySelectorAll('tbody .batch-task-row').length === 1);
+    expect(window.location.search).toContain('has_q=1');
+    expect(window.location.search).not.toContain('紧急补发');
+    expect(calls.some((c) => c.url.includes('q=%E7%B4%A7%E6%80%A5%E8%A1%A5%E5%8F%91'))).toBe(true);
 
-    // 按进度排序：紧急补发 (5/5=100%) 应排在 第二份 (0/1=0%) 之前
-    await click('任务排序方式');
-    const progressOption = Array.from(document.querySelectorAll('[role="option"]')).find(
-      (el) => el.textContent?.trim() === '按进度排序'
-    ) as HTMLElement | undefined;
-    expect(progressOption).toBeTruthy();
-    await act(async () => progressOption!.click());
-    const orderedRows = Array.from(container.querySelectorAll('.batch-task-row')).map((el) =>
-      el.getAttribute('aria-label')
+    // 切换每页条数 50 -> 200
+    const perPageBtn = container.querySelector<HTMLButtonElement>(
+      'nav.pagination .pagination-page-size-select button'
+    )!;
+    expect(perPageBtn).not.toBeNull();
+    await act(async () => perPageBtn.click());
+    const options = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
+    expect(options.map((o) => o.textContent?.trim())).toEqual(['50', '200', '500']);
+    const opt200 = options.find((o) => o.textContent?.trim() === '200')!;
+    await act(async () => opt200.click());
+    await until(() => calls.some((c) => c.url.includes('per_page=200')));
+    expect(window.location.search).toContain('pageSize=200');
+  });
+
+  it('T14.1: opening D02 from W05 and clicking Back restores list filters via history.back() without storing free-text keywords', async () => {
+    const history = createMemoryHistory({
+      initialEntries: ['/app/batch-review?status=completed&mode=quick&pageSize=200&has_q=1'],
+    });
+    const backSpy = vi.spyOn(history, 'back');
+    registerAppRouterBridge({
+      history,
+      navigateHref: (href, options) => {
+        if (options?.replace) {
+          history.replace(href, options.state, { ignoreBlocker: options.ignoreBlocker });
+        } else {
+          history.push(href, options?.state, { ignoreBlocker: options?.ignoreBlocker });
+        }
+        history.flush();
+      },
+    });
+
+    window.history.replaceState(
+      null,
+      '',
+      '/app/batch-review?status=completed&mode=quick&pageSize=200&has_q=1'
     );
-    expect(orderedRows).toEqual(['打开任务 #3', '打开任务 #2']);
+    await render();
+    await until(() => container.querySelectorAll('.batch-task-row').length > 0);
 
-    // 空列表时展示解释文案，工具栏已有「新建任务」故空态不重复放主 CTA
-    handle = () => ok([]);
-    await click('刷新');
-    await until(() => !!container.textContent?.includes('还没有核对任务'));
-    expect(container.textContent).toContain('任务专用只读 API');
-    expect(container.querySelector('.empty-state-action')).toBeNull();
-    await click('新建任务');
-    await until(() => !!field('任务名称'));
-    // 进入新建草稿视图后页头不再重复显示列表主 CTA
-    expect(container.querySelector('.ui-page-header-actions')).toBeNull();
+    // 从列表点击打开任务 #1 → 路由跳至 /app/batch-review/1 且 history.state 带返回标记
+    await click('打开任务 #1');
+    expect(history.location.pathname).toBe('/app/batch-review/1');
+    expect((history.location.state as { fromBatchReviewList?: boolean })?.fromBatchReviewList).toBe(
+      true
+    );
+    // sessionStorage 兜底只存脱敏结构化 query，绝不含 q / has_q
+    const saved = readBatchReviewReturnSearch(7);
+    expect(saved).toContain('status=completed');
+    expect(saved).toContain('mode=quick');
+    expect(saved).not.toContain('has_q');
+    expect(sanitizeBatchReviewReturnSearch('?status=draft&q=secret&has_q=1&mode=quick')).toBe(
+      '?status=draft&mode=quick'
+    );
+
+    // 挂载 D02 TaskDetail 并点击「返回任务列表」→ 优先执行 history.back() 恢复原始列表 URL 与历史项
+    const onBack = vi.fn();
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <TaskDetail userId={7} id={1} onBack={onBack} onReuse={vi.fn()} />
+        </QueryClientProvider>
+      );
+    });
+    await until(() => !!button('返回任务列表'));
+    await click('返回任务列表');
+
+    expect(backSpy).toHaveBeenCalledOnce();
+    expect(history.location.pathname).toBe('/app/batch-review');
+    expect(history.location.search).toBe('?status=completed&mode=quick&pageSize=200&has_q=1');
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('T14.1: D02 ResultList uses server pagination and filters from GET /api/app/batch-tasks/:id/items without auto-mutating', async () => {
+    window.history.replaceState(null, '', '/app/batch-review/1');
+    handle = (url) => {
+      if (isAppItemsUrl(url)) {
+        const params = new URL(url, window.location.origin).searchParams;
+        const statusParam = params.get('status');
+        const qParam = (params.get('q') ?? '').trim().toLowerCase();
+        const filtered = done.targets.filter((row) => {
+          if (statusParam && row.status !== statusParam) return false;
+          if (qParam && !row.email.toLowerCase().includes(qParam)) return false;
+          return true;
+        });
+        return ok(pageItems(filtered, { per_page: Number(params.get('per_page') || 50) }));
+      }
+      return ok(done);
+    };
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <TaskDetail userId={7} id={1} onBack={vi.fn()} onReuse={vi.fn()} />
+        </QueryClientProvider>
+      );
+    });
+    await until(() => container.textContent?.includes(a) === true);
+    expect(container.textContent).toContain(b);
+    expect(writes()).toHaveLength(0);
+
+    // 逐址结果分页器支持 50/200/500
+    const perPageBtn = container.querySelector<HTMLButtonElement>(
+      'nav.pagination .pagination-page-size-select button'
+    )!;
+    expect(perPageBtn).not.toBeNull();
+    await act(async () => perPageBtn.click());
+    const options = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
+    expect(options.map((o) => o.textContent?.trim())).toEqual(['50', '200', '500']);
+    await act(async () => perPageBtn.click());
+
+    // 在逐址结果工具栏提交 Q7 搜索
+    const searchInput = container.querySelector<HTMLInputElement>('.dwb-search-input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(searchInput, b);
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-search-submit="true"]')!.click();
+    });
+    await until(() => !container.textContent?.includes(a) && Boolean(container.textContent?.includes(b)));
+    expect(container.textContent).toContain(b);
+    expect(window.location.search).toContain('has_q=1');
+    expect(window.location.search).not.toContain(b);
+    expect(writes()).toHaveLength(0);
   });
 });

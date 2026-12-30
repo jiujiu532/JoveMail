@@ -10,7 +10,6 @@ import { Topbar } from './Topbar';
 vi.mock('./NotificationBell', () => ({ NotificationBell: () => null }));
 vi.mock('./PublicHeaderTools', () => ({ PublicHeaderTools: () => null }));
 vi.mock('./HeaderVersionCheck', () => ({ HeaderVersionCheck: () => null }));
-vi.mock('../../pages/UserProfileDialog', () => ({ UserProfileDialog: () => null }));
 
 const adminUser: User = {
   id: 1,
@@ -248,7 +247,8 @@ describe('Topbar breadcrumb', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  it('renders the account popover header card as static non-interactive block without duplicating profile button', () => {
+  it('renders the account popover header card as static non-interactive block and routes account settings item to /app/account', () => {
+    window.history.replaceState(null, '', '/app/dashboard');
     renderTopbar('dashboard');
     const trigger = container.querySelector<HTMLButtonElement>('.header-account-btn')!;
     act(() => trigger.click());
@@ -259,7 +259,34 @@ describe('Topbar breadcrumb', () => {
     expect(card?.getAttribute('role')).toBeNull();
 
     const menuItems = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
-    const profileItems = menuItems.filter((btn) => btn.textContent?.includes('个人资料'));
-    expect(profileItems).toHaveLength(1);
+    const accountItems = menuItems.filter((btn) => btn.textContent?.includes('账号设置'));
+    expect(accountItems).toHaveLength(1);
+
+    // 点击头像菜单中的「账号设置」直达 W17 /app/account，不再打开旧弹窗
+    act(() => accountItems[0].click());
+    expect(window.location.pathname).toBe('/app/account');
+    expect(container.querySelector('.header-account-popover')).toBeNull();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('respects dirty draft guard when clicking account settings in the avatar menu', () => {
+    window.history.replaceState(null, '', '/admin/domains/inspections');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    renderTopbar('admin-dns', true);
+    act(() => container.querySelector<HTMLButtonElement>('.header-account-btn')!.click());
+    const accountItem = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((item) =>
+        item.textContent?.includes('账号设置')
+      )!;
+    act(() => accountItem().click());
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe('/admin/domains/inspections');
+    expect(container.querySelector('.header-account-popover')).not.toBeNull();
+
+    act(() => accountItem().click());
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(window.location.pathname).toBe('/app/account');
+    expect(container.querySelector('.header-account-popover')).toBeNull();
+    window.history.replaceState(null, '', '/');
   });
 });

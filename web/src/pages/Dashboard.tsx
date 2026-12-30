@@ -45,6 +45,8 @@ import { relativeTime } from '../lib/display';
 import { displayName } from '../lib/userDisplay';
 import { getStats } from '../lib/openapiClient';
 import { queryKeys } from '../lib/queryKeys';
+import { pageToStandardPath } from '../lib/routeCatalog';
+import { navigateViaRouter } from '../lib/routerBridge';
 import { useAppStore, type Page } from '../store';
 import { useAvailableDomains, validDomainList } from './inbox/useInboxQueries';
 import { domainAvailabilityGroups, domainSupportsAddressType } from './inbox/utils';
@@ -198,29 +200,33 @@ export function Dashboard({ user }: { user: User }) {
 
   const recentEmails = useQuery({
     queryKey: ['dashboard-recent-emails', RECENT_EMAILS_LIMIT],
-    queryFn: () => api<PaginatedResponse<MessageSummary>>(`/api/emails/recent?limit=${RECENT_EMAILS_LIMIT}`),
+    queryFn: ({ signal }) =>
+      api<PaginatedResponse<MessageSummary>>(`/api/emails/recent?limit=${RECENT_EMAILS_LIMIT}`, {
+        signal,
+      }),
     staleTime: 15_000,
     retry: false,
   });
 
   const timeseries = useQuery({
     queryKey: isDefaultRange ? ['stats-timeseries'] : ['stats-timeseries', dateRange.start, dateRange.end],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const params = new URLSearchParams({ start: dateRange.start, end: dateRange.end });
-      return api<TimeseriesStats>(`/api/stats/timeseries?${params.toString()}`);
+      return api<TimeseriesStats>(`/api/stats/timeseries?${params.toString()}`, { signal });
     },
     staleTime: 30_000,
   });
 
   const notifications = useQuery({
     queryKey: ['notifications-dashboard'],
-    queryFn: () => api<AppNotification[]>('/api/notifications?unread=true&limit=5'),
+    queryFn: ({ signal }) =>
+      api<AppNotification[]>('/api/notifications?unread=true&limit=5', { signal }),
     retry: false,
   });
 
   const quotaUsage = useQuery({
     queryKey: queryKeys.quotaUsage,
-    queryFn: () => api<QuotaUsageItem[]>('/api/quota/usage'),
+    queryFn: ({ signal }) => api<QuotaUsageItem[]>('/api/quota/usage', { signal }),
     staleTime: 30_000,
     retry: false,
   });
@@ -251,7 +257,7 @@ export function Dashboard({ user }: { user: User }) {
     (item) => item.type === 'MX_FAILED' || item.type === 'DOMAIN_EXPIRING' || item.type === 'DOMAIN_EXPIRED',
   );
   const userName = displayName(user);
-  const navigate = (page: Page) => useAppStore.getState().setPage(page);
+  const navigate = (page: Page) => navigateViaRouter(pageToStandardPath(page));
   const storageItem = quotaItems.get(STORAGE_QUOTA_DIMENSION);
   const storageLabelKey = quotaDimensionLabelKey(STORAGE_QUOTA_DIMENSION);
   const storageLabel = (storageLabelKey && text.pricing.dimension[storageLabelKey]) || STORAGE_QUOTA_DIMENSION;

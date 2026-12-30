@@ -97,13 +97,14 @@ describe('Sidebar', () => {
     useAppStore.setState({ page: 'admin-dns' });
     renderSidebar(<Sidebar user={user} visiblePage="dashboard" />);
     expect(container.querySelector('.sidebar-mode-switcher')).toBeNull();
-    // 5 个主静态分组（工作台/收件工作区/资产与连接/套餐与账单/开发集成），14 个已交付平铺主项 + 底栏 2 项（常见问题 + 意见反馈）
+    // 5 个主静态分组（工作台/收件工作区/资产与连接/套餐与账单/开发集成），15 个已交付平铺主项 + 底栏 3 项（常见问题 + 意见反馈 + 账号设置）
     expect(container.querySelectorAll('.sidebar-nav-group')).toHaveLength(5);
-    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(14);
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(15);
     expect(container.querySelector('.sidebar-nav .sidebar-footer')).toBeNull();
     expect(buttons('.sidebar-footer .nav-item').map((item) => item.textContent)).toEqual([
       '常见问题',
       '意见反馈',
+      '账号设置',
     ]);
     expect(buttons('[aria-current="page"]')[0].textContent).toBe('仪表盘');
   });
@@ -133,7 +134,7 @@ describe('Sidebar', () => {
       advanced_enabled: false,
     });
     renderSidebar(<Sidebar user={user} visiblePage="billing" />);
-    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(12);
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(13);
     expect(container.textContent).toContain('外部邮箱');
     expect(container.textContent).toContain('套餐定价');
     expect(container.textContent).toContain('个人账单');
@@ -146,10 +147,10 @@ describe('Sidebar', () => {
     expect(window.location.hash).toBe('');
   });
 
-  it('switches between 14+2 flat workspace items and 9 delivered admin entries, restores each mode and highlights the hub for deep links', () => {
+  it('switches between 15+3 flat workspace items and 9 delivered admin entries, restores each mode and highlights the hub for deep links', () => {
     renderSidebar(<AdminSidebar />);
     expect(buttons('.sidebar-mode-option[aria-pressed="true"]')[0].textContent).toBe('工作台');
-    expect(buttons('.nav-item')).toHaveLength(16);
+    expect(buttons('.nav-item')).toHaveLength(18);
     act(() => useAppStore.getState().setPage('redeem'));
     expectActive('兑换中心', 'redeem');
     click('管理后台');
@@ -183,7 +184,7 @@ describe('Sidebar', () => {
     renderSidebar(<AdminSidebar />);
     expect(buttons('.sidebar-mode-switcher button')).toHaveLength(1);
     expect(buttons('.sidebar-mode-quick')[0].title).toBe('Switch to Admin');
-    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(16);
+    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(18);
     click('Switch to Admin');
     expect(buttons('.sidebar-mode-quick')[0].title).toBe('Switch to Workspace');
     expect(buttons('.nav-item[title][aria-label]')).toHaveLength(9);

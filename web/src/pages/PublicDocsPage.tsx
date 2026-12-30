@@ -5,10 +5,10 @@ import { useScrollSpy } from '../hooks/useScrollSpy';
 import {
   API_DOCS_MD_PATH,
   API_SKILL_MD_PATH,
-  allDocEndpointsFromOpenAPI,
   apiSkillPrompt,
   docEndpointsFromOpenAPI,
-  fetchOpenAPIDocument
+  fetchOpenAPIDocument,
+  publicDocEndpointsFromOpenAPI
 } from '../lib/apiDocs';
 import { slimPublicDocsMarkdown } from '../lib/publicDocs';
 import { useText } from '../locales';
@@ -26,8 +26,8 @@ type PublicDocsPageProps = {
 
 const PUBLIC_SPY_IDS = buildApiDocsSpyIds(false);
 
-async function fetchDocsMarkdown() {
-  const response = await fetch(API_DOCS_MD_PATH, { credentials: 'same-origin' });
+async function fetchDocsMarkdown(signal?: AbortSignal) {
+  const response = await fetch(API_DOCS_MD_PATH, { credentials: 'same-origin', signal });
   if (!response.ok) throw new Error(response.statusText);
   const contentType = (response.headers.get('content-type') || '').toLowerCase();
   const body = await response.text();
@@ -54,16 +54,16 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
   const [tocMobileOpen, setTocMobileOpen] = useState(false);
   const openapi = useQuery({
     queryKey: ['api-openapi-json', 'public'],
-    queryFn: fetchOpenAPIDocument,
+    queryFn: ({ signal }) => fetchOpenAPIDocument(signal),
     retry: false
   });
   const docs = useQuery({
     queryKey: ['api-docs-md', 'public'],
-    queryFn: fetchDocsMarkdown,
+    queryFn: ({ signal }) => fetchDocsMarkdown(signal),
     retry: false
   });
   const tryEndpoints = useMemo(() => docEndpointsFromOpenAPI(openapi.data), [openapi.data]);
-  const allEndpoints = useMemo(() => allDocEndpointsFromOpenAPI(openapi.data), [openapi.data]);
+  const publicEndpoints = useMemo(() => publicDocEndpointsFromOpenAPI(openapi.data), [openapi.data]);
   const slimmedMarkdown = useMemo(() => (docs.data ? slimPublicDocsMarkdown(docs.data) : ''), [docs.data]);
   const activeId = useScrollSpy(PUBLIC_SPY_IDS);
   const prompt = apiSkillPrompt(skillURL, markdownURL, language);
@@ -85,7 +85,7 @@ export function PublicDocsPage({ signedIn = false }: PublicDocsPageProps) {
               language={language}
               apiBase={apiBase}
               tryEndpoints={tryEndpoints}
-              referenceSlot={<ApiDocsReference endpoints={allEndpoints} language={language} index={7} />}
+              referenceSlot={<ApiDocsReference endpoints={publicEndpoints} language={language} index={7} />}
             />
           </div>
         </div>

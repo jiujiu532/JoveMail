@@ -175,6 +175,42 @@ func InternalContractRoutes() []InternalRouteSpec {
 			ResponseSchema:         "EnvelopeExternalAccountsRefreshPreview",
 			SuccessStatus:          http.StatusOK,
 		},
+		{
+			ID:             "appListDonations",
+			Method:         http.MethodGet,
+			Path:           "/api/app/donations",
+			Domain:         "auth_user",
+			Tag:            TagConsoleSession,
+			Summary:        "分页查询本人捐域台账",
+			Description:    "仅本人会话可用，严格按当前登录用户隔离，支持状态、事件阶段、时间区间、域名或台账 ID 搜索、排序与只读快照汇总。",
+			Parameters:     appDonationsQueryParams(),
+			ResponseSchema: "EnvelopeAppDonationPage",
+			SuccessStatus:  http.StatusOK,
+		},
+		{
+			ID:             "appListBatchTasks",
+			Method:         http.MethodGet,
+			Path:           "/api/app/batch-tasks",
+			Domain:         "first_party_mail",
+			Tag:            TagConsoleSession,
+			Summary:        "分页查询本人批量核对任务",
+			Description:    "仅本人会话可用，按 owner_id 隔离，支持状态、模式、时间区间、名称或精确 ID 搜索、排序与只读快照状态汇总。",
+			Parameters:     appBatchTasksQueryParams(),
+			ResponseSchema: "EnvelopeAppBatchTaskPage",
+			SuccessStatus:  http.StatusOK,
+		},
+		{
+			ID:             "appListBatchTaskItems",
+			Method:         http.MethodGet,
+			Path:           "/api/app/batch-tasks/{id}/items",
+			Domain:         "first_party_mail",
+			Tag:            TagConsoleSession,
+			Summary:        "分页查询本人批量核对任务逐址明细",
+			Description:    "仅本人会话可用（严禁任务 Key 或普通 API Key 调用），校验任务归属后支持状态、更正标记、轮次与邮箱/目标 ID 搜索、排序及跨页状态汇总。",
+			Parameters:     appBatchTaskItemsQueryParams(),
+			ResponseSchema: "EnvelopeAppBatchTaskItemPage",
+			SuccessStatus:  http.StatusOK,
+		},
 		// Root 专属版本更新检查
 		{
 			ID:             "adminVersionCheck",
@@ -1165,6 +1201,50 @@ func adminAuditLogsQueryParams() []Parameter {
 		queryParam("sort", "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。", Schema{"type": "string", "enum": []string{"created_at", "severity", "category", "action", "id"}, "default": "created_at"}, false, "created_at"),
 		queryParam("direction", "排序方向（asc 或 desc，默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "desc"}, false, "desc"),
 	}
+}
+
+func appDonationsQueryParams() []Parameter {
+	return []Parameter{
+		queryParam("page", "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500, "default": 50}, false, 50),
+		queryParam("status", "按捐域台账状态筛选（all/active/exited_user/exited_mx/exited_admin）。", Schema{"type": "string", "enum": []string{"all", models.DonateLedgerActive, models.DonateLedgerExitedUser, models.DonateLedgerExitedMX, models.DonateLedgerExitedAdmin}}, false, "all"),
+		queryParam("event", "按捐域进度事件筛选（all/cooling/qualified/granted/paused/exited）。", Schema{"type": "string", "enum": []string{"all", "cooling", "qualified", "granted", "paused", "exited"}}, false, "all"),
+		queryParam("q", "综合搜索关键字（匹配本人捐域域名与精确正整数台账 ID；最长 200 字符）。", Schema{"type": "string", "maxLength": 200}, false, "example.test"),
+		queryParam("donation_id", "按单条台账正整数 ID 精确过滤（跨用户或不存在返回空集）。", Schema{"type": "integer", "format": "int64", "minimum": 1}, false, 1),
+		queryParam("domain_id", "按域名正整数 ID 过滤。", Schema{"type": "integer", "format": "int64", "minimum": 1}, false, 1),
+		queryParam("created_from", "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。", stringSchema("date-time"), false, "2026-05-01T00:00:00Z"),
+		queryParam("created_before", "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。", stringSchema("date-time"), false, "2026-05-02T00:00:00Z"),
+		queryParam("sort", "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。", Schema{"type": "string", "enum": []string{"created_at", "eligible_from", "reward_cents", "status", "id"}, "default": "created_at"}, false, "created_at"),
+		queryParam("direction", "排序方向（asc 或 desc，默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "desc"}, false, "desc"),
+	}
+}
+
+func appBatchTasksQueryParams() []Parameter {
+	return []Parameter{
+		queryParam("page", "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500, "default": 50}, false, 50),
+		queryParam("status", "按任务状态筛选（all/draft/partial/running/checking/completed/stopped）。", Schema{"type": "string", "enum": []string{"all", "draft", "partial", "running", "checking", "completed", "stopped"}}, false, "all"),
+		queryParam("mode", "按核对模式筛选（all/precise/quick）。", Schema{"type": "string", "enum": []string{"all", "precise", "quick"}}, false, "all"),
+		queryParam("q", "综合搜索关键字（匹配任务名称与精确正整数任务 ID；最长 200 字符）。", Schema{"type": "string", "maxLength": 200}, false, ""),
+		queryParam("created_from", "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。", stringSchema("date-time"), false, "2026-05-01T00:00:00Z"),
+		queryParam("created_before", "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。", stringSchema("date-time"), false, "2026-05-02T00:00:00Z"),
+		queryParam("sort", "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。", Schema{"type": "string", "enum": []string{"created_at", "updated_at", "status", "id"}, "default": "created_at"}, false, "created_at"),
+		queryParam("direction", "排序方向（asc 或 desc，默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "desc"}, false, "desc"),
+	}
+}
+
+func appBatchTaskItemsQueryParams() []Parameter {
+	params := extractPathParams("/api/app/batch-tasks/{id}/items")
+	return append(params,
+		queryParam("page", "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500, "default": 50}, false, 50),
+		queryParam("status", "按逐址状态筛选（all/pending/waiting/review/confirmed/missed/incomplete/stopped）。", Schema{"type": "string", "enum": []string{"all", "pending", "waiting", "review", "confirmed", "missed", "incomplete", "stopped"}}, false, "all"),
+		queryParam("corrected", "按是否人工更正筛选（all/true/false）。", Schema{"type": "string", "enum": []string{"all", "true", "false"}}, false, "all"),
+		queryParam("round_id", "按轮次正整数 ID 过滤。", Schema{"type": "integer", "format": "int64", "minimum": 1}, false, 1),
+		queryParam("q", "综合搜索关键字（仅匹配邮箱地址与精确正整数目标 ID，不搜预期值与邮件内容；最长 200 字符）。", Schema{"type": "string", "maxLength": 200}, false, ""),
+		queryParam("sort", "排序字段（默认 id，始终附加 id 作为平局决胜键）。", Schema{"type": "string", "enum": []string{"id", "email", "status"}, "default": "id"}, false, "id"),
+		queryParam("direction", "排序方向（asc 或 desc，默认 asc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "asc"}, false, "asc"),
+	)
 }
 
 func internalMethodOrder(method string) int {
@@ -2895,5 +2975,128 @@ func internalContractSchemas() map[string]Schema {
 			"groups":                         arraySchema(schemaRef("ExternalAccountsRefreshPreviewGroup")),
 		}),
 		"EnvelopeExternalAccountsRefreshPreview": internalEnvelope(schemaRef("ExternalAccountsRefreshPreviewResponse")),
+		"AppDonationLedger": objectSchema([]string{
+			"id", "domain", "status", "stage", "factor_bps", "reward_eligible",
+			"reward_cents", "reward_api_calls", "reward_draws", "eligible_from",
+			"created_at", "min_stay_days", "commitment_days", "repair_days", "violation_days",
+		}, map[string]any{
+			"id":               integerSchema("uint64"),
+			"domain":           stringSchema(""),
+			"domain_id":        nullable(integerSchema("uint64")),
+			"status":           stringSchema(""),
+			"stage":            stringSchema(""),
+			"factor_bps":       integerSchema("int64"),
+			"reward_eligible":  boolSchema(),
+			"reward_cents":     integerSchema("int64"),
+			"reward_api_calls": integerSchema("int64"),
+			"reward_draws":     integerSchema("int64"),
+			"eligible_from":    stringSchema("date-time"),
+			"commit_until":     nullable(stringSchema("date-time")),
+			"qualified_at":     nullable(stringSchema("date-time")),
+			"granted_at":       nullable(stringSchema("date-time")),
+			"suspended_at":     nullable(stringSchema("date-time")),
+			"paused_at":        nullable(stringSchema("date-time")),
+			"repair_until":     nullable(stringSchema("date-time")),
+			"exited_at":        nullable(stringSchema("date-time")),
+			"created_at":       stringSchema("date-time"),
+			"min_stay_days":    integerSchema("int32"),
+			"commitment_days":  integerSchema("int32"),
+			"repair_days":      integerSchema("int32"),
+			"violation_days":   integerSchema("int32"),
+		}),
+		"AppDonationsSummary": objectSchema([]string{
+			"total", "active", "cooling", "qualified", "granted", "paused", "exited",
+			"total_reward_cents", "total_reward_api_calls", "total_reward_draws",
+		}, map[string]any{
+			"total":                  integerSchema("int64"),
+			"active":                 integerSchema("int64"),
+			"cooling":                integerSchema("int64"),
+			"qualified":              integerSchema("int64"),
+			"granted":                integerSchema("int64"),
+			"paused":                 integerSchema("int64"),
+			"exited":                 integerSchema("int64"),
+			"total_reward_cents":     integerSchema("int64"),
+			"total_reward_api_calls": integerSchema("int64"),
+			"total_reward_draws":     integerSchema("int64"),
+		}),
+		"AppDonationPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages", "summary"}, map[string]any{
+			"items":       arraySchema(schemaRef("AppDonationLedger")),
+			"page":        integerSchema("int32"),
+			"per_page":    integerSchema("int32"),
+			"total":       integerSchema("int64"),
+			"total_pages": integerSchema("int32"),
+			"summary":     schemaRef("AppDonationsSummary"),
+		}),
+		"EnvelopeAppDonationPage": internalEnvelope(schemaRef("AppDonationPage")),
+		"AppBatchTaskItem": objectSchema([]string{
+			"id", "name", "mode", "duration_minutes", "status", "created_at", "total", "confirmed", "pending",
+		}, map[string]any{
+			"id":               integerSchema("uint64"),
+			"name":             stringSchema(""),
+			"mode":             Schema{"type": "string", "enum": []string{"precise", "quick"}},
+			"duration_minutes": integerSchema("int32"),
+			"status":           stringSchema(""),
+			"created_at":       stringSchema("date-time"),
+			"first_started_at": nullable(stringSchema("date-time")),
+			"total":            integerSchema("int32"),
+			"confirmed":        integerSchema("int32"),
+			"pending":          integerSchema("int32"),
+		}),
+		"AppBatchTasksSummary": objectSchema([]string{
+			"total", "draft", "partial", "running", "checking", "completed", "stopped",
+		}, map[string]any{
+			"total":     integerSchema("int64"),
+			"draft":     integerSchema("int64"),
+			"partial":   integerSchema("int64"),
+			"running":   integerSchema("int64"),
+			"checking":  integerSchema("int64"),
+			"completed": integerSchema("int64"),
+			"stopped":   integerSchema("int64"),
+		}),
+		"AppBatchTaskPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages", "summary"}, map[string]any{
+			"items":       arraySchema(schemaRef("AppBatchTaskItem")),
+			"page":        integerSchema("int32"),
+			"per_page":    integerSchema("int32"),
+			"total":       integerSchema("int64"),
+			"total_pages": integerSchema("int32"),
+			"summary":     schemaRef("AppBatchTasksSummary"),
+		}),
+		"EnvelopeAppBatchTaskPage": internalEnvelope(schemaRef("AppBatchTaskPage")),
+		"AppBatchTargetItem": objectSchema([]string{
+			"id", "email", "status", "problem", "message_available", "corrected",
+		}, map[string]any{
+			"id":                integerSchema("uint64"),
+			"email":             stringSchema(""),
+			"expected":          stringSchema(""),
+			"revision":          integerSchema("uint64"),
+			"status":            stringSchema(""),
+			"problem":           stringSchema(""),
+			"round_id":          nullable(integerSchema("uint64")),
+			"original_status":   stringSchema(""),
+			"message_available": boolSchema(),
+			"corrected":         boolSchema(),
+		}),
+		"AppBatchTaskItemsSummary": objectSchema([]string{
+			"total", "pending", "waiting", "review", "confirmed", "missed", "incomplete", "stopped", "corrected",
+		}, map[string]any{
+			"total":      integerSchema("int64"),
+			"pending":    integerSchema("int64"),
+			"waiting":    integerSchema("int64"),
+			"review":     integerSchema("int64"),
+			"confirmed":  integerSchema("int64"),
+			"missed":     integerSchema("int64"),
+			"incomplete": integerSchema("int64"),
+			"stopped":    integerSchema("int64"),
+			"corrected":  integerSchema("int64"),
+		}),
+		"AppBatchTaskItemPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages", "summary"}, map[string]any{
+			"items":       arraySchema(schemaRef("AppBatchTargetItem")),
+			"page":        integerSchema("int32"),
+			"per_page":    integerSchema("int32"),
+			"total":       integerSchema("int64"),
+			"total_pages": integerSchema("int32"),
+			"summary":     schemaRef("AppBatchTaskItemsSummary"),
+		}),
+		"EnvelopeAppBatchTaskItemPage": internalEnvelope(schemaRef("AppBatchTaskItemPage")),
 	}
 }

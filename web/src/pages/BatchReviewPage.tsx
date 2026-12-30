@@ -1,15 +1,40 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, ListChecks, Plus, RefreshCw, Search, X } from 'lucide-react';
-import { EmptyState, IconButton, LoadingState, SelectDropdown } from '../components/shared';
-import { Badge, Button, PageHeader, Panel } from '../components/ui';
-import { listTasks, taskKey } from '../features/batch-review/api';
+import { ArrowDown, ArrowUp, ChevronRight, ListChecks, Plus, SearchX } from 'lucide-react';
+import {
+  DEFAULT_STANDARD_PAGE_SIZE,
+  DataTable,
+  DataTableViewOptions,
+  DataWorkbenchToolbar,
+  DateTimeRangePicker,
+  EmptyState,
+  PaginationControls,
+  STANDARD_PAGE_SIZE_OPTIONS,
+  SelectDropdown,
+  useWorkbenchCopy,
+  type DataTableColumn,
+  type DataTableRow,
+  type DataTableSortState,
+  type DataWorkbenchStatItem,
+} from '../components/shared';
+import { Badge, Button, PageHeader } from '../components/ui';
+import { useTableUrlState } from '../hooks/useTableUrlState';
+import { useTableViewPreferences } from '../hooks/useTableViewPreferences';
+import {
+  appBatchTasksRootKey,
+  fetchAppBatchTasks,
+  taskKey,
+} from '../features/batch-review/api';
+import { useBatchReviewCopy } from '../features/batch-review/copy';
 import { DraftForm } from '../features/batch-review/DraftForm';
+import { openBatchReviewDetail } from '../features/batch-review/returnNavigation';
 import { TaskDetail } from '../features/batch-review/TaskDetail';
 import type { Mode, Task } from '../features/batch-review/types';
 import { useReviewText } from '../features/batch-review/useReviewText';
 import { getAppRouterBridge, navigateViaRouter } from '../lib/routerBridge';
+import '../styles/admin.css';
 import '../styles/automation.css';
+import '../styles/data-workspace.css';
 
 type Props = { userId: number; initialEmails?: string[] };
 type View =
@@ -17,9 +42,38 @@ type View =
   | { type: 'new'; emails: string[] }
   | { type: 'task'; id: number; created?: boolean };
 
-type StatusFilter = 'all' | 'draft' | 'active' | 'partial' | 'completed' | 'stopped';
+type StatusFilter = 'all' | Task['status'];
 type ModeFilter = 'all' | Mode;
-type SortKey = 'newest' | 'progress' | 'total';
+type SortKey = 'created_at' | 'updated_at' | 'status' | 'id';
+
+type BatchTaskFilters = {
+  status: StatusFilter;
+  mode: ModeFilter;
+};
+
+const DEFAULT_FILTERS: BatchTaskFilters = {
+  status: 'all',
+  mode: 'all',
+};
+
+const FILTER_OPTIONS = {
+  status: ['all', 'draft', 'partial', 'running', 'checking', 'completed', 'stopped'] as const,
+  mode: ['all', 'precise', 'quick'] as const,
+};
+
+const SORT_KEYS: readonly SortKey[] = ['created_at', 'updated_at', 'status', 'id'];
+
+const COLUMN_TO_SORT: Record<string, SortKey> = {
+  status: 'status',
+  created: 'created_at',
+};
+
+const SORT_TO_COLUMN: Record<SortKey, string> = {
+  created_at: 'created',
+  updated_at: 'created',
+  status: 'status',
+  id: 'created',
+};
 
 export function BatchReviewPage(props: Props) {
   return <Workspace key={props.userId} {...props} />;
@@ -33,14 +87,14 @@ function Workspace({ userId, initialEmails }: Props) {
   );
   const back = () => setView({ type: 'list' });
   const handleOpen = (next: View) => {
-    // 挂在 TanStack Router 宿主下时直接走标准对象子页 D01/D02，未挂路由器时保持本地视图回退兼容既有单测
+    // 挂在 TanStack Router 宿主下时直接走标准对象子页 D01/D02，保留列表历史条目与脱敏查询条件；未挂路由器时保持本地视图回退兼容既有单测
     if (getAppRouterBridge()) {
       if (next.type === 'new') {
         navigateViaRouter('/app/batch-review/new');
         return;
       }
       if (next.type === 'task') {
-        navigateViaRouter(`/app/batch-review/${next.id}`);
+        openBatchReviewDetail(userId, next.id);
         return;
       }
     }
@@ -63,6 +117,7 @@ function Workspace({ userId, initialEmails }: Props) {
           onBack={back}
           onCreated={(task) => {
             client.setQueryData(taskKey(userId, task.id), task);
+            void client.invalidateQueries({ queryKey: appBatchTasksRootKey(userId) });
             setView({ type: 'task', id: task.id, created: true });
           }}
         />
@@ -88,314 +143,435 @@ function taskStatusVariant(status: string) {
   return 'secondary' as const;
 }
 
-/** 按筛选状态匹配任务（进行中合并 running / checking） */
-function matchesStatusFilter(task: Task, filter: StatusFilter): boolean {
-  if (filter === 'all') return true;
-  if (filter === 'active') return task.status === 'running' || task.status === 'checking';
-  return task.status === filter;
-}
-
-/** 计算任务确认进度比例，用于排序 */
-function taskProgressRatio(task: Task): number {
-  return task.total > 0 ? task.confirmed / task.total : 0;
-}
-
 function TaskList({ userId, onOpen }: { userId: number; onOpen: (view: View) => void }) {
   const { t, common, status, modeLabel, date, loadFailed } = useReviewText();
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [modeFilter, setModeFilter] = useState<ModeFilter>('all');
-  const [sortBy, setSortBy] = useState<SortKey>('newest');
+  const { copy } = useBatchReviewCopy();
+  const workbenchCopy = useWorkbenchCopy();
+  const [resetVersion, setResetVersion] = useState(0);
+
+  const urlState = useTableUrlState<BatchTaskFilters>({
+    defaultPageSize: DEFAULT_STANDARD_PAGE_SIZE,
+    pageSizeOptions: STANDARD_PAGE_SIZE_OPTIONS,
+    searchParam: 'q',
+    defaultFilters: DEFAULT_FILTERS,
+    filterOptions: FILTER_OPTIONS,
+    createdFromParam: 'created_from',
+    createdBeforeParam: 'created_before',
+    sortParam: 'sort',
+    directionParam: 'direction',
+    defaultSort: 'created_at',
+    defaultDirection: 'desc',
+    sortOptions: SORT_KEYS,
+  });
+
+  const sortKey: SortKey = SORT_KEYS.includes(urlState.sort as SortKey)
+    ? (urlState.sort as SortKey)
+    : 'created_at';
 
   const list = useQuery({
-    queryKey: ['batch-tasks', userId, 'list'],
-    queryFn: ({ signal }) => listTasks(signal),
+    queryKey: [
+      ...appBatchTasksRootKey(userId),
+      urlState.filters.status,
+      urlState.filters.mode,
+      urlState.search,
+      urlState.createdFrom,
+      urlState.createdBefore,
+      sortKey,
+      urlState.direction,
+      urlState.page,
+      urlState.pageSize,
+    ],
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({
+        page: String(urlState.page),
+        per_page: String(urlState.pageSize),
+        sort: sortKey,
+        direction: urlState.direction,
+      });
+      if (urlState.filters.status !== 'all') params.set('status', urlState.filters.status);
+      if (urlState.filters.mode !== 'all') params.set('mode', urlState.filters.mode);
+      if (urlState.search.trim()) params.set('q', urlState.search.trim());
+      if (urlState.createdFrom) params.set('created_from', urlState.createdFrom);
+      if (urlState.createdBefore) params.set('created_before', urlState.createdBefore);
+      return fetchAppBatchTasks(params, signal);
+    },
     refetchOnMount: 'always',
+    retry: false,
     gcTime: 0,
   });
-  const tasks = useMemo(() => list.data ?? [], [list.data]);
 
-  // 只读统计摘要（按任务整体状态汇总）
-  const activeCount = tasks.filter(
-    (item) => item.status === 'running' || item.status === 'checking' || item.status === 'partial'
-  ).length;
-  const completedCount = tasks.filter((item) => item.status === 'completed').length;
-  const draftCount = tasks.filter((item) => item.status === 'draft').length;
+  useEffect(() => {
+    if (list.isFetching || list.isError || !list.data) return;
+    const lastValidPage = Math.max(1, list.data.total_pages || 1);
+    if (urlState.page > lastValidPage) {
+      urlState.clampPage(lastValidPage);
+    }
+  }, [list.data, list.isError, list.isFetching, urlState]);
 
-  const normalizedSearch = search.trim().toLowerCase();
-  const hasActiveFilter =
-    Boolean(normalizedSearch) || statusFilter !== 'all' || modeFilter !== 'all';
+  const columns = useMemo<DataTableColumn[]>(
+    () => [
+      {
+        key: 'task',
+        header: copy.colTask,
+        viewLabel: copy.colTask,
+        minWidth: '15rem',
+        hideable: false,
+        mobileTitle: true,
+      },
+      {
+        key: 'mode',
+        header: copy.colMode,
+        viewLabel: copy.colMode,
+        width: '8.5rem',
+        mobileSubtitle: true,
+      },
+      {
+        key: 'status',
+        header: copy.colStatus,
+        viewLabel: copy.colStatus,
+        sortLabel: copy.colStatus,
+        width: '9.5rem',
+        sortable: true,
+        mobileBadge: true,
+      },
+      {
+        key: 'progress',
+        header: copy.colProgress,
+        viewLabel: copy.colProgress,
+        minWidth: '12rem',
+        mobilePriority: 1,
+      },
+      {
+        key: 'created',
+        header: copy.colCreated,
+        viewLabel: copy.colCreated,
+        sortLabel: copy.colCreated,
+        minWidth: '10.5rem',
+        sortable: true,
+        mobilePriority: 2,
+      },
+      {
+        key: 'actions',
+        role: 'actions',
+        header: copy.colActions,
+        viewLabel: copy.colActions,
+        align: 'right',
+        width: '7rem',
+        hideable: false,
+      },
+    ],
+    [copy]
+  );
 
-  const resetFilters = () => {
-    setSearch('');
-    setStatusFilter('all');
-    setModeFilter('all');
+  const viewPrefs = useTableViewPreferences({
+    tableId: 'app-batch-tasks',
+    mode: 'workspace',
+    userId,
+    columns,
+  });
+
+  const hasActiveFilters =
+    urlState.filters.status !== 'all' ||
+    urlState.filters.mode !== 'all' ||
+    Boolean(urlState.search.trim()) ||
+    Boolean(urlState.timeRange) ||
+    urlState.missingSearchKeyword ||
+    urlState.queryScopeDegraded;
+
+  const handleResetAll = () => {
+    setResetVersion((v) => v + 1);
+    urlState.resetAll({ keepPageSize: true });
   };
 
-  // 客户端筛选与排序
-  const filteredTasks = useMemo(() => {
-    const matched = tasks.filter((task) => {
-      if (!matchesStatusFilter(task, statusFilter)) return false;
-      if (modeFilter !== 'all' && task.mode !== modeFilter) return false;
-      if (!normalizedSearch) return true;
-      const idToken = `#${task.id}`;
-      return (
-        task.name.toLowerCase().includes(normalizedSearch) ||
-        idToken.includes(normalizedSearch) ||
-        String(task.id).includes(normalizedSearch)
-      );
-    });
+  const sortState: DataTableSortState = {
+    key: SORT_TO_COLUMN[sortKey] ?? 'created',
+    direction: urlState.direction,
+  };
 
-    return [...matched].sort((a, b) => {
-      if (sortBy === 'progress') {
-        return (
-          taskProgressRatio(b) - taskProgressRatio(a) ||
-          b.confirmed - a.confirmed ||
-          b.id - a.id
-        );
-      }
-      if (sortBy === 'total') {
-        return b.total - a.total || b.id - a.id;
-      }
-      const bTime = Date.parse(b.created_at) || 0;
-      const aTime = Date.parse(a.created_at) || 0;
-      return bTime - aTime || b.id - a.id;
-    });
-  }, [modeFilter, normalizedSearch, sortBy, statusFilter, tasks]);
+  const handleTableSortChange = (next: DataTableSortState) => {
+    const mapped = COLUMN_TO_SORT[next.key];
+    if (!mapped) return;
+    urlState.setSort(mapped, next.direction, { resetPage: true });
+  };
+
+  const summary = list.data?.summary;
+  const statsUnavailable = list.isLoading || list.isError;
+  const inProgressCount =
+    summary != null ? summary.running + summary.checking + summary.partial : undefined;
+
+  const statsItems = useMemo<DataWorkbenchStatItem[]>(
+    () => [
+      { key: 'total', label: copy.statAllTasks, value: summary?.total, tone: 'neutral' },
+      { key: 'in_progress', label: copy.statInProgress, value: inProgressCount, tone: 'warn' },
+      { key: 'completed', label: copy.statCompleted, value: summary?.completed, tone: 'good' },
+      { key: 'draft', label: copy.statDraft, value: summary?.draft, tone: 'primary' },
+      { key: 'stopped', label: copy.statStopped, value: summary?.stopped, tone: 'neutral' },
+    ],
+    [copy, inProgressCount, summary]
+  );
+
+  const tasks = useMemo(() => list.data?.items ?? [], [list.data?.items]);
+  const totalPages = Math.max(1, list.data?.total_pages ?? 1);
+  const totalItems = list.data?.total;
+
+  const rows = useMemo<DataTableRow[]>(
+    () =>
+      tasks.map((task) => {
+        const progressPct =
+          task.total > 0 ? Math.min(100, Math.round((task.confirmed / task.total) * 100)) : 0;
+        return {
+          key: task.id,
+          cells: [
+            <button
+              type="button"
+              className="batch-task-row !w-full !justify-start !bg-transparent !p-0 text-left"
+              aria-label={`${t('打开任务', 'Open task')} #${task.id}`}
+              onClick={() => onOpen({ type: 'task', id: task.id })}
+            >
+              <span className="flex flex-wrap items-center gap-1.5">
+                <strong className="font-semibold text-[var(--foreground)]">
+                  {task.name}{' '}
+                  <span className="font-mono text-xs font-normal text-[var(--muted)]">
+                    #{task.id}
+                  </span>
+                </strong>
+              </span>
+            </button>,
+            <span className="text-xs text-[var(--muted)]">{modeLabel(task.mode)}</span>,
+            <Badge size="sm" variant={taskStatusVariant(task.status)}>
+              {status[task.status]}
+            </Badge>,
+            <span className="inline-flex flex-wrap items-center gap-2 text-xs tabular-nums text-[var(--foreground)]">
+              <span className="batch-row-progress" aria-hidden="true">
+                <span
+                  className="batch-row-progress-fill block"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </span>
+              <span>
+                {status.confirmed} {task.confirmed} / {task.total}
+              </span>
+              {task.pending > 0 ? (
+                <span className="text-[var(--muted)]">
+                  {status.pending} {task.pending}
+                </span>
+              ) : null}
+            </span>,
+            <span className="font-mono text-xs tabular-nums text-[var(--muted)]">
+              {date(task.created_at)}
+            </span>,
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              trailingIcon={<ChevronRight size={14} aria-hidden="true" />}
+              onClick={() => onOpen({ type: 'task', id: task.id })}
+            >
+              {copy.openAction}
+            </Button>,
+          ],
+        };
+      }),
+    [copy.openAction, date, modeLabel, onOpen, status, t, tasks]
+  );
 
   return (
     <>
-      <div
-        className="console-list-toolbar"
-        role="toolbar"
-        aria-label={t('批量核对任务筛选与排序工具栏', 'Batch review tasks toolbar')}
-      >
-        <div className="console-list-toolbar-row">
-          <div className="console-list-toolbar-left">
-            <label className="table-toolbar-search console-list-toolbar-search">
-              <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
-              <input
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder={t('搜索任务名称或 #ID...', 'Search task name or #ID...')}
-                aria-label={t('搜索核对任务', 'Search review tasks')}
-              />
-              {search ? (
-                <button
-                  type="button"
-                  className="table-toolbar-search-clear"
-                  onClick={() => setSearch('')}
-                  aria-label={common.clear}
-                  title={common.clear}
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
-              ) : null}
-            </label>
+      <DataWorkbenchToolbar
+        ariaLabel={copy.listToolbarAria}
+        scopeNotice={
+          urlState.missingSearchKeyword || urlState.queryScopeDegraded
+            ? {
+                missingSearchKeyword: urlState.missingSearchKeyword,
+                queryScopeDegraded: urlState.queryScopeDegraded,
+                onConfirmBroadenedScope: urlState.confirmBroadenedScope,
+              }
+            : undefined
+        }
+        timeRange={
+          <DateTimeRangePicker
+            value={urlState.timeRange}
+            onChange={(range) => urlState.setTimeRange(range)}
+          />
+        }
+        search={{
+          value: urlState.search,
+          onSubmit: (keyword) => urlState.setSearch(keyword),
+          resetVersion,
+          placeholder: copy.listSearchPlaceholder,
+          ariaLabel: copy.listSearchAria,
+        }}
+        filters={
+          <>
             <SelectDropdown
               size="sm"
-              className={`console-toolbar-select${statusFilter !== 'all' ? ' is-active' : ''}`}
-              value={statusFilter}
-              ariaLabel={t('按状态筛选任务', 'Filter tasks by status')}
-              onChange={(next) => setStatusFilter(next as StatusFilter)}
-              options={[
-                { value: 'all', label: t('全部状态', 'All statuses') },
-                { value: 'draft', label: t('草稿', 'Draft') },
-                { value: 'active', label: t('进行中', 'In progress') },
-                { value: 'partial', label: t('部分启动', 'Partially started') },
-                { value: 'completed', label: t('已完成', 'Completed') },
-                { value: 'stopped', label: t('已终止', 'Stopped') },
-              ]}
+              className={
+                urlState.filters.status !== 'all'
+                  ? 'console-toolbar-select is-active'
+                  : 'console-toolbar-select'
+              }
+              value={urlState.filters.status}
+              ariaLabel={copy.listStatusFilterAria}
+              onChange={(next) => urlState.setFilter('status', next as StatusFilter)}
+              options={[...copy.listStatusOptions]}
             />
             <SelectDropdown
               size="sm"
-              className={`console-toolbar-select${modeFilter !== 'all' ? ' is-active' : ''}`}
-              value={modeFilter}
-              ariaLabel={t('按模式筛选任务', 'Filter tasks by mode')}
-              onChange={(next) => setModeFilter(next as ModeFilter)}
-              options={[
-                { value: 'all', label: t('全部模式', 'All modes') },
-                { value: 'precise', label: t('精准核对', 'Precise') },
-                { value: 'quick', label: t('快速收信', 'Quick') },
-              ]}
+              className={
+                urlState.filters.mode !== 'all'
+                  ? 'console-toolbar-select is-active'
+                  : 'console-toolbar-select'
+              }
+              value={urlState.filters.mode}
+              ariaLabel={copy.listModeFilterAria}
+              onChange={(next) => urlState.setFilter('mode', next as ModeFilter)}
+              options={[...copy.listModeOptions]}
             />
-            {hasActiveFilter ? (
-              <button
-                type="button"
-                className="console-toolbar-reset"
-                onClick={resetFilters}
-              >
-                {common.reset}
-              </button>
-            ) : null}
-          </div>
-          <div className="console-list-toolbar-right">
+          </>
+        }
+        hasActiveFilters={hasActiveFilters}
+        onReset={handleResetAll}
+        primaryAction={
+          <Button
+            variant="primary"
+            size="sm"
+            leadingIcon={<Plus size={15} />}
+            onClick={() => onOpen({ type: 'new', emails: [] })}
+          >
+            {t('新建任务', 'New task')}
+          </Button>
+        }
+        stats={statsItems}
+        statsAriaLabel={t('任务概览统计', 'Task summary')}
+        statsUnavailable={statsUnavailable}
+        refreshing={list.isFetching && !list.isLoading}
+        sortControl={
+          <div className="inline-flex items-center gap-1">
             <SelectDropdown
               size="sm"
               align="end"
-              className={`console-toolbar-select${sortBy !== 'newest' ? ' is-active' : ''}`}
-              value={sortBy}
-              ariaLabel={t('任务排序方式', 'Sort tasks')}
-              onChange={(next) => setSortBy(next as SortKey)}
-              options={[
-                { value: 'newest', label: t('最新创建', 'Newest first') },
-                { value: 'progress', label: t('按进度排序', 'By progress') },
-                { value: 'total', label: t('目标最多', 'Most targets') },
-              ]}
+              value={sortKey}
+              ariaLabel={copy.listSortAria}
+              onChange={(next) => urlState.setSort(next, urlState.direction, { resetPage: true })}
+              options={[...copy.listSortOptions]}
             />
             <Button
-              variant="primary"
+              type="button"
               size="sm"
-              leadingIcon={<Plus size={15} />}
-              onClick={() => onOpen({ type: 'new', emails: [] })}
+              variant="ghost"
+              aria-label={
+                urlState.direction === 'asc' ? copy.sortDirectionAsc : copy.sortDirectionDesc
+              }
+              title={urlState.direction === 'asc' ? copy.sortDirectionAsc : copy.sortDirectionDesc}
+              onClick={() =>
+                urlState.setSort(sortKey, urlState.direction === 'asc' ? 'desc' : 'asc', {
+                  resetPage: true,
+                })
+              }
             >
-              {t('新建任务', 'New task')}
+              {urlState.direction === 'asc' ? (
+                <ArrowUp size={13} aria-hidden="true" />
+              ) : (
+                <ArrowDown size={13} aria-hidden="true" />
+              )}
             </Button>
           </div>
-        </div>
+        }
+        viewOptions={
+          <DataTableViewOptions
+            size="sm"
+            columns={columns}
+            hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+            onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
+            columnOrder={viewPrefs.columnOrder}
+            onMoveColumn={viewPrefs.moveColumn}
+            columnWidths={viewPrefs.columnWidths}
+            onColumnWidthChange={viewPrefs.setColumnWidth}
+            density={viewPrefs.density}
+            onDensityChange={viewPrefs.setDensity}
+            isCustomized={viewPrefs.isCustomized}
+            onResetView={viewPrefs.resetView}
+            label={common.view}
+            menuLabel={common.toggleColumns}
+            resetLabel={workbenchCopy.resetDefaultView}
+          />
+        }
+        onRefresh={() => void list.refetch()}
+        refreshDisabled={list.isFetching}
+      />
 
-        <div className="toolbar-selection-row">
-          {list.isSuccess ? (
-            <div className="batch-stat-pills" aria-label={t('任务概览统计', 'Task summary')}>
-              <span className="batch-stat-pill">
-                <span>{t('全部任务', 'All tasks')}</span>
-                <span className="batch-stat-pill-value">{tasks.length}</span>
-              </span>
-              <span className="batch-stat-pill is-warn">
-                <span>{t('进行中', 'In progress')}</span>
-                <span className="batch-stat-pill-value">{activeCount}</span>
-              </span>
-              <span className="batch-stat-pill is-good">
-                <span>{t('已完成', 'Completed')}</span>
-                <span className="batch-stat-pill-value">{completedCount}</span>
-              </span>
-              <span className="batch-stat-pill is-primary">
-                <span>{t('草稿', 'Draft')}</span>
-                <span className="batch-stat-pill-value">{draftCount}</span>
-              </span>
-            </div>
-          ) : (
-            <div />
-          )}
-          <div className="flex items-center gap-2">
-            {list.isSuccess && hasActiveFilter ? (
-              <span className="text-xs text-[var(--muted)] tabular-nums">
-                {t(
-                  `已匹配 ${filteredTasks.length} / ${tasks.length}`,
-                  `Showing ${filteredTasks.length} / ${tasks.length}`
-                )}
-              </span>
-            ) : null}
-            <IconButton
-              title={common.refresh}
-              disabled={list.isFetching}
-              onClick={() => list.refetch()}
-              className={`!h-7 !w-7 !min-h-7 ${list.isFetching ? 'is-pending' : ''}`}
-            >
-              <RefreshCw size={14} className={list.isFetching ? 'animate-spin' : ''} />
-            </IconButton>
-          </div>
-        </div>
+      <section className="domain-table-card">
+        {list.isError ? (
+          <EmptyState
+            tone="error"
+            label={loadFailed}
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void list.refetch()}>
+                {common.retry}
+              </Button>
+            }
+          />
+        ) : (
+          <DataTable
+            ariaLabel={copy.listTableAria}
+            columns={columns}
+            hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+            onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
+            columnOrder={viewPrefs.columnOrder}
+            columnWidths={viewPrefs.columnWidths}
+            density={viewPrefs.density}
+            sortState={sortState}
+            onSortChange={handleTableSortChange}
+            loading={list.isLoading}
+            loadingLabel={common.loading}
+            rows={rows}
+            emptyIcon={
+              hasActiveFilters ? (
+                <SearchX size={18} strokeWidth={1.65} />
+              ) : (
+                <ListChecks size={18} strokeWidth={1.65} />
+              )
+            }
+            emptyLabel={
+              hasActiveFilters
+                ? t('没有符合筛选条件的核对任务', 'No matching review tasks')
+                : t('还没有核对任务', 'No tasks yet')
+            }
+            emptyDescription={
+              hasActiveFilters
+                ? t(
+                    '尝试调整时间范围、搜索关键词、状态或模式筛选条件。',
+                    'Try adjusting the time range, search query, status, or mode filters.'
+                  )
+                : t(
+                    '批量监听一批域名邮箱是否按时收到目标邮件，自动核对结果并支持人工复核与任务专用只读 API。',
+                    'Monitor a batch of domain mailboxes for expected emails, auto-verify results, and support manual review plus task-scoped read-only API access.'
+                  )
+            }
+            emptyAction={
+              hasActiveFilters ? (
+                <Button size="sm" variant="secondary" onClick={handleResetAll}>
+                  {common.reset}
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
+      </section>
+
+      <div className="domain-table-pager">
+        <PaginationControls
+          page={urlState.page}
+          totalPages={totalPages}
+          totalItems={list.isError || list.isLoading ? undefined : totalItems}
+          rowsPerPage={urlState.pageSize}
+          rowsPerPageOptions={STANDARD_PAGE_SIZE_OPTIONS}
+          rowsPerPageLabel={common.rowsPerPage}
+          disabled={list.isError || list.isLoading}
+          onPageChange={(nextPage) => urlState.setPage(nextPage)}
+          onRowsPerPageChange={(nextSize) => urlState.setPageSize(nextSize)}
+        />
       </div>
-
-      {list.isPending ? (
-        <LoadingState label={common.loading} />
-      ) : list.isError ? (
-        <EmptyState
-          tone="error"
-          label={loadFailed}
-          action={
-            <Button size="sm" variant="secondary" onClick={() => list.refetch()}>
-              {common.retry}
-            </Button>
-          }
-        />
-      ) : !tasks.length ? (
-        <EmptyState
-          icon={<ListChecks />}
-          label={t('还没有核对任务', 'No tasks yet')}
-          description={t(
-            '批量监听一批域名邮箱是否按时收到目标邮件，自动核对结果并支持人工复核与任务专用只读 API。',
-            'Monitor a batch of domain mailboxes for expected emails, auto-verify results, and support manual review plus task-scoped read-only API access.'
-          )}
-        />
-      ) : !filteredTasks.length ? (
-        <EmptyState
-          icon={<Search size={18} strokeWidth={1.65} />}
-          tone="neutral"
-          compact
-          label={t('没有符合筛选条件的核对任务', 'No matching review tasks')}
-          description={t(
-            '尝试调整搜索关键词、状态或模式筛选条件。',
-            'Try adjusting the search query, status, or mode filters.'
-          )}
-          action={
-            <Button size="sm" variant="secondary" onClick={resetFilters}>
-              {common.reset}
-            </Button>
-          }
-        />
-      ) : (
-        <Panel padding="none" className="overflow-hidden">
-          <ul className="divide-y divide-[var(--border)]">
-            {filteredTasks.map((task) => {
-              const progressPct =
-                task.total > 0 ? Math.min(100, Math.round((task.confirmed / task.total) * 100)) : 0;
-              return (
-                <li key={task.id}>
-                  <button
-                    type="button"
-                    className="batch-task-row"
-                    aria-label={`${t('打开任务', 'Open task')} #${task.id}`}
-                    onClick={() => onOpen({ type: 'task', id: task.id })}
-                  >
-                    <span className="grid min-w-0 flex-1 basis-52 gap-1">
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        <strong className="font-semibold text-[var(--foreground)]">
-                          {task.name}{' '}
-                          <span className="font-mono text-xs font-normal text-[var(--muted)]">
-                            #{task.id}
-                          </span>
-                        </strong>
-                      </span>
-                      <span className="text-xs text-[var(--muted)]">
-                        {modeLabel(task.mode)} · {date(task.created_at)}
-                      </span>
-                    </span>
-                    <span className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums">
-                      <Badge size="sm" variant={taskStatusVariant(task.status)}>
-                        {status[task.status]}
-                      </Badge>
-                      <span className="inline-flex items-center gap-2 text-[var(--foreground)]">
-                        <span className="batch-row-progress" aria-hidden="true">
-                          <span
-                            className="batch-row-progress-fill block"
-                            style={{ width: `${progressPct}%` }}
-                          />
-                        </span>
-                        <span className="tabular-nums">
-                          {status.confirmed} {task.confirmed} / {task.total}
-                        </span>
-                      </span>
-                      {task.pending > 0 && (
-                        <span className="text-[var(--muted)]">
-                          {status.pending} {task.pending}
-                        </span>
-                      )}
-                      <ChevronRight
-                        size={15}
-                        className="batch-task-row-arrow"
-                        aria-hidden="true"
-                      />
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </Panel>
-      )}
     </>
   );
 }

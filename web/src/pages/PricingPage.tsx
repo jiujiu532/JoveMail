@@ -230,7 +230,7 @@ export function PricingPage({ variant = 'console', signedIn = false }: PricingPa
 
   const plansQuery = useQuery({
     queryKey: queryKeys.plans,
-    queryFn: () => api<{ plans: BillingPlan[] }>('/api/plans'),
+    queryFn: ({ signal }) => api<{ plans: BillingPlan[] }>('/api/plans', { signal }),
     staleTime: 60_000
   });
 

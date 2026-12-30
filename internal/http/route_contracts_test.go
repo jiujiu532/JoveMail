@@ -471,7 +471,7 @@ func TestRouteRegistryMatchesInternalContractAndFrontendPermissions(t *testing.T
 		}
 	}
 	internalAdmin := map[routeContractKey]apispec.InternalRouteSpec{}
-	sawAuthMe := false
+	internalSessionRoutes := map[routeContractKey]bool{}
 	for _, spec := range apispec.InternalContractRoutes() {
 		key := routeContractKey{method: spec.Method, path: normalizeRoutePath(spec.Path)}
 		reg, exists := allDeclared[key]
@@ -485,9 +485,7 @@ func TestRouteRegistryMatchesInternalContractAndFrontendPermissions(t *testing.T
 			if reg.Surface == SurfaceConsoleAdmin {
 				t.Fatalf("internal contract omitted AdminScope for admin route %s %s", key.method, key.path)
 			}
-			if key.method == http.MethodGet && key.path == "/api/auth/me" {
-				sawAuthMe = true
-			}
+			internalSessionRoutes[key] = true
 			continue
 		}
 		if reg.Surface != SurfaceConsoleAdmin {
@@ -502,8 +500,15 @@ func TestRouteRegistryMatchesInternalContractAndFrontendPermissions(t *testing.T
 			t.Fatalf("%s %s internal scope = %q, routeContracts = %q", key.method, key.path, spec.AdminScope, wantScope)
 		}
 	}
-	if !sawAuthMe {
-		t.Fatal("internal contract missing non-admin session route GET /api/auth/me")
+	for _, requiredSession := range []routeContractKey{
+		{method: http.MethodGet, path: "/api/auth/me"},
+		{method: http.MethodGet, path: "/api/app/donations"},
+		{method: http.MethodGet, path: "/api/app/batch-tasks"},
+		{method: http.MethodGet, path: "/api/app/batch-tasks/{id}/items"},
+	} {
+		if !internalSessionRoutes[requiredSession] {
+			t.Fatalf("internal contract missing non-admin session route %s %s", requiredSession.method, requiredSession.path)
+		}
 	}
 	for key := range registryAdmin {
 		if _, ok := internalAdmin[key]; !ok {

@@ -68,7 +68,16 @@ func (h *Handler) listCDKRedemptions(c *gin.Context) {
 		return
 	}
 	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 20, 50)
+	perPage, err := parseStrictPerPage(c.Query("per_page"), 20, consoleMaxPerPage)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	createdFrom, createdBefore, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), personalTimeRangeDatasetSpec)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	codeType := strings.ToLower(strings.TrimSpace(c.Query("type")))
 	switch codeType {
@@ -96,6 +105,7 @@ func (h *Handler) listCDKRedemptions(c *gin.Context) {
 	if search != "" {
 		query = query.Where("LOWER(code_prefix) LIKE ?"+likeEscapeClause, likeContainsLiteral(strings.ToLower(search)))
 	}
+	query = applyConsoleTimeRange(query, "created_at", createdFrom, createdBefore)
 
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {

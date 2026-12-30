@@ -8,6 +8,7 @@ import {
 import type {
   AdminDonateLedgersResponse,
   AdminSiteDomainsResponse,
+  AppDonationsPageResponse,
   DonateDrawResult,
   DonateMe,
   DonateRewardHistoryDetail,
@@ -20,13 +21,27 @@ import type {
   DonationOffer,
 } from './types';
 
-export function fetchDonateMe() {
-  return api<DonateMe>('/api/donate-rewards/me');
+export const appDonationsRootKey = ['app-donations'] as const;
+
+export function fetchDonateMe(options?: { signal?: AbortSignal }) {
+  return api<DonateMe>(
+    '/api/donate-rewards/me',
+    options?.signal ? { signal: options.signal } : undefined
+  );
 }
 
-export function previewDonation(id: number) {
+export function fetchAppDonations(params: URLSearchParams, options?: { signal?: AbortSignal }) {
+  const qs = params.toString();
+  return api<AppDonationsPageResponse>(
+    qs ? `/api/app/donations?${qs}` : '/api/app/donations',
+    options?.signal ? { signal: options.signal } : undefined
+  );
+}
+
+export function previewDonation(id: number, options?: { signal?: AbortSignal }) {
   return api<{ domain_id: number; domain: string; offer: DonationOffer }>(
-    `/api/donate-rewards/me?domain_id=${id}`
+    `/api/donate-rewards/me?domain_id=${id}`,
+    options?.signal ? { signal: options.signal } : undefined
   );
 }
 

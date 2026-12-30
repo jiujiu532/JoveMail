@@ -300,7 +300,11 @@ func (h *Handler) listBillingOrders(c *gin.Context) {
 		return
 	}
 	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 10, 100)
+	perPage, err := parseStrictPerPage(c.Query("per_page"), 10, consoleMaxPerPage)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	query := h.DB.Model(&models.Order{}).Where("user_id = ?", user.ID)
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {

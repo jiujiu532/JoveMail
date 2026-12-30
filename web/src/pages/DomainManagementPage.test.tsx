@@ -15,6 +15,7 @@ const drawDonateReward = vi.fn();
 const previewDonation = vi.fn();
 
 vi.mock('../features/donate/api', () => ({
+  appDonationsRootKey: ['app-donations'],
   previewDonation: (...args: unknown[]) => previewDonation(...args),
   donateDomain: (...args: unknown[]) => donateDomain(...args),
   leavePoolDomain: (...args: unknown[]) => leavePoolDomain(...args),
@@ -117,6 +118,7 @@ describe('DomainManagementPage donate axis', () => {
     act(() => {
       root.unmount();
     });
+    window.history.replaceState(null, '', '/');
     vi.unstubAllGlobals();
     container.remove();
     client.clear();
@@ -172,14 +174,14 @@ describe('DomainManagementPage donate axis', () => {
     expect(container.textContent).not.toContain('管理我的 DNS 提供商');
   });
 
-  it('paginates managed domains and donate growth ledgers', async () => {
+  it('does not mount DonationPanel and links donated domains directly to W07 /app/donations', async () => {
     const manyDomains: Domain[] = Array.from({ length: 12 }, (_, index) => ({
       ...DOMAIN,
       id: 100 + index,
       domain: `d${String(index + 1).padStart(2, '0')}.example.test`,
       pool_membership: index < 8 ? 'in' : 'none',
     }));
-    const manyLedgers = Array.from({ length: 10 }, (_, index) => ({
+    const manyLedgers = Array.from({ length: 7 }, (_, index) => ({
       id: 200 + index,
       domain_id: 100 + index,
       user_id: USER.id,
@@ -224,14 +226,35 @@ describe('DomainManagementPage donate axis', () => {
       await Promise.resolve();
     });
 
-    // 默认每页 10 条域名 + 每页 8 条捐域成长
+    // W06 不再挂载完整 DonationPanel、抽奖机与台账列表
+    expect(container.querySelector('.donate-growth-panel')).toBeNull();
+    expect(container.querySelectorAll('.donate-slot')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-donation-ledger]')).toHaveLength(0);
+
+    // 仅域名主表 1 个分页条，默认每页 10 条
     expect(container.textContent).toContain('d01.example.test');
     expect(container.textContent).not.toContain('d11.example.test');
-    expect(container.querySelectorAll('[data-donation-ledger]').length).toBe(8);
-    expect(container.querySelectorAll('.donate-slot').length).toBe(1);
-
     const paginations = container.querySelectorAll('nav.pagination');
-    expect(paginations.length).toBe(2);
+    expect(paginations.length).toBe(1);
+
+    // 已捐域名行展示「查看捐赠记录」直达 W07（有 ledger ID 携带 ?donation_id=，无 ledger ID 回退 ?domain_id=）
+    const viewWithLedger = container.querySelector<HTMLButtonElement>('[data-view-donation="200"]');
+    expect(viewWithLedger).not.toBeNull();
+    expect(viewWithLedger?.textContent).toContain('查看捐赠记录');
+    await act(async () => viewWithLedger!.click());
+    expect(window.location.pathname).toBe('/app/donations');
+    expect(window.location.search).toBe('?donation_id=200');
+
+    const viewByDomainFallback = container.querySelector<HTMLButtonElement>(
+      '[data-view-donation="domain-107"]'
+    );
+    expect(viewByDomainFallback).not.toBeNull();
+    await act(async () => viewByDomainFallback!.click());
+    expect(window.location.pathname).toBe('/app/donations');
+    expect(window.location.search).toBe('?domain_id=107');
+
+    // 未捐域名（d09/d10）不展示「查看捐赠记录」
+    expect(container.querySelectorAll('tbody [data-view-donation]')).toHaveLength(8);
 
     // 切换到域名表第 2 页
     const domainPage2 = Array.from(paginations[0].querySelectorAll('button.pagination-page')).find(
@@ -243,35 +266,6 @@ describe('DomainManagementPage donate axis', () => {
     });
     expect(container.textContent).toContain('d11.example.test');
     expect(container.textContent).toContain('d12.example.test');
-
-    // 切换到捐域成长第 2 页
-    const donatePage2 = Array.from(paginations[1].querySelectorAll('button.pagination-page')).find(
-      (btn) => btn.textContent?.trim() === '2'
-    ) as HTMLButtonElement | undefined;
-    expect(donatePage2).toBeTruthy();
-    await act(async () => {
-      donatePage2!.click();
-    });
-    expect(container.querySelectorAll('[data-donation-ledger]').length).toBe(2);
-    expect(container.querySelectorAll('.donate-slot').length).toBe(1);
-
-    // 卡片底部不再重复堆叠「奖池一览」，改为头部统一「奖池说明」入口
-    expect(container.querySelectorAll('.donate-slot-prizes').length).toBe(0);
-    const guideBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('奖池说明')
-    ) as HTMLButtonElement | undefined;
-    expect(guideBtn).toBeTruthy();
-    await act(async () => {
-      guideBtn!.click();
-    });
-    expect(document.body.textContent).toContain('全站统一奖池');
-    expect(document.body.textContent).toContain('25%');
-    expect(document.body.textContent).toContain('75%');
-    expect(
-      document.querySelectorAll('.donate-guide-prize-list .donate-slot-prize-item')
-    ).toHaveLength(2);
-    expect(document.body.textContent).toContain('API +200 次');
-    expect(document.body.textContent).toContain('余额 ¥5.00');
   });
 
   it('defaults only omitted base awards to zero', () => {
@@ -285,69 +279,27 @@ describe('DomainManagementPage donate axis', () => {
     }
   });
 
-  it.each(['table', 'panel'])(
-    'keeps the %s withdrawal bound to the displayed ledger',
-    async (source) => {
-      const ledger = {
-        id: 41,
-        domain_id: DOMAIN.id,
-        domain: DOMAIN.domain,
-        status: 'active',
-        stage: 'basic',
-        factor_bps: 10000,
-        reward_eligible: true,
-        reward_cents: 0,
-        reward_api_calls: 0,
-        reward_draws: 1,
-        min_stay_days: 7,
-        commitment_days: 30,
-        repair_days: 7,
-        violation_days: 90,
-        eligible_from: '2026-01-08T00:00:00Z',
-        created_at: '2026-01-01T00:00:00Z',
-      };
-      client.setQueryData(queryKeys.domains.all, [{ ...DOMAIN, pool_membership: 'in' }]);
-      client.setQueryData(queryKeys.donate.me, { ...ME, ledgers: [ledger] });
-      await act(async () => {
-        root.render(
-          <QueryClientProvider client={client}>
-            <DomainManagementPage user={USER} />
-          </QueryClientProvider>
-        );
-      });
-      const open =
-        source === 'panel'
-          ? container.querySelector<HTMLButtonElement>('[data-donation-ledger] button')
-          : Array.from(container.querySelectorAll('button')).find(
-              (b) => b.textContent?.trim() === '仅自己用'
-            );
-      await act(async () => {
-        open!.click();
-      });
-      await act(async () => {
-        client.setQueryData(queryKeys.donate.me, { ...ME, ledgers: [{ ...ledger, id: 42 }] });
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      });
-      expect(container.querySelector('[data-donation-ledger="42"]')).toBeTruthy();
-      const confirm = Array.from(
-        document.querySelectorAll<HTMLButtonElement>(
-          '[role="dialog"] button, [role="alertdialog"] button'
-        )
-      ).find((b) => b.textContent?.includes('改回仅自己用'));
-      await act(async () => {
-        confirm!.click();
-      });
-      expect(leavePoolDomain).toHaveBeenCalledExactlyOnceWith(DOMAIN.id, ledger.id);
-    }
-  );
-
-  it('keeps the shared draw action available while blocked with no active donations', async () => {
-    drawDonateReward.mockResolvedValue({
-      prize: { id: 'empty', kind: 'empty', weight: 1 },
-      prize_kind: 'empty',
-      granted: false,
-      draws_available: 1,
-    });
+  it('keeps the table withdrawal bound to the displayed ledger', async () => {
+    const ledger = {
+      id: 41,
+      domain_id: DOMAIN.id,
+      domain: DOMAIN.domain,
+      status: 'active',
+      stage: 'basic',
+      factor_bps: 10000,
+      reward_eligible: true,
+      reward_cents: 0,
+      reward_api_calls: 0,
+      reward_draws: 1,
+      min_stay_days: 7,
+      commitment_days: 30,
+      repair_days: 7,
+      violation_days: 90,
+      eligible_from: '2026-01-08T00:00:00Z',
+      created_at: '2026-01-01T00:00:00Z',
+    };
+    client.setQueryData(queryKeys.domains.all, [{ ...DOMAIN, pool_membership: 'in' }]);
+    client.setQueryData(queryKeys.donate.me, { ...ME, ledgers: [ledger] });
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
@@ -355,17 +307,28 @@ describe('DomainManagementPage donate axis', () => {
         </QueryClientProvider>
       );
     });
-    const button = container.querySelector<HTMLButtonElement>('.donate-slot-lever');
-    expect(button?.disabled).toBe(false);
+    const open = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '仅自己用'
+    );
     await act(async () => {
-      button?.click();
-      button?.click();
+      open!.click();
     });
-    expect(drawDonateReward).toHaveBeenCalledOnce();
-    expect(drawDonateReward).toHaveBeenCalledWith(expect.stringMatching(/^[a-f0-9]{32}$/));
+    await act(async () => {
+      client.setQueryData(queryKeys.donate.me, { ...ME, ledgers: [{ ...ledger, id: 42 }] });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    const confirm = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        '[role="dialog"] button, [role="alertdialog"] button'
+      )
+    ).find((b) => b.textContent?.includes('改回仅自己用'));
+    await act(async () => {
+      confirm!.click();
+    });
+    expect(leavePoolDomain).toHaveBeenCalledExactlyOnceWith(DOMAIN.id, ledger.id);
   });
 
-  it('confirms only the previewed offer with both MX instructions visible', async () => {
+  it('confirms only the previewed offer without rendering full DonationPanel', async () => {
     const response = { ...ME, donate_blocked: false, donate_exit_count: 0 };
     client.setQueryData(queryKeys.donate.me, response);
     fetchDonateMe.mockResolvedValue(response);
@@ -392,7 +355,7 @@ describe('DomainManagementPage donate axis', () => {
         </QueryClientProvider>
       );
     });
-    expect(container.textContent).toContain('MX 10 mail.example.test.');
+    expect(container.querySelector('.donate-growth-panel')).toBeNull();
     const choose = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('捐入站点池')
     )!;

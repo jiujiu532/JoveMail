@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'framer-motion';
-import { toast } from 'sonner';
 import {
-  AlertTriangle, Check, Code, Copy, Globe, History,
-  Play, Send, Terminal, ChevronDown
+  AlertTriangle,
+  BookOpen,
+  Check,
+  ChevronDown,
+  Code,
+  Copy,
+  ExternalLink,
+  Globe,
+  History,
+  Play,
+  Send,
+  Terminal,
 } from 'lucide-react';
 import type { InstallStatus } from '../api';
 import { api } from '../api';
@@ -13,34 +22,24 @@ import { useAppStore } from '../store';
 import { copy } from '../lib/clipboard';
 import {
   API_DOC_ENDPOINTS_FALLBACK,
-  API_DOCS_MD_PATH,
-  API_SKILL_MD_PATH,
-  allDocEndpointsFromOpenAPI,
-  apiDocMarkdown,
-  apiSkillPrompt,
   docEndpointsFromOpenAPI,
   endpointDesc,
   endpointTitle,
   explorerDefaults,
   fetchOpenAPIDocument,
-  type DocEndpoint
+  resourceGroup,
+  type DocEndpoint,
 } from '../lib/apiDocs';
 import { redactHistoryText, useRequestHistory } from '../hooks/useRequestHistory';
-import { useScrollSpy } from '../hooks/useScrollSpy';
 import { generateCode, codeGenLabel, type CodeGenLang } from '../lib/codegen';
 import { ParamBuilder } from '../components/api-explorer/ParamBuilder';
 import { ResponsePanel, type ExplorerResult } from '../components/api-explorer/ResponsePanel';
 import { ApiKeySelector, type ApiKeySelectorStatus } from '../components/api-explorer/ApiKeySelector';
 import { ConfirmModal } from '../components/shared';
-import { DocsChapter } from '../components/layout/DocsChapterHead';
-import { ApiDocsArticle } from './ApiDocsArticle';
-import { ApiDocsHero } from './ApiDocsHero';
+import { PageHeader } from '../components/ui';
 import { ApiDocsHistory } from './ApiDocsHistory';
-import { ApiDocsMarkdownPreview } from './ApiDocsMarkdownPreview';
-import { ApiDocsReference } from './ApiDocsReference';
-import { ApiDocsToc, buildApiDocsSpyIds, buildApiDocsTocItems } from './ApiDocsToc';
+import { docsChapterForResourceGroup, getApiDebugCopy } from './apiDebugCopy';
 import '../styles/api-docs.css';
-import '../styles/docs-read.css';
 
 function endpointKey(endpoint: DocEndpoint) {
   return `${endpoint.method} ${endpoint.path}`;
@@ -59,7 +58,12 @@ function normalizePath(path: string) {
   return value.startsWith('/') ? value : `/${value}`;
 }
 
-function buildRequestURL(apiBase: string, requestPath: string, queryString: string, fallbackBase: string): URL | null {
+function buildRequestURL(
+  apiBase: string,
+  requestPath: string,
+  queryString: string,
+  fallbackBase: string
+): URL | null {
   try {
     const url = new URL(normalizePath(requestPath), (apiBase || fallbackBase).replace(/\/$/, ''));
     const query = queryString.trim().replace(/^\?/, '');
@@ -93,46 +97,37 @@ const DEFAULT_API_KEY_STATUS: ApiKeySelectorStatus = {
   selectedKeyId: '',
   revealLoading: false,
   revealFailed: false,
-  hasSavedSelection: false
+  hasSavedSelection: false,
 };
 
-const SPY_IDS = buildApiDocsSpyIds(true);
-
+/**
+ * W14 独立「API 调试」工作台（`/app/api-debug`）：
+ * - 仅允许调试公开元数据、公开分享及 API Key 自动化端点（严禁 session / `/api/admin*` / `/api/app/*`）；
+ * - 教程与完整接口参考统一指向官网 `/docs` 与章节锚点；
+ * - 历史与 API Key 严格纯内存，不落盘、不写 URL，打开/切换/恢复历史绝不自动发起真实请求。
+ */
 export function APIDocsPage() {
   const text = useText();
-  const tocItems = buildApiDocsTocItems(true, text.apiDocs);
   const language = useAppStore((state) => state.language);
+  const debugCopy = useMemo(() => getApiDebugCopy(language), [language]);
   const browserBaseURL = window.location.origin;
-  const installStatus = useQuery({ queryKey: ['install-status'], queryFn: () => api<InstallStatus>('/api/install/status'), retry: false });
+
+  const installStatus = useQuery({
+    queryKey: ['install-status'],
+    queryFn: ({ signal }) => api<InstallStatus>('/api/install/status', { signal }),
+    retry: false,
+  });
   const config = installStatus.data?.config;
   const configuredBaseURL = (config?.public_base_url || browserBaseURL).replace(/\/$/, '');
-  const markdownURL = new URL(API_DOCS_MD_PATH, configuredBaseURL).href;
-  const skillURL = new URL(API_SKILL_MD_PATH, configuredBaseURL).href;
+
   const openapi = useQuery({
     queryKey: ['api-openapi-json'],
-    queryFn: fetchOpenAPIDocument,
-    retry: false
+    queryFn: ({ signal }) => fetchOpenAPIDocument(signal),
+    retry: false,
   });
-  // 试调：故意不含 session
+
+  // 双重防御：排除 session 端点与 /api/admin*、/api/app/* 内部端点
   const endpoints = useMemo(() => docEndpointsFromOpenAPI(openapi.data), [openapi.data]);
-  // 接口速查：含 session
-  const allEndpoints = useMemo(() => allDocEndpointsFromOpenAPI(openapi.data), [openapi.data]);
-  const docs = useQuery({
-    queryKey: ['api-docs-md', configuredBaseURL],
-    queryFn: async () => {
-      const response = await fetch(API_DOCS_MD_PATH, { credentials: 'same-origin' });
-      if (!response.ok) throw new Error(response.statusText);
-      const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      const body = await response.text();
-      const trimmed = body.trimStart().toLowerCase();
-      if (contentType.includes('text/html') || trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
-        throw new Error('api docs endpoint returned html');
-      }
-      return body;
-    },
-    retry: false
-  });
-  const markdown = docs.data || apiDocMarkdown(configuredBaseURL, config, endpoints, language);
 
   const defaultEndpoint = endpoints[0] || API_DOC_ENDPOINTS_FALLBACK[0];
   const defaultRequest = explorerDefaults(defaultEndpoint);
@@ -153,31 +148,14 @@ export function APIDocsPage() {
   const [showCodeGen, setShowCodeGen] = useState(false);
   const [codeGenLang, setCodeGenLang] = useState<CodeGenLang>('curl');
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
-  // 跨域发送 API Key 的声明式确认弹窗目标 origin，替代阻塞式 window.confirm。
   const [pendingCrossOriginOrigin, setPendingCrossOriginOrigin] = useState<string | null>(null);
   const [endpointMenuOpen, setEndpointMenuOpen] = useState(false);
-  const [tocMobileOpen, setTocMobileOpen] = useState(false);
   const endpointSelectRef = useRef<HTMLDivElement>(null);
-  const articleRef = useRef<HTMLDivElement>(null);
-  const { history, addEntry, removeEntry, restoreEntry, clearHistory, storageError } = useRequestHistory();
-
-  const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    setScrollRoot(document.querySelector('.app-inset-content') as HTMLElement | null);
-  }, []);
-  const activeId = useScrollSpy(SPY_IDS, scrollRoot);
+  const { history, addEntry, removeEntry, restoreEntry, clearHistory } = useRequestHistory();
 
   useEffect(() => {
     setApiBase((current) => (current === browserBaseURL ? configuredBaseURL : current));
   }, [browserBaseURL, configuredBaseURL]);
-
-  useEffect(() => {
-    if (storageError) {
-      toast.warning(text.apiDocs.historyStorageUnavailable, {
-        id: 'history-storage-error',
-      });
-    }
-  }, [storageError, text]);
 
   useEffect(() => {
     if (!endpointMenuOpen) return;
@@ -201,8 +179,15 @@ export function APIDocsPage() {
     [defaultEndpoint, endpoints, selectedKey]
   );
 
+  const chapterLink = useMemo(
+    () => docsChapterForResourceGroup(resourceGroup(selectedEndpoint.path)),
+    [selectedEndpoint.path]
+  );
+
   const previewURL = useMemo(
-    () => buildRequestURL(apiBase, requestPath, queryString, browserBaseURL) ?? new URL(defaultRequest.path, browserBaseURL),
+    () =>
+      buildRequestURL(apiBase, requestPath, queryString, browserBaseURL) ??
+      new URL(defaultRequest.path, browserBaseURL),
     [apiBase, browserBaseURL, defaultRequest.path, queryString, requestPath]
   );
 
@@ -210,7 +195,7 @@ export function APIDocsPage() {
 
   const codeGenRequest = useMemo(() => {
     const headers: Record<string, string> = {
-      Accept: 'application/json, text/markdown;q=0.9, text/plain;q=0.8'
+      Accept: 'application/json, text/markdown;q=0.9, text/plain;q=0.8',
     };
     if (selectedEndpoint.auth === 'apiKey') {
       headers['X-API-Key'] = apiKey.trim() || 'YOUR_API_KEY';
@@ -222,7 +207,7 @@ export function APIDocsPage() {
       method: selectedEndpoint.method,
       url: previewURL.href,
       headers,
-      body: requestBody.trim() || undefined
+      body: requestBody.trim() || undefined,
     };
   }, [selectedEndpoint, apiKey, previewURL, requestBody]);
 
@@ -239,7 +224,7 @@ export function APIDocsPage() {
   }, []);
 
   const handleApiKeyStatusChange = useCallback((status: ApiKeySelectorStatus) => {
-    setApiKeyStatus((current) => (
+    setApiKeyStatus((current) =>
       current.mode === status.mode &&
       current.selectedKeyId === status.selectedKeyId &&
       current.revealLoading === status.revealLoading &&
@@ -247,7 +232,7 @@ export function APIDocsPage() {
       current.hasSavedSelection === status.hasSavedSelection
         ? current
         : status
-    ));
+    );
   }, []);
 
   function applyEndpoint(endpoint: DocEndpoint) {
@@ -261,16 +246,12 @@ export function APIDocsPage() {
     clearResult();
   }
 
-  function openInTryIt(endpoint: DocEndpoint) {
-    applyEndpoint(endpoint);
-    document.getElementById('try-it')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
   function chooseEndpoint(endpoint: DocEndpoint) {
     applyEndpoint(endpoint);
     setEndpointMenuOpen(false);
   }
 
+  // 恢复历史仅回填表单参数，绝不自动发起真实请求
   function restoreHistoryEntry(id: string) {
     const entry = restoreEntry(id);
     if (!entry) return;
@@ -292,7 +273,9 @@ export function APIDocsPage() {
     if (selectedEndpoint.auth !== 'apiKey') return '';
     if (apiKeyStatus.revealLoading) return text.apiDocs.apiKeyRevealing;
     if (apiKeyStatus.revealFailed) return text.apiDocs.apiKeyRevealFailed;
-    if (apiKeyStatus.mode === 'saved' && apiKeyStatus.hasSavedSelection && !apiKey.trim()) return text.apiDocs.apiKeyRevealing;
+    if (apiKeyStatus.mode === 'saved' && apiKeyStatus.hasSavedSelection && !apiKey.trim()) {
+      return text.apiDocs.apiKeyRevealing;
+    }
     if (!apiKey.trim()) return text.apiDocs.keyRequired;
     return '';
   }
@@ -307,7 +290,7 @@ export function APIDocsPage() {
       setConfirmModalOpen(true);
       return;
     }
-    callEndpoint();
+    void callEndpoint();
   }
 
   async function callEndpoint(crossOriginConfirmed = false) {
@@ -325,12 +308,13 @@ export function APIDocsPage() {
       return;
     }
     if (sendsAPIKey && !isSameOriginURL(url) && !crossOriginConfirmed) {
-      // 跨域请求携带 API Key 时挂起执行并弹出声明式安全确认框。
       setPendingCrossOriginOrigin(url.origin);
       return;
     }
 
-    const headers = new Headers({ Accept: 'application/json, text/markdown;q=0.9, text/plain;q=0.8' });
+    const headers = new Headers({
+      Accept: 'application/json, text/markdown;q=0.9, text/plain;q=0.8',
+    });
     let body: string | undefined;
     if (sendsAPIKey) {
       headers.set('X-API-Key', apiKey.trim());
@@ -357,7 +341,7 @@ export function APIDocsPage() {
         headers,
         body,
         credentials: 'omit',
-        signal: controller.signal
+        signal: controller.signal,
       });
       const raw = await response.text();
       const elapsed = Math.round(performance.now() - startTime);
@@ -375,7 +359,7 @@ export function APIDocsPage() {
         statusText: response.statusText,
         body: prettyBody(raw),
         url: url.href,
-        method: selectedEndpoint.method
+        method: selectedEndpoint.method,
       });
 
       addEntry({
@@ -386,30 +370,46 @@ export function APIDocsPage() {
         requestBody,
         status: response.status,
         statusText: response.statusText,
-        // 先对完整响应做敏感字段脱敏再截断，避免长响应切片导致敏感值明文落盘。
         responsePreview: redactHistoryText(raw).slice(0, 500),
-        duration: elapsed
+        duration: elapsed,
       });
     } catch (error) {
-      setCallError(error instanceof Error && error.name === 'AbortError' ? text.apiDocs.timeout : String(error));
+      setCallError(
+        error instanceof Error && error.name === 'AbortError'
+          ? text.apiDocs.timeout
+          : String(error)
+      );
     } finally {
       window.clearTimeout(timeout);
       setIsCalling(false);
     }
   }
 
-  const prompt = apiSkillPrompt(skillURL, markdownURL, language);
-  const sendDisabled = isCalling || (selectedEndpoint.auth === 'apiKey' && apiKeyStatus.revealLoading);
-  const sendLabel = apiKeyStatus.revealLoading ? text.apiDocs.apiKeyRevealing : isCalling ? text.apiDocs.sending : text.apiDocs.send;
+  const sendDisabled =
+    isCalling || (selectedEndpoint.auth === 'apiKey' && apiKeyStatus.revealLoading);
+  const sendLabel = apiKeyStatus.revealLoading
+    ? text.apiDocs.apiKeyRevealing
+    : isCalling
+      ? text.apiDocs.sending
+      : text.apiDocs.send;
 
-  const tryItSlot = (
-    <DocsChapter
-      id="try-it"
-      index={3}
-      title={text.apiDocs.workspaceTitle}
-      className="api-docs-chapter api-docs-tryit-chapter"
-      lead={text.apiDocs.workspaceDesc}
-    >
+  return (
+    <div className="api-docs-page api-debug-page" data-api-debug-page="true">
+      <PageHeader
+        title={debugCopy.title}
+        hint={debugCopy.subtitle}
+        actions={
+          <a
+            href="/docs"
+            className="btn-secondary inline-flex items-center gap-1.5 text-xs"
+            data-api-debug-docs-link="true"
+          >
+            <BookOpen size={14} aria-hidden="true" />
+            <span>{debugCopy.fullDocsLink}</span>
+          </a>
+        }
+      />
+
       <div className="api-docs-workspace" data-onboarding-target="api-docs-explorer">
         {/* 统一类 Postman / Scalar URL 请求栏 */}
         <div className="api-docs-request-bar">
@@ -427,7 +427,11 @@ export function APIDocsPage() {
               <span className="api-docs-endpoint-trigger-title">
                 {endpointTitle(selectedEndpoint, language)}
               </span>
-              <ChevronDown size={15} className={endpointMenuOpen ? 'open' : ''} aria-hidden="true" />
+              <ChevronDown
+                size={15}
+                className={endpointMenuOpen ? 'open' : ''}
+                aria-hidden="true"
+              />
             </button>
             <AnimatePresence>
               {endpointMenuOpen && (
@@ -442,7 +446,9 @@ export function APIDocsPage() {
                 >
                   <div className="api-docs-endpoint-menu-meta">
                     <span>{text.apiDocs.endpointsTitle}</span>
-                    <small>{text.apiDocs.endpointCount.replace('{count}', String(endpoints.length))}</small>
+                    <small>
+                      {text.apiDocs.endpointCount.replace('{count}', String(endpoints.length))}
+                    </small>
                   </div>
                   {endpoints.map((endpoint) => {
                     const active = selectedKey === endpointKey(endpoint);
@@ -498,13 +504,15 @@ export function APIDocsPage() {
             <button
               type="button"
               className={`btn-icon api-docs-history-toggle ${showHistory ? 'active' : ''}`}
-              title={text.apiDocs.requestHistory}
+              title={debugCopy.memoryHistoryHint}
               aria-label={text.apiDocs.requestHistory}
               aria-expanded={showHistory}
               onClick={() => setShowHistory((value) => !value)}
             >
               <History size={15} aria-hidden="true" />
-              {history.length > 0 && <span className="api-docs-history-badge">{history.length}</span>}
+              {history.length > 0 && (
+                <span className="api-docs-history-badge">{history.length}</span>
+              )}
             </button>
           </div>
         </div>
@@ -514,15 +522,27 @@ export function APIDocsPage() {
             <strong>{endpointTitle(selectedEndpoint, language)}</strong>
             <p>{endpointDesc(selectedEndpoint, language)}</p>
           </div>
-          <span
-            className={`api-docs-auth-pill ${
-              selectedEndpoint.auth === 'apiKey'
-                ? 'api-docs-auth-pill-apikey'
-                : 'api-docs-auth-pill-public'
-            }`}
-          >
-            {selectedEndpoint.auth === 'apiKey' ? text.apiDocs.authApiKeyCallable : text.apiDocs.authPublic}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={`/docs#${chapterLink.hash}`}
+              className="inline-flex items-center gap-1 text-xs text-[var(--primary)] hover:underline"
+              data-api-debug-chapter-link="true"
+            >
+              <span>{language === 'zh-CN' ? chapterLink.zhLabel : chapterLink.enLabel}</span>
+              <ExternalLink size={12} aria-hidden="true" />
+            </a>
+            <span
+              className={`api-docs-auth-pill ${
+                selectedEndpoint.auth === 'apiKey'
+                  ? 'api-docs-auth-pill-apikey'
+                  : 'api-docs-auth-pill-public'
+              }`}
+            >
+              {selectedEndpoint.auth === 'apiKey'
+                ? text.apiDocs.authApiKeyCallable
+                : text.apiDocs.authPublic}
+            </span>
+          </div>
         </div>
 
         <div className="api-docs-workspace-grid">
@@ -552,7 +572,12 @@ export function APIDocsPage() {
             <div className="api-docs-config-section">
               <div className="api-docs-field api-docs-field-wide">
                 <span>{text.apiDocs.queryString}</span>
-                <ParamBuilder mode="query" value={queryString} onChange={setQueryString} disabled={isCalling} />
+                <ParamBuilder
+                  mode="query"
+                  value={queryString}
+                  onChange={setQueryString}
+                  disabled={isCalling}
+                />
               </div>
 
               <div className="api-docs-field api-docs-field-wide">
@@ -617,7 +642,9 @@ export function APIDocsPage() {
                     <button
                       type="button"
                       className="api-docs-panel-action-btn"
-                      onClick={(event) => copy(showCodeGen ? generatedSnippet : preview, { event })}
+                      onClick={(event) =>
+                        copy(showCodeGen ? generatedSnippet : preview, { event })
+                      }
                     >
                       <Copy size={14} aria-hidden="true" />
                       <span>{text.common.copy}</span>
@@ -638,10 +665,14 @@ export function APIDocsPage() {
                         </button>
                       ))}
                     </div>
-                    <pre aria-label="Generated code"><code>{generatedSnippet}</code></pre>
+                    <pre aria-label="Generated code">
+                      <code>{generatedSnippet}</code>
+                    </pre>
                   </div>
                 ) : (
-                  <pre aria-label="Request preview"><code>{preview}</code></pre>
+                  <pre aria-label="Request preview">
+                    <code>{preview}</code>
+                  </pre>
                 )}
               </div>
 
@@ -674,8 +705,8 @@ export function APIDocsPage() {
 
             <div className="api-docs-reference-notes">
               <section className="api-docs-note">
-                <h2>{text.apiDocs.authTitle}</h2>
-                <p>{text.apiDocs.authDesc}</p>
+                <h2>{debugCopy.securityBillingTitle}</h2>
+                <p>{debugCopy.securityBillingBody}</p>
               </section>
               <section className="api-docs-note">
                 <h2>{text.apiDocs.responseTitle}</h2>
@@ -694,63 +725,34 @@ export function APIDocsPage() {
           </div>
         </div>
       </div>
-    </DocsChapter>
-  );
-
-  return (
-    <div className="api-docs-page">
-      <ApiDocsHero markdownURL={markdownURL} skillURL={skillURL} prompt={prompt} markdown={markdown} />
-
-      <div className="api-docs-doc-layout">
-        <ApiDocsToc
-          items={tocItems}
-          activeId={activeId}
-          mobileOpen={tocMobileOpen}
-          onToggleMobile={() => setTocMobileOpen((value) => !value)}
-        />
-        <div className="api-docs-article" ref={articleRef}>
-          <ApiDocsArticle
-            language={language}
-            apiBase={apiBase}
-            tryEndpoints={endpoints}
-            onTryEndpoint={openInTryIt}
-            tryItSlot={tryItSlot}
-            referenceSlot={
-              <ApiDocsReference
-                endpoints={allEndpoints}
-                language={language}
-                onTryEndpoint={openInTryIt}
-              />
-            }
-            markdownPreviewSlot={
-              <ApiDocsMarkdownPreview markdown={markdown} isError={docs.isError} markdownURL={markdownURL} />
-            }
-          />
-        </div>
-      </div>
 
       <ConfirmModal
         open={confirmModalOpen}
         title={text.apiDocs.confirmDangerTitle}
-        description={text.apiDocs.confirmDangerDesc || `You are about to send a ${selectedEndpoint.method} request to ${selectedEndpoint.path}. This operation may delete data.`}
+        description={
+          text.apiDocs.confirmDangerDesc ||
+          `You are about to send a ${selectedEndpoint.method} request to ${selectedEndpoint.path}. This operation may delete data.`
+        }
         danger
         requireType={selectedEndpoint.path}
         confirmText={text.common.delete}
         cancelText={text.common.cancel}
         onConfirm={() => {
           setConfirmModalOpen(false);
-          callEndpoint();
+          void callEndpoint();
         }}
         onCancel={() => setConfirmModalOpen(false)}
       />
 
-      {/* 跨域发送 API Key 声明式确认弹窗 */}
       <ConfirmModal
         open={pendingCrossOriginOrigin !== null}
-        title={language === 'en-US' ? 'Send API Key to External Origin' : '向外部地址发送 API Key'}
-        description={text.apiDocs.externalKeyConfirm.replace('{origin}', pendingCrossOriginOrigin ?? '')}
+        title={debugCopy.crossOriginTitle}
+        description={text.apiDocs.externalKeyConfirm.replace(
+          '{origin}',
+          pendingCrossOriginOrigin ?? ''
+        )}
         danger
-        confirmText={language === 'en-US' ? 'Continue Sending' : '继续发送'}
+        confirmText={debugCopy.crossOriginConfirm}
         cancelText={text.common.cancel}
         onConfirm={() => {
           setPendingCrossOriginOrigin(null);

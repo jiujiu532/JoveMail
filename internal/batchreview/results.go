@@ -61,6 +61,104 @@ type TaskDTO struct {
 func summary(t models.BatchTask) TaskDTO {
 	return TaskDTO{ID: t.ID, Name: t.Name, Mode: t.Mode, DurationMinutes: t.DurationMinutes, Status: t.Status, CreatedAt: t.CreatedAt, FirstStartedAt: t.FirstStartedAt}
 }
+
+// BuildTaskDTOs 在调用方事务内为已分页的任务切片批量汇总 total/confirmed/pending，
+// 使用 GROUP BY task_id 确保 PostgreSQL 16 与 SQLite 均严格合法且避免 N+1 查询。
+func BuildTaskDTOs(tx *gorm.DB, tasks []models.BatchTask) ([]TaskDTO, error) {
+	out := make([]TaskDTO, 0, len(tasks))
+	if len(tasks) == 0 {
+		return out, nil
+	}
+	ids := make([]uint, 0, len(tasks))
+	for _, t := range tasks {
+		ids = append(ids, t.ID)
+	}
+	type taskCountRow struct {
+		TaskID    uint `gorm:"column:task_id"`
+		Total     int  `gorm:"column:total"`
+		Confirmed int  `gorm:"column:confirmed"`
+		Pending   int  `gorm:"column:pending"`
+	}
+	var rows []taskCountRow
+	if err := tx.Model(&models.BatchTarget{}).
+		Select(
+			"task_id, COUNT(*) AS total, "+
+				"COALESCE(SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END), 0) AS confirmed, "+
+				"COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) AS pending",
+		).
+		Where("task_id IN ?", ids).
+		Group("task_id").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	countsByTask := make(map[uint]taskCountRow, len(rows))
+	for _, r := range rows {
+		countsByTask[r.TaskID] = r
+	}
+	for _, t := range tasks {
+		dto := summary(t)
+		if cnt, ok := countsByTask[t.ID]; ok {
+			dto.Total = cnt.Total
+			dto.Confirmed = cnt.Confirmed
+			dto.Pending = cnt.Pending
+		}
+		out = append(out, dto)
+	}
+	return out, nil
+}
+
+// BuildTargetDTOs 在调用方事务内为本人会话构造逐址明细 DTO，复用 ownedBoxes/available/readiness
+// 计算当前页各目标的 message_available 与未入轮项的就绪问题，口径与 Detail 保持一致。
+func BuildTargetDTOs(tx *gorm.DB, owner uint, task models.BatchTask, items []models.BatchTarget, now time.Time) ([]TargetDTO, error) {
+	out := make([]TargetDTO, 0, len(items))
+	if len(items) == 0 {
+		return out, nil
+	}
+	boxes, err := ownedBoxes(tx, owner, items, now)
+	if err != nil {
+		return nil, err
+	}
+	messages, err := available(tx, owner, items, now)
+	if err != nil {
+		return nil, err
+	}
+	hasUnstarted := false
+	for i := range items {
+		if items[i].RoundID == nil {
+			hasUnstarted = true
+			break
+		}
+	}
+	needsValue := false
+	if hasUnstarted && task.Mode == "precise" {
+		var expectedCnt int64
+		if err := tx.Model(&models.BatchTarget{}).
+			Where("task_id = ? AND (expected <> '' OR problem = ?)", task.ID, "missing_expected").
+			Count(&expectedCnt).Error; err != nil {
+			return nil, err
+		}
+		needsValue = expectedCnt > 0
+	}
+	for _, v := range items {
+		if v.RoundID == nil {
+			readiness(&v, boxes, needsValue)
+		}
+		out = append(out, TargetDTO{
+			ID:               v.ID,
+			Email:            v.Email,
+			Expected:         v.Expected,
+			Revision:         v.Revision,
+			Status:           v.Status,
+			Problem:          v.Problem,
+			RoundID:          v.RoundID,
+			OriginalStatus:   v.OriginalStatus,
+			Corrected:        v.Corrected,
+			MessageAvailable: v.MessageID != "" && boxes[v.Email] == v.MailboxID && messages[v.MessageID] == v.MailboxID,
+		})
+	}
+	return out, nil
+}
+
 func (s Service) List(owner uint) ([]TaskDTO, error) {
 	out := []TaskDTO{}
 	err := s.DB.Model(&models.BatchTask{}).Select(`batch_tasks.id,name,mode,duration_minutes,batch_tasks.status,batch_tasks.created_at,first_started_at,

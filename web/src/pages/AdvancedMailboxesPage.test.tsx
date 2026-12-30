@@ -10,9 +10,37 @@ import { useAppStore } from '../store';
 import { AdvancedMailboxesPage } from './AdvancedMailboxesPage';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('../features/remote-mailbox/ConnectionMessagePanel', () => ({
-  ConnectionMessagePanel: ({ connection }: { connection: { id: number } }) => <div>Reading {connection.id}</div>
-}));
+vi.mock('../features/remote-mailbox/ConnectionMessagePanel', async () => {
+  const { useSyncExternalStore } = await import('react');
+  const { useQueryClient } = await import('@tanstack/react-query');
+  return {
+    ConnectionMessagePanel: ({ connection }: { connection: { id: number; expires_at?: string | null } }) => {
+      const qc = useQueryClient();
+      const cachedSubjects = useSyncExternalStore(
+        (onStoreChange) => qc.getQueryCache().subscribe(onStoreChange),
+        () => {
+          const entries = qc.getQueriesData<unknown>({ queryKey: remoteMailboxKeys.messages(connection.id) });
+          const subjects: string[] = [];
+          for (const [, data] of entries) {
+            if (!Array.isArray(data)) continue;
+            for (const item of data) {
+              if (item && typeof item === 'object' && 'subject' in item && typeof item.subject === 'string') {
+                subjects.push(item.subject);
+              }
+            }
+          }
+          return subjects.join('|');
+        }
+      );
+      return (
+        <div data-connection-id={connection.id} data-lease-expires-at={connection.expires_at ?? ''}>
+          Reading {connection.id}
+          {cachedSubjects ? <span data-cached-subjects="true">{cachedSubjects}</span> : null}
+        </div>
+      );
+    }
+  };
+});
 
 const planes = { families: [{ family: 'outlook', sell_enabled: true, reclaim_hours: 6 }], advanced_enabled: true, advanced_buy_min: 3, advanced_buy_max: 10 };
 const catalog = { items: [{ family: 'outlook', sell_enabled: true, available: 8, unit_cents: 150, discount_bps: 2000, amount_cents: 120, lease_hours: 6 }] };
@@ -207,6 +235,70 @@ describe('AdvancedMailboxesPage availability', () => {
     act(() => button(previous.address).click());
     for (const cacheKey of mailKeys) expect(client.getQueryData(cacheKey)).toBeUndefined();
     expect(container.textContent).toContain('Reading 3');
+  });
+
+  it('T14.1: purges prior lease mail caches and binds reader to new expires_at when re-renting the exact same address', async () => {
+    const key = remoteMailboxKeys.connections('outlook');
+    const firstExpires = new Date(Date.now() + 2 * 3_600_000).toISOString();
+    const secondExpires = new Date(Date.now() + 8 * 3_600_000).toISOString();
+    const firstLease = {
+      ...leased(3),
+      address: 'reused@example.test',
+      access_mode: 'pool',
+      expires_at: firstExpires,
+    };
+    const secondLease = {
+      ...firstLease,
+      expires_at: secondExpires,
+    };
+
+    client.setQueryData(key, [firstLease]);
+    await renderPage();
+
+    // 1. 进入第 1 租约并写入旧租约信件/详情/附件缓存
+    act(() => button('reused@example.test').click());
+    const reader = () => container.querySelector<HTMLElement>('[data-connection-id="3"]');
+    expect(reader()?.getAttribute('data-lease-expires-at')).toBe(firstExpires);
+
+    const priorListKey = [...remoteMailboxKeys.messages(3), `outlook:3:pool:${firstExpires}`, 'imported'];
+    const priorDetailKey = [...remoteMailboxKeys.message(3, 'old-msg-1'), `outlook:3:pool:${firstExpires}`];
+    const priorAttachmentKey = ['remote-live-attachments', 'outlook', 3, 'old-msg-1'];
+    act(() => {
+      client.setQueryData(priorListKey, [{ id: 'old-msg-1', subject: '旧租约私密邮件' }]);
+      client.setQueryData(priorDetailKey, { id: 'old-msg-1', body: '旧租约正文' });
+      client.setQueryData(priorAttachmentKey, [{ id: 'att-1', filename: 'old.pdf' }]);
+    });
+    await settle();
+    // 重租前阅读器确实渲染了旧租约缓存主题，确保重租后的反向断言非恒真
+    expect(container.textContent).toContain('旧租约私密邮件');
+
+    // 2. 同人再次租用并分到同一地址（id=3, 新租期 secondExpires）
+    client.setQueryData(queryKeys.mailPlanes, { ...planes, advanced_buy_min: 1 });
+    await settle();
+    post.mockImplementationOnce(() => success({ items: [secondLease] }));
+    vi.mocked(fetch).mockImplementation(async (input, init?: RequestInit) => {
+      const path = String(input);
+      if (path === '/api/advanced-catalog/purchase' && init?.method === 'POST') {
+        return post(JSON.parse(String(init.body)));
+      }
+      if (path === '/api/remote-connections?family=outlook') return success([secondLease]);
+      if (path === '/api/advanced-catalog') return getCatalog();
+      if (path === '/api/mail-planes') return success({ ...planes, advanced_buy_min: 1 });
+      if (path === '/api/quota/usage') return getUsage();
+      throw new Error(`Unexpected request: ${path}`);
+    });
+
+    changeCount('1');
+    await act(async () => button('抽取 1 只').click());
+    await acceptLease();
+    await settle();
+
+    // 3. 旧租约所有消息、详情、附件缓存必须被彻底清空，绝不回显旧租约信件；阅读器切换到新租期代次
+    expect(client.getQueryData(priorListKey)).toBeUndefined();
+    expect(client.getQueryData(priorDetailKey)).toBeUndefined();
+    expect(client.getQueryData(priorAttachmentKey)).toBeUndefined();
+    expect(reader()?.getAttribute('data-lease-expires-at')).toBe(secondExpires);
+    expect(container.textContent).not.toContain('旧租约私密邮件');
   });
 
   it('shows an actual reset time only when the server supplies one', async () => {

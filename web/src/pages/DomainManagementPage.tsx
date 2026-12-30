@@ -12,12 +12,13 @@ import { useCopyState } from '../hooks/useCopyState';
 import { copy } from '../lib/clipboard';
 import { notifySuccess, runDeleteEffect } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
+import { navigateViaRouter } from '../lib/routerBridge';
 import { boolBadge, domainModeLabel, formatDomainExpiry } from '../lib/display';
 import { BulkActionDock, ConfirmModal, DataTable, DataTableToolbar, DataTableViewOptions, EmptyState, IconButton, InfoTip, PaginationControls, SegmentedTabs, SelectDropdown } from '../components/shared';
 import type { DataTableColumn, DataTableSortState } from '../components/shared';
 import { Button } from '../components/ui';
-import { donateDomain, previewDonation, fetchDonateMe, leavePoolDomain } from '../features/donate/api';
-import { DonationPanel } from '../features/donate/DonationPanel';
+import { appDonationsRootKey, donateDomain, previewDonation, fetchDonateMe, leavePoolDomain } from '../features/donate/api';
+import { useDonateCopy } from '../features/donate/copy';
 import { offerDescription, withdrawalDescription, type DonateLedger, type DonationOffer } from '../features/donate/types';
 import { AddDomainDialog } from './AddDomainDialog';
 import { formatRelativeTime, invalidateDomainQueries, isCheckReady, localizedCheckMessage, pendingDeleteAt } from './domainPageUtils';
@@ -33,6 +34,7 @@ type DomainPoolFilter = 'all' | 'in_pool' | 'self_only';
 export function DomainManagementPage({ user }: { user: User }) {
   const queryClient = useQueryClient();
   const text = useText();
+  const { copy: donateCopy } = useDonateCopy();
   const language = useAppStore((state) => state.language);
   const [addOpen, setAddOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -58,19 +60,19 @@ export function DomainManagementPage({ user }: { user: User }) {
   const [leaveTarget, setLeaveTarget] = useState<DonateLedger | null>(null);
   const [mxCopied, markMxCopied] = useCopyState();
   const feedbackOriginRef = useRef<HTMLElement | null>(null);
-  const domains = useQuery({ queryKey: queryKeys.domains.all, queryFn: () => api<Domain[]>('/api/domains'), retry: false, staleTime: 30_000 });
-  const donateMe = useQuery({ queryKey: queryKeys.donate.me, queryFn: fetchDonateMe, retry: false, staleTime: 30_000 });
+  const domains = useQuery({ queryKey: queryKeys.domains.all, queryFn: ({ signal }) => api<Domain[]>('/api/domains', { signal }), retry: false, staleTime: 30_000 });
+  const donateMe = useQuery({ queryKey: queryKeys.donate.me, queryFn: ({ signal }) => fetchDonateMe({ signal }), retry: false, staleTime: 30_000 });
   // UX-10：本地化 MX 检查提示需要 expected_mx（填进模板 [[mx]]）。
   const installStatus = useQuery({
     queryKey: ['install-status'],
-    queryFn: () => api<InstallStatus>('/api/install/status'),
+    queryFn: ({ signal }) => api<InstallStatus>('/api/install/status', { signal }),
     retry: false,
     staleTime: 60_000
   });
   const mxTarget = (installStatus.data?.config?.expected_mx || 'mail.example.com').replace(/\.$/, '');
   const onboarding = useQuery({
     queryKey: ['user-onboarding', user.id],
-    queryFn: () => api<UserOnboardingStatus>('/api/user/onboarding'),
+    queryFn: ({ signal }) => api<UserOnboardingStatus>('/api/user/onboarding', { signal }),
     enabled: true,
     retry: false,
     staleTime: 30_000
@@ -388,7 +390,7 @@ export function DomainManagementPage({ user }: { user: User }) {
     { key: 'domain', header: text.domains.domain, viewLabel: text.domains.domain, sortLabel: text.domains.domain, minWidth: '15rem', hideable: false, sortable: true, mobileTitle: true },
     { key: 'effective', header: text.domains.effective, viewLabel: text.domains.effective, align: 'center', width: '9rem', mobileBadge: true },
     { key: 'mode', header: text.domains.mode, viewLabel: text.domains.mode, align: 'center', width: '11rem', mobilePriority: 1 },
-    { key: 'pool', header: text.donate.pool, viewLabel: text.donate.pool, align: 'center', width: '12rem', mobilePriority: 2 },
+    { key: 'pool', header: text.donate.pool, viewLabel: text.donate.pool, align: 'center', minWidth: '14rem', mobilePriority: 2 },
     { key: 'expiry', header: text.domains.expiry, viewLabel: text.domains.expiry, sortLabel: text.domains.expiry, width: '9rem', sortable: true, mobilePriority: 3 },
     { key: 'mail', header: text.domains.mail, viewLabel: text.domains.mail, sortLabel: text.domains.mail, align: 'right', width: '6.5rem', sortable: true, mobilePriority: 4 },
   ], [allPageSelected, bulkBusy, somePageSelected, text, toggleSelectAllPage, visibleManagedIds.length, zh]);
@@ -438,6 +440,7 @@ export function DomainManagementPage({ user }: { user: User }) {
     mutationFn: ({ id, offer }: { id: number; offer: DonationOffer }) => donateDomain(id, offer),
     onSuccess: () => {
       invalidateDomainQueries(queryClient);
+      void queryClient.invalidateQueries({ queryKey: appDonationsRootKey });
       notifySuccess(text.donate.donated, { origin: feedbackOriginRef.current });
       setDonateTarget(null);
       feedbackOriginRef.current = null;
@@ -453,6 +456,7 @@ export function DomainManagementPage({ user }: { user: User }) {
     retry: false,
     onSuccess: () => {
       invalidateDomainQueries(queryClient);
+      void queryClient.invalidateQueries({ queryKey: appDonationsRootKey });
       notifySuccess(text.donate.left, { origin: feedbackOriginRef.current });
       setLeaveTarget(null);
       feedbackOriginRef.current = null;
@@ -462,6 +466,7 @@ export function DomainManagementPage({ user }: { user: User }) {
       if (error instanceof ApiError && error.httpStatus === 409) {
         setLeaveTarget(null);
         invalidateDomainQueries(queryClient);
+        void queryClient.invalidateQueries({ queryKey: appDonationsRootKey });
         toast.error(zh ? '捐赠记录已变更，请核对最新记录后再撤回。' : 'Donation changed. Review the latest entry before withdrawing.');
         return;
       }
@@ -735,31 +740,48 @@ export function DomainManagementPage({ user }: { user: User }) {
                       void updateDomainMode(domain, nextMode, origin ?? null);
                     }}
                   />,
-                  <SegmentedTabs
-                    variant="solid"
-                    size="xs"
-                    value={inPool ? 'in' : 'out'}
-                    ariaLabel={text.donate.pool}
-                    disabled={!canEdit || poolBusy}
-                    busy={poolBusy}
-                    items={[
-                      { value: 'out', label: text.donate.keepPrivate, disabled: inPool && !ledger },
-                      {
-                        value: 'in',
-                        label: domain.pool_membership === 'suspended' ? (zh ? '暂停新建' : 'Paused') : inPool ? text.donate.inPool : text.donate.donateIn,
-                        disabled: !inPool && donateBlocked,
-                        title: donateBlocked ? (zh ? '有效违规次数已达到上限' : 'Active violation limit reached') : undefined
-                      }
-                    ]}
-                    onValueChange={(nextPool) => {
-                      if (nextPool === 'out') {
-                        if (ledger) setLeaveTarget(ledger);
-                      } else {
-                        if (inPool || donateBlocked) return;
-                        setDonateTarget(domain);
-                      }
-                    }}
-                  />,
+                  <div className="inline-flex flex-wrap items-center justify-center gap-1.5">
+                    <SegmentedTabs
+                      variant="solid"
+                      size="xs"
+                      value={inPool ? 'in' : 'out'}
+                      ariaLabel={text.donate.pool}
+                      disabled={!canEdit || poolBusy}
+                      busy={poolBusy}
+                      items={[
+                        { value: 'out', label: text.donate.keepPrivate, disabled: inPool && !ledger },
+                        {
+                          value: 'in',
+                          label: domain.pool_membership === 'suspended' ? (zh ? '暂停新建' : 'Paused') : inPool ? text.donate.inPool : text.donate.donateIn,
+                          disabled: !inPool && donateBlocked,
+                          title: donateBlocked ? (zh ? '有效违规次数已达到上限' : 'Active violation limit reached') : undefined
+                        }
+                      ]}
+                      onValueChange={(nextPool) => {
+                        if (nextPool === 'out') {
+                          if (ledger) setLeaveTarget(ledger);
+                        } else {
+                          if (inPool || donateBlocked) return;
+                          setDonateTarget(domain);
+                        }
+                      }}
+                    />
+                    {inPool ? (
+                      <button
+                        type="button"
+                        className="btn-ghost text-xs"
+                        data-view-donation={ledger ? String(ledger.id) : `domain-${domain.id}`}
+                        onClick={() => {
+                          const targetHref = ledger
+                            ? `/app/donations?donation_id=${ledger.id}`
+                            : `/app/donations?domain_id=${domain.id}`;
+                          navigateViaRouter(targetHref);
+                        }}
+                      >
+                        {donateCopy.viewDonationRecord}
+                      </button>
+                    ) : null}
+                  </div>,
                   formatDomainExpiry(domain.domain_expires_at, language),
                   domain.message_count ?? 0,
                 ],
@@ -982,14 +1004,9 @@ export function DomainManagementPage({ user }: { user: User }) {
           />
         </section>
       )}
-      {donateMe.data && (
-        <DonationPanel key={user.id} me={donateMe.data} onLeave={(ledger) => {
-          if (ledger.domain_id) setLeaveTarget(ledger);
-        }} />
-      )}
       {donateMe.isError && (
         <button type="button" className="btn-ghost" onClick={() => void donateMe.refetch()}>
-          {zh ? '捐赠记录加载失败，重新读取' : 'Retry loading donations'}
+          {zh ? '捐赠资格状态加载失败，重新读取' : 'Retry loading donation eligibility'}
         </button>
       )}
       </div>

@@ -53,3 +53,43 @@ export type Task = Omit<Draft, 'targets'> & {
 
 export type Candidate = { id: string; subject: string; from_address: string; accepted_at: string };
 export type Correction = { target_id: number; revision: number; message_id: string; reason: string };
+
+export type AppBatchTasksSummary = {
+  total: number;
+  draft: number;
+  partial: number;
+  running: number;
+  checking: number;
+  completed: number;
+  stopped: number;
+};
+
+export type AppBatchTasksPageResponse = {
+  items: Task[];
+  page: number;
+  per_page: number;
+  total: number;
+  total_pages: number;
+  summary?: AppBatchTasksSummary;
+};
+
+export type AppBatchTaskItemsSummary = {
+  total: number;
+  pending: number;
+  waiting: number;
+  review: number;
+  confirmed: number;
+  missed: number;
+  incomplete: number;
+  stopped: number;
+  corrected: number;
+};
+
+export type AppBatchTaskItemsPageResponse = {
+  items: Target[];
+  page: number;
+  per_page: number;
+  total: number;
+  total_pages: number;
+  summary?: AppBatchTaskItemsSummary;
+};

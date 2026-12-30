@@ -73,13 +73,17 @@ function jsonHeaders(): HeadersInit {
 
 export function listRemoteConnections(
   family: RemoteFamily,
-  filters?: { groupId?: number | null; tagId?: number | null; q?: string }
+  filters?: { groupId?: number | null; tagId?: number | null; q?: string },
+  options?: { signal?: AbortSignal }
 ) {
   const params = new URLSearchParams({ family });
   if (filters?.groupId) params.set('group_id', String(filters.groupId));
   if (filters?.tagId) params.set('tag_id', String(filters.tagId));
   if (filters?.q) params.set('q', filters.q);
-  return api<RemoteConnection[]>(`/api/remote-connections?${params.toString()}`);
+  return api<RemoteConnection[]>(
+    `/api/remote-connections?${params.toString()}`,
+    options?.signal ? { signal: options.signal } : undefined
+  );
 }
 
 export function createRemoteConnection(family: RemoteFamily, body: CreateConnectionInput) {

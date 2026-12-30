@@ -37,6 +37,10 @@ export const LazyBatchReviewTaskDetail = lazy(() =>
 );
 export const LazyShareLinksPage = lazy(() => import('../pages/ShareLinksPage').then((m) => ({ default: m.ShareLinksPage })));
 export const LazyDomainManagementPage = lazy(() => import('../pages/DomainManagementPage').then((m) => ({ default: m.DomainManagementPage })));
+export const LazyDonationsPage = lazy(() => import('../pages/DonationsPage').then((m) => ({ default: m.DonationsPage })));
+export const LazyAccountSettingsPage = lazy(() =>
+  import('../pages/AccountSettingsPage').then((m) => ({ default: m.AccountSettingsPage }))
+);
 export const LazyApiKeysFeature = lazy(() => import('../features/api-keys').then((m) => ({ default: m.ApiKeysFeature })));
 export const LazyWebhooksFeature = lazy(() => import('../features/webhooks').then((m) => ({ default: m.WebhooksFeature })));
 export const LazyAPIDocsPage = lazy(() => import('../pages/APIDocsPage').then((m) => ({ default: m.APIDocsPage })));

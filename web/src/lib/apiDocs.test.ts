@@ -6,6 +6,7 @@ import {
   apiSkillPrompt,
   docEndpointsFromOpenAPI,
   endpointTitle,
+  publicDocEndpointsFromOpenAPI,
   resourceGroup,
   type OpenAPIDocument
 } from './apiDocs';
@@ -61,10 +62,32 @@ const sampleSpec: OpenAPIDocument = {
 };
 
 describe('docEndpointsFromOpenAPI', () => {
-  it('filters session endpoints for try-it workspace', () => {
-    const endpoints = docEndpointsFromOpenAPI(sampleSpec);
+  it('filters session endpoints and excludes /api/admin* and /api/app/* for try-it workspace', () => {
+    const specWithInternal: OpenAPIDocument = {
+      ...sampleSpec,
+      'x-jovemail-frontend': [
+        ...(sampleSpec['x-jovemail-frontend'] || []),
+        { method: 'GET', path: '/api/admin/users', auth: 'apiKey', title: 'Admin Users' },
+        { method: 'GET', path: '/api/app/donations', auth: 'public', title: 'App Donations' }
+      ],
+      paths: {
+        ...sampleSpec.paths,
+        '/api/admin/orders': { get: { summary: 'Admin Orders', 'x-jovemail-auth': 'public' } },
+        '/api/app/external-accounts': { get: { summary: 'External', 'x-jovemail-auth': 'X-API-Key' } }
+      }
+    };
+    const endpoints = docEndpointsFromOpenAPI(specWithInternal);
     expect(endpoints.some((item) => item.auth === 'session')).toBe(false);
+    expect(endpoints.some((item) => item.path.startsWith('/api/admin'))).toBe(false);
+    expect(endpoints.some((item) => item.path.startsWith('/api/app/'))).toBe(false);
     expect(endpoints.some((item) => item.path === '/api/domains/available')).toBe(true);
+
+    const publicEndpoints = publicDocEndpointsFromOpenAPI(specWithInternal);
+    expect(publicEndpoints.some((item) => item.auth === 'session')).toBe(false);
+    expect(publicEndpoints.some((item) => item.path.startsWith('/api/admin'))).toBe(false);
+    expect(publicEndpoints.some((item) => item.path.startsWith('/api/app/'))).toBe(false);
+    expect(publicEndpoints.some((item) => item.path === '/api/health')).toBe(true);
+    expect(publicEndpoints.some((item) => item.path === '/api/domains/available')).toBe(true);
   });
 
   it('keeps Chinese titles for zh-CN and English overlay for en-US', () => {

@@ -180,14 +180,14 @@ This does not turn Gmail into a local-domain mailbox, and it does not create ali
       {
         id: 'billing-plans',
         question: 'Which plans exist, and where are prices?',
-        answer: `Use the instance pricing page (public pathname \`/pricing\`; checkout still happens in the signed-in console at \`#/pricing\`).
+        answer: `Use the instance pricing page (public pathname \`/pricing\`; checkout still happens in the signed-in console at \`/app/pricing\`).
 
 Benefits are quota numbers or “Unlimited”. Exact figures come from the plans this instance is selling; this FAQ does not hard-code them.`
       },
       {
         id: 'billing-429',
         question: 'What should I do when quota is exhausted?',
-        answer: `The call returns 429 with \`code=QUOTA_EXHAUSTED\`, plus used / limit for that dimension and a reset time. Wait for the reset (domain mailbox creation follows the **local calendar day** of the site) or sign in and upgrade. The upgrade link points at \`#/pricing\`.`
+        answer: `The call returns 429 with \`code=QUOTA_EXHAUSTED\`, plus used / limit for that dimension and a reset time. Wait for the reset (domain mailbox creation follows the **local calendar day** of the site) or sign in and upgrade. The upgrade link points at \`/app/pricing\`.`
       },
       {
         id: 'billing-public-mailbox-daily',

@@ -1,11 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, CheckCircle2, ClipboardPaste, Gift, RefreshCw, Search, Sparkles, Wallet, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type CDKRedemptionPage, type CDKRedemptionSummaryDTO } from '../api';
-import { DataTable, IconButton, InfoTip, PaginationControls, SelectDropdown, type SelectDropdownOption } from '../components/shared';
+import {
+  DEFAULT_STANDARD_PAGE_SIZE,
+  DataTable,
+  DateTimeRangePicker,
+  IconButton,
+  InfoTip,
+  PaginationControls,
+  STANDARD_PAGE_SIZE_OPTIONS,
+  SearchScopeNotice,
+  SelectDropdown,
+  type SelectDropdownOption
+} from '../components/shared';
 import { Button, Input, PageHeader, Panel } from '../components/ui';
+import { useTableUrlState } from '../hooks/useTableUrlState';
 import { relativeTime } from '../lib/display';
 import { queryKeys } from '../lib/queryKeys';
 import { useText } from '../locales';
@@ -14,11 +26,19 @@ import { redeemCDK } from '../features/cdk/api';
 import type { CDKRedemptionDTO } from '../features/cdk/types';
 import '../styles/automation.css';
 
-const PAGE_SIZE = 20;
-
 type RedemptionTypeFilter = 'all' | 'balance' | 'plan';
 
-function buildCDKRedemptionsQuery(page: number, perPage: number, q: string, type: RedemptionTypeFilter) {
+const REDEMPTION_TYPE_OPTIONS: readonly RedemptionTypeFilter[] = ['all', 'balance', 'plan'];
+const DEFAULT_REDEMPTION_FILTERS: { type: RedemptionTypeFilter } = { type: 'all' };
+
+function buildCDKRedemptionsQuery(
+  page: number,
+  perPage: number,
+  q: string,
+  type: RedemptionTypeFilter,
+  createdFrom?: string,
+  createdBefore?: string
+) {
   const params = new URLSearchParams({
     page: String(page),
     per_page: String(perPage)
@@ -26,6 +46,8 @@ function buildCDKRedemptionsQuery(page: number, perPage: number, q: string, type
   const trimmed = q.trim();
   if (trimmed) params.set('q', trimmed);
   if (type !== 'all') params.set('type', type);
+  if (createdFrom) params.set('created_from', createdFrom);
+  if (createdBefore) params.set('created_before', createdBefore);
   return params.toString();
 }
 
@@ -43,34 +65,72 @@ export function RedeemPage() {
   const setPageNav = useAppStore((state) => state.setPage);
   const isEn = language === 'en-US';
   const queryClient = useQueryClient();
+  // 兑换码严格保存在组件本地内存态，绝不从 URL 读取也不自动提交兑换
   const [code, setCode] = useState('');
-  const [page, setPage] = useState(1);
-  const [searchPrefix, setSearchPrefix] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState<RedemptionTypeFilter>('all');
   const [recent, setRecent] = useState<CDKRedemptionDTO | null>(null);
 
-  // 搜索输入 250ms 防抖，清空时立即生效，避免逐字触发服务端查询
+  const {
+    page,
+    setPage,
+    pageSize,
+    setPageSize,
+    search,
+    setSearch,
+    filters,
+    setFilter,
+    createdFrom,
+    createdBefore,
+    timeRange,
+    setTimeRange,
+    resetAll,
+    clampPage,
+    missingSearchKeyword,
+    queryScopeDegraded,
+    confirmBroadenedScope
+  } = useTableUrlState<{ type: RedemptionTypeFilter }>({
+    defaultPageSize: DEFAULT_STANDARD_PAGE_SIZE,
+    pageSizeOptions: STANDARD_PAGE_SIZE_OPTIONS,
+    searchParam: 'q',
+    defaultFilters: DEFAULT_REDEMPTION_FILTERS,
+    filterOptions: { type: REDEMPTION_TYPE_OPTIONS },
+    createdFromParam: 'created_from',
+    createdBeforeParam: 'created_before'
+  });
+
+  const typeFilter = filters.type;
+  const [searchDraft, setSearchDraft] = useState(search);
+
   useEffect(() => {
-    const trimmed = searchPrefix.trim();
-    if (!trimmed) {
-      setDebouncedSearch('');
-      return;
-    }
-    const timer = window.setTimeout(() => setDebouncedSearch(trimmed), 250);
-    return () => window.clearTimeout(timer);
-  }, [searchPrefix]);
+    setSearchDraft(search);
+  }, [search]);
 
   const history = useQuery({
-    queryKey: [...queryKeys.cdk.redemptions(page, PAGE_SIZE), debouncedSearch, typeFilter],
+    queryKey: [
+      ...queryKeys.cdk.redemptions(page, pageSize),
+      search,
+      typeFilter,
+      createdFrom,
+      createdBefore
+    ],
     queryFn: ({ signal }) =>
       api<CDKRedemptionPage>(
-        `/api/cdk/redemptions?${buildCDKRedemptionsQuery(page, PAGE_SIZE, debouncedSearch, typeFilter)}`,
+        `/api/cdk/redemptions?${buildCDKRedemptionsQuery(
+          page,
+          pageSize,
+          search,
+          typeFilter,
+          createdFrom,
+          createdBefore
+        )}`,
         { signal }
-      ),
-    // 筛选、搜索或翻页切换 queryKey 时保留上一页数据，避免表格骨架屏、统计胶囊与分页栏闪烁跳动
-    placeholderData: keepPreviousData
+      )
   });
+
+  useEffect(() => {
+    if (history.isSuccess && history.data) {
+      clampPage(history.data.total_pages || 1);
+    }
+  }, [clampPage, history.data, history.isSuccess]);
 
   const redeem = useMutation({
     mutationFn: () => redeemCDK(code.trim()),
@@ -148,25 +208,31 @@ export function RedeemPage() {
     };
   }, [history.data?.summary, history.data?.total, historyItems]);
 
-  const hasActiveFilter = typeFilter !== 'all' || Boolean(searchPrefix.trim());
-  const hasAppliedFilter = typeFilter !== 'all' || Boolean(debouncedSearch);
+  const hasActiveFilter =
+    typeFilter !== 'all' ||
+    Boolean(searchDraft.trim()) ||
+    Boolean(search.trim()) ||
+    Boolean(timeRange) ||
+    missingSearchKeyword ||
+    queryScopeDegraded;
+  const hasAppliedFilter =
+    typeFilter !== 'all' ||
+    Boolean(search.trim()) ||
+    Boolean(timeRange);
 
-  const handleSearchChange = (value: string) => {
-    setSearchPrefix(value);
-    if (!value.trim()) setDebouncedSearch('');
-    setPage(1);
+  const submitSearch = (value: string) => {
+    const trimmed = value.trim();
+    setSearchDraft(trimmed);
+    setSearch(trimmed);
   };
 
   const handleTypeFilterChange = (nextType: string) => {
-    setTypeFilter(nextType as RedemptionTypeFilter);
-    setPage(1);
+    setFilter('type', nextType as RedemptionTypeFilter);
   };
 
   const resetFilter = () => {
-    setSearchPrefix('');
-    setDebouncedSearch('');
-    setTypeFilter('all');
-    setPage(1);
+    setSearchDraft('');
+    resetAll({ keepPageSize: true });
   };
 
   const infoTipText = [text.redeem.pasteHint, text.redeem.quotaHint].filter(Boolean).join('\n');
@@ -276,31 +342,47 @@ export function RedeemPage() {
 
       {/* 我的兑换记录：统一四象限双行统计胶囊工具栏 + 标准 4 列 DataTable */}
       <section className="billing-record-block">
+        <SearchScopeNotice
+          missingSearchKeyword={missingSearchKeyword}
+          queryScopeDegraded={queryScopeDegraded}
+          onConfirmBroadenedScope={confirmBroadenedScope}
+        />
         <div className="console-list-toolbar is-quadrant" role="toolbar" aria-label={text.redeem.history}>
           <div className="console-list-toolbar-row">
             <div className="console-list-toolbar-left">
               <h2 className="billing-block-title">{text.redeem.history}</h2>
-              <label className="table-toolbar-search console-list-toolbar-search">
+              <DateTimeRangePicker
+                value={timeRange}
+                onChange={setTimeRange}
+                ariaLabel={isEn ? 'Filter by redemption time' : '按兑换时间筛选'}
+              />
+              <form
+                className="table-toolbar-search console-list-toolbar-search"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  submitSearch(searchDraft);
+                }}
+              >
                 <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
                 <input
                   type="search"
-                  value={searchPrefix}
-                  onChange={(event) => handleSearchChange(event.target.value)}
+                  value={searchDraft}
+                  onChange={(event) => setSearchDraft(event.target.value)}
                   placeholder={isEn ? 'Search code prefix...' : '搜索兑换码前缀...'}
                   aria-label={isEn ? 'Search code prefix' : '搜索兑换码前缀'}
                 />
-                {searchPrefix ? (
+                {searchDraft || search ? (
                   <button
                     type="button"
                     className="table-toolbar-search-clear"
-                    onClick={() => handleSearchChange('')}
+                    onClick={() => submitSearch('')}
                     aria-label={text.common.clear}
                     title={text.common.clear}
                   >
                     <X size={12} aria-hidden="true" />
                   </button>
                 ) : null}
-              </label>
+              </form>
               <SelectDropdown
                 size="sm"
                 className={typeFilter !== 'all' ? 'console-toolbar-select is-active' : 'console-toolbar-select'}
@@ -322,19 +404,25 @@ export function RedeemPage() {
               <span className="external-stat-pill">
                 <span className="external-stat-bar is-neutral" aria-hidden="true" />
                 <span>{isEn ? 'Total' : '总兑换'}</span>
-                <strong className="external-stat-value">{history.isSuccess ? summary.total : '—'}</strong>
+                <strong className="external-stat-value">
+                  {history.isLoading || history.isError || !history.isSuccess ? '—' : summary.total}
+                </strong>
               </span>
               <span className="external-stat-pill">
                 <span className="external-stat-bar is-good" aria-hidden="true" />
                 <span>{text.redeem.typeBalance}</span>
-                <strong className="external-stat-value">{history.isSuccess ? summary.balance_count : '—'}</strong>
+                <strong className="external-stat-value">
+                  {history.isLoading || history.isError || !history.isSuccess ? '—' : summary.balance_count}
+                </strong>
               </span>
               <span className="external-stat-pill">
                 <span className="external-stat-bar is-warn" aria-hidden="true" />
                 <span>{text.redeem.typePlan}</span>
-                <strong className="external-stat-value">{history.isSuccess ? summary.plan_count : '—'}</strong>
+                <strong className="external-stat-value">
+                  {history.isLoading || history.isError || !history.isSuccess ? '—' : summary.plan_count}
+                </strong>
               </span>
-              {hasAppliedFilter && history.isSuccess ? (
+              {hasAppliedFilter && !history.isLoading && !history.isError && history.isSuccess ? (
                 <span className="external-toolbar-match-meta">
                   {isEn
                     ? `Matched ${matchedTotal} / ${summary.total}`
@@ -412,16 +500,19 @@ export function RedeemPage() {
           />
         </div>
 
-        {history.isSuccess && history.data && (
-          <div className="console-list-pager-bar">
-            <PaginationControls
-              page={history.data.page || page}
-              totalPages={history.data.total_pages || 1}
-              totalItems={matchedTotal}
-              onPageChange={setPage}
-            />
-          </div>
-        )}
+        <div className="console-list-pager-bar">
+          <PaginationControls
+            page={history.data?.page || page}
+            totalPages={history.data?.total_pages || 1}
+            totalItems={history.isLoading || history.isError ? undefined : matchedTotal}
+            disabled={history.isError}
+            rowsPerPage={pageSize}
+            rowsPerPageOptions={STANDARD_PAGE_SIZE_OPTIONS}
+            onRowsPerPageChange={setPageSize}
+            rowsPerPageLabel={text.common.rowsPerPage}
+            onPageChange={setPage}
+          />
+        </div>
       </section>
     </div>
   );

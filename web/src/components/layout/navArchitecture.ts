@@ -180,7 +180,7 @@ export const WORKSPACE_NAV_CATALOG: readonly WorkspaceNavEntry[] = [
 
   // 3. 资产与连接 (4)
   { code: 'W06', path: '/app/domains', page: 'domain-management', group: 'assets', icon: Globe2, delivered: true },
-  { code: 'W07', path: '/app/donations', page: null, group: 'assets', icon: HeartHandshake, delivered: false },
+  { code: 'W07', path: '/app/donations', page: null, group: 'assets', icon: HeartHandshake, delivered: true },
   { code: 'W08', path: '/app/external-accounts', page: 'external-accounts', group: 'assets', icon: Unplug, delivered: true },
   { code: 'W09', path: '/app/share-links', page: 'share-links', group: 'assets', icon: Share2, delivered: true },
 
@@ -197,7 +197,7 @@ export const WORKSPACE_NAV_CATALOG: readonly WorkspaceNavEntry[] = [
 
   // 6. 系统与支持 (2，固定顺序：意见反馈、账号设置)
   { code: 'W18', path: '/app/feedback', page: 'feedback', group: 'support', icon: MessageSquare, delivered: true, footer: true },
-  { code: 'W17', path: '/app/account', page: null, group: 'support', icon: UserCircle2, delivered: false, footer: true },
+  { code: 'W17', path: '/app/account', page: null, group: 'support', icon: UserCircle2, delivered: true, footer: true },
 ] as const;
 
 /**

@@ -11,6 +11,18 @@ export type WebhookDeliveryDTO = ApiWebhookDeliveryDTO;
 export type WebhookEndpointDTO = ApiWebhookEndpointDTO;
 
 export type WebhookScope = 'all' | 'domain' | 'mailbox';
+export type WebhookStatusFilter = 'all' | 'enabled' | 'disabled' | 'failing';
+
+export type WebhookSummaryDTO = {
+  total: number;
+  enabled_count: number;
+  disabled_count: number;
+  failing_count: number;
+};
+
+export type WebhooksListResponse = PaginatedResponse<WebhookEndpointDTO> & {
+  summary?: WebhookSummaryDTO;
+};
 
 export type WebhookFormState = {
   name: string;

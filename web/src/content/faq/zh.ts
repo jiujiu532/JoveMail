@@ -180,14 +180,14 @@ API Key 可以：第一方收信、\`generate-email\`（可带 \`share=true\`）
       {
         id: 'billing-plans',
         question: '有哪些套餐？价格在哪看？',
-        answer: `以实例「套餐定价」页为准（公开页为 \`/pricing\`，结账仍进登录后的控制台 \`#/pricing\`）。
+        answer: `以实例「套餐定价」页为准（公开页为 \`/pricing\`，结账仍进登录后的控制台 \`/app/pricing\`）。
 
 权益按配额数字或「不限」列出。各档具体数字以实例在售套餐为准，FAQ 不写死。`
       },
       {
         id: 'billing-429',
         question: '提示额度用完怎么办？',
-        answer: `操作返回 429，\`code=QUOTA_EXHAUSTED\`，带当前维度的 used / limit 和重置时间。可等待重置（域名邮箱新建量按 **站点本地自然日** 重置），或登录后升级套餐。升级链接指向 \`#/pricing\`。`
+        answer: `操作返回 429，\`code=QUOTA_EXHAUSTED\`，带当前维度的 used / limit 和重置时间。可等待重置（域名邮箱新建量按 **站点本地自然日** 重置），或登录后升级套餐。升级链接指向 \`/app/pricing\`。`
       },
       {
         id: 'billing-public-mailbox-daily',

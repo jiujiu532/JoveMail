@@ -69,9 +69,29 @@ function collectRouteTreePaths(): Set<string> {
 const workspaceMainGroupPages: Page[][] = [
   ['dashboard'],
   ['inbox', 'advanced-mailboxes', 'batch-review'],
-  ['domain-management', 'external-accounts', 'share-links'],
+  ['domain-management', 'domain-management', 'external-accounts', 'share-links'],
   ['pricing', 'billing', 'redeem'],
   ['api-keys', 'api-docs', 'webhooks', 'extractor-rules'],
+];
+
+const workspaceDeliveredPaths: string[] = [
+  '/app/dashboard',
+  '/app/inbox',
+  '/app/advanced-mailboxes',
+  '/app/batch-review',
+  '/app/domains',
+  '/app/donations',
+  '/app/external-accounts',
+  '/app/share-links',
+  '/app/pricing',
+  '/app/billing',
+  '/app/redeem',
+  '/app/api-keys',
+  '/app/api-debug',
+  '/app/webhooks',
+  '/app/extractor-rules',
+  '/app/feedback',
+  '/app/account',
 ];
 
 const workspaceDeliveredPages: Page[] = [
@@ -134,7 +154,7 @@ describe('T04.1 full declarative navigation metadata catalog', () => {
     const supportEntries = WORKSPACE_NAV_CATALOG.filter((item) => item.group === 'support');
     expect(supportEntries.map((item) => [item.code, item.path, item.delivered])).toEqual([
       ['W18', '/app/feedback', true],
-      ['W17', '/app/account', false],
+      ['W17', '/app/account', true],
     ]);
 
     // 全部 18 条路径必须同时存在于 TARGET_STANDARD_ROUTE_TEMPLATES 与 routeTree.gen.ts，且具备中英文标题
@@ -145,10 +165,10 @@ describe('T04.1 full declarative navigation metadata catalog', () => {
       expect(routeTitle(entry.path, enUS)).not.toMatch(/\p{Script=Han}/u);
     }
 
-    // 未交付个人条目默认 3 项（W02/W07/W17），其余 15 项已交付
+    // T14 交付 W07/W17 后，未交付个人条目仅剩 W02（/app/tasks），其余 17 项均已交付
     expect(
       WORKSPACE_NAV_CATALOG.filter((item) => !item.delivered).map((item) => item.path)
-    ).toEqual(['/app/tasks', '/app/donations', '/app/account']);
+    ).toEqual(['/app/tasks']);
   });
 
   it('registers all 10 admin sidebar entries and 28 main pages in target-routes.md §3 order with zero dead links or rule drift', () => {
@@ -200,7 +220,7 @@ describe('T04.1 full declarative navigation metadata catalog', () => {
 });
 
 describe('console navigation', () => {
-  it('keeps 14 flat primary workspace destinations across 5 groups plus support footer for both roles without billing hub', () => {
+  it('keeps 15 flat primary workspace destinations across 5 groups plus support footer for both roles without billing hub', () => {
     const workspace = getConsoleNavSections(user, 'workspace', zhCN);
     expect(getConsoleNavSections(admin, 'workspace', zhCN)).toEqual(workspace);
     expect(workspace.mainGroups.map(({ title }) => title)).toEqual([
@@ -213,6 +233,7 @@ describe('console navigation', () => {
     expect(workspace.mainGroups.map(({ items }) => pages(items))).toEqual(workspaceMainGroupPages);
     expect(workspace.footerItems).toMatchObject([
       { path: '/app/feedback', page: 'feedback', label: '意见反馈' },
+      { path: '/app/account', page: 'dashboard', label: '账号设置' },
     ]);
 
     // W10/W11/W12 套餐与账单平铺展示，绝不渲染冗余中心页头
@@ -228,8 +249,8 @@ describe('console navigation', () => {
   it('keeps all admin routes out of the regular user sidebar and palette, including DNS providers', () => {
     expect(getConsoleNavSections(user, 'admin', zhCN)).toEqual({ mainGroups: [], footerItems: [] });
     const commands = getCommandPaletteEntries(user, zhCN);
-    expect(pages(commands)).toEqual(workspaceDeliveredPages);
-    expect(commands).toHaveLength(15);
+    expect(paths(commands)).toEqual(workspaceDeliveredPaths);
+    expect(commands).toHaveLength(17);
     for (const page of workspaceDeliveredPages) {
       expect(isAdminConsolePage(page)).toBe(false);
       expect(modeOfPage(page)).toBe('workspace');
@@ -478,13 +499,13 @@ describe('console navigation', () => {
     expect(shouldShowConsoleHubHeader('/admin/billing/transactions', zhCN, admin)).toBe(true);
   });
 
-  it('lists each of the 42 delivered destinations once for Root with matching localized titles and hub labels', () => {
+  it('lists each of the 44 delivered destinations once for Root with matching localized titles and hub labels', () => {
     for (const text of [zhCN, enUS]) {
       const entries = getCommandPaletteEntries(admin, text);
-      expect(entries).toHaveLength(42);
-      expect(new Set(paths(entries)).size).toBe(42);
+      expect(entries).toHaveLength(44);
+      expect(new Set(paths(entries)).size).toBe(44);
       expect(new Set(pages(entries))).toEqual(new Set([...workspaceDeliveredPages, ...adminDeliveredPages]));
-      // 26 个管理中心页（27 已交付管理页 - 1 独立 A01），工作台 15 页全部平铺无 hubLabel
+      // 26 个管理中心页（27 已交付管理页 - 1 独立 A01），工作台 17 页全部平铺无 hubLabel
       expect(entries.filter((entry) => entry.hubLabel)).toHaveLength(26);
       for (const entry of entries) {
         const hub = findHubByPath(entry.path, text, admin);

@@ -18,18 +18,23 @@ import { api, patchJSON } from '../api';
 import {
   BulkActionDock,
   ConfirmModal,
+  DEFAULT_STANDARD_PAGE_SIZE,
   DataTable,
   DataTableViewOptions,
   EmptyState,
   IconButton,
   InfoTip,
   PaginationControls,
+  STANDARD_PAGE_SIZE_OPTIONS,
+  SearchScopeNotice,
   SelectDropdown,
   StatusPill,
   type DataTableColumn,
   type DataTableSortState
 } from '../components/shared';
 import { Button, Switch } from '../components/ui';
+import { useTableSelection } from '../hooks/useTableSelection';
+import { useTableUrlState } from '../hooks/useTableUrlState';
 import { ExtractorRuleDialog } from '../features/extractor-rules/ExtractorRuleDialog';
 import {
   RULES_KEY,
@@ -51,7 +56,9 @@ import { useText } from '../locales';
 import { useAppStore } from '../store';
 import '../styles/automation.css';
 
-const PAGE_SIZE_OPTIONS = [10, 20, 50];
+const RULE_STATUS_OPTIONS: readonly RuleStatusFilter[] = ['all', 'enabled', 'disabled'];
+const DEFAULT_RULE_FILTERS: { status: RuleStatusFilter } = { status: 'all' };
+const RULE_SORT_KEYS = ['name', 'enabled'] as const;
 
 type DialogState = {
   mode: ExtractorDialogMode;
@@ -120,18 +127,52 @@ export function ExtractorRulesPage() {
   const isZh = useAppStore((state) => state.language === 'zh-CN');
   const queryClient = useQueryClient();
 
-  const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<RuleStatusFilter>('all');
-  const [sortState, setSortState] = useState<DataTableSortState | null>(null);
+  const {
+    page,
+    setPage,
+    pageSize,
+    setPageSize,
+    search,
+    setSearch,
+    filters,
+    setFilter,
+    sort,
+    direction,
+    setSort,
+    resetAll,
+    clampPage,
+    missingSearchKeyword,
+    queryScopeDegraded,
+    scopeActionsPaused,
+    confirmBroadenedScope
+  } = useTableUrlState<{ status: RuleStatusFilter }>({
+    defaultPageSize: DEFAULT_STANDARD_PAGE_SIZE,
+    pageSizeOptions: STANDARD_PAGE_SIZE_OPTIONS,
+    searchParam: 'q',
+    defaultFilters: DEFAULT_RULE_FILTERS,
+    filterOptions: { status: RULE_STATUS_OPTIONS },
+    sortParam: 'sort',
+    directionParam: 'direction',
+    sortOptions: RULE_SORT_KEYS
+  });
+
+  const statusFilter = filters.status;
+  const [searchDraft, setSearchDraft] = useState(search);
   const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [dialogState, setDialogState] = useState<DialogState | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [singleDeleteAnimating, setSingleDeleteAnimating] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const tableBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setSearchDraft(search);
+  }, [search]);
+
+  const sortState = useMemo<DataTableSortState | null>(
+    () => (sort ? { key: sort, direction } : null),
+    [direction, sort]
+  );
 
   const fields = useMemo(() => fieldLabels(isZh), [isZh]);
 
@@ -154,7 +195,7 @@ export function ExtractorRulesPage() {
     };
   }, [list]);
 
-  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const normalizedSearch = search.trim().toLowerCase();
   const filteredList = useMemo(
     () =>
       list.filter((rule) => {
@@ -178,6 +219,13 @@ export function ExtractorRulesPage() {
 
   const totalPages = Math.max(1, Math.ceil(sortedList.length / pageSize));
   const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    if (rules.isSuccess) {
+      clampPage(totalPages);
+    }
+  }, [clampPage, rules.isSuccess, totalPages]);
+
   const pagedList = useMemo(
     () => sortedList.slice((safePage - 1) * pageSize, safePage * pageSize),
     [sortedList, safePage, pageSize]
@@ -188,24 +236,44 @@ export function ExtractorRulesPage() {
     [pagedList]
   );
 
-  // 仅保留当前页可见自建规则的勾选态，杜绝误删不可见、翻页或筛选外的规则。
-  useEffect(() => {
-    const visibleOwnedIds = new Set(pagedOwnedIds);
-    setSelectedIds((prev) => {
-      const next = prev.filter((id) => visibleOwnedIds.has(id));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [pagedOwnedIds]);
+  const selectionScopeKey = `${safePage}|${pageSize}|${search}|${statusFilter}|${sort}|${direction}`;
+  const selection = useTableSelection<number>({
+    pageItemIds: pagedOwnedIds,
+    matchingCount: rules.isSuccess ? sortedList.length : null,
+    scopeKey: selectionScopeKey,
+    loading: rules.isLoading,
+    error: rules.isError,
+    scopeActionsPaused,
+    onMembersInvalidated: () => {
+      toast.info(
+        isZh
+          ? '当前页提取规则列表已变更，已清空原勾选，请重新确认。'
+          : 'Current page extractor rules changed; selection was cleared.'
+      );
+    }
+  });
+  const selectedIds = selection.selectedIds;
 
-  const hasActiveFilter = Boolean(normalizedSearch) || statusFilter !== 'all';
+  const hasActiveFilter =
+    Boolean(searchDraft.trim()) ||
+    Boolean(normalizedSearch) ||
+    statusFilter !== 'all' ||
+    missingSearchKeyword ||
+    queryScopeDegraded;
   const isFilteredEmpty = hasActiveFilter && list.length > 0;
 
+  const submitSearch = useCallback((value: string) => {
+    const trimmed = value.trim();
+    setSearchDraft(trimmed);
+    selection.clearSelection();
+    setSearch(trimmed);
+  }, [selection, setSearch]);
+
   const resetFilters = useCallback(() => {
-    setSearchTerm('');
-    setStatusFilter('all');
-    setPage(1);
-    setSelectedIds([]);
-  }, []);
+    setSearchDraft('');
+    selection.clearSelection();
+    resetAll({ keepPageSize: true });
+  }, [resetAll, selection]);
 
   const refreshRules = useCallback(async () => {
     await queryClient.cancelQueries({ queryKey: RULES_KEY });
@@ -242,7 +310,7 @@ export function ExtractorRulesPage() {
     }
     setDeleteTarget(null);
     if (dialogState?.rule?.id === target.rule.id) setDialogState(null);
-    setSelectedIds((prev) => prev.filter((id) => id !== target.rule.id));
+    selection.clearSelection();
     setSingleDeleteAnimating(true);
     try {
       await runDeleteRowsEffect([target.rule.id], {
@@ -271,7 +339,7 @@ export function ExtractorRulesPage() {
       return { enabled, succeeded, failed };
     },
     onSuccess: async ({ enabled, succeeded, failed }) => {
-      setSelectedIds([]);
+      selection.clearSelection();
       await refreshRules();
       if (failed === 0 && succeeded > 0) {
         toast.success(
@@ -316,7 +384,7 @@ export function ExtractorRulesPage() {
     onSuccess: async ({ deletedIds, failed }) => {
       const deleted = deletedIds.length;
       setBulkDeleteOpen(false);
-      setSelectedIds([]);
+      selection.clearSelection();
       if (deleted > 0) {
         if (dialogState?.rule && deletedIds.includes(dialogState.rule.id)) {
           setDialogState(null);
@@ -344,13 +412,8 @@ export function ExtractorRulesPage() {
   const busy = toggleRule.isPending || deleteRule.isPending || singleDeleteAnimating || bulkBusy;
 
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const selectedVisibleOwnedCount = useMemo(
-    () => pagedOwnedIds.filter((id) => selectedIdSet.has(id)).length,
-    [pagedOwnedIds, selectedIdSet]
-  );
-  const allPageOwnedSelected =
-    pagedOwnedIds.length > 0 && selectedVisibleOwnedCount === pagedOwnedIds.length;
-  const somePageOwnedSelected = selectedVisibleOwnedCount > 0 && !allPageOwnedSelected;
+  const allPageOwnedSelected = selection.allPageSelected;
+  const somePageOwnedSelected = selection.somePageSelected;
 
   const selectedOwnedRules = useMemo(
     () => pagedList.filter((rule) => Boolean(rule.owner_id) && selectedIdSet.has(rule.id)),
@@ -366,18 +429,14 @@ export function ExtractorRulesPage() {
   );
 
   const toggleSelectRow = useCallback((id: number) => {
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
-  }, []);
+    if (scopeActionsPaused) return;
+    selection.toggleRow(id);
+  }, [scopeActionsPaused, selection]);
 
   const toggleSelectAllPage = useCallback(() => {
-    setSelectedIds((prev) => {
-      if (allPageOwnedSelected) {
-        const visibleSet = new Set(pagedOwnedIds);
-        return prev.filter((id) => !visibleSet.has(id));
-      }
-      return [...new Set([...prev, ...pagedOwnedIds])];
-    });
-  }, [allPageOwnedSelected, pagedOwnedIds]);
+    if (scopeActionsPaused) return;
+    selection.toggleAllOnPage();
+  }, [scopeActionsPaused, selection]);
 
   const statusOptions = useMemo(
     () => [
@@ -403,7 +462,7 @@ export function ExtractorRulesPage() {
             <input
               type="checkbox"
               checked={allPageOwnedSelected}
-              disabled={pagedOwnedIds.length === 0 || bulkBusy}
+              disabled={pagedOwnedIds.length === 0 || bulkBusy || scopeActionsPaused}
               ref={(node) => {
                 if (node) node.indeterminate = somePageOwnedSelected;
               }}
@@ -458,6 +517,7 @@ export function ExtractorRulesPage() {
       isZh,
       pageSelectionLabel,
       pagedOwnedIds.length,
+      scopeActionsPaused,
       somePageOwnedSelected,
       text.extractorRules.colStatus,
       text.extractorRules.name,
@@ -512,6 +572,11 @@ export function ExtractorRulesPage() {
             </div>
           ) : (
             <>
+              <SearchScopeNotice
+                missingSearchKeyword={missingSearchKeyword}
+                queryScopeDegraded={queryScopeDegraded}
+                onConfirmBroadenedScope={confirmBroadenedScope}
+              />
               <div
                 className="console-list-toolbar is-quadrant"
                 role="toolbar"
@@ -520,16 +585,18 @@ export function ExtractorRulesPage() {
                 {/* Row 1：左搜索 + 状态筛选 + 动态重置 | 右新增规则 */}
                 <div className="console-list-toolbar-row">
                   <div className="console-list-toolbar-left">
-                    <label className="table-toolbar-search console-list-toolbar-search">
+                    <form
+                      className="table-toolbar-search console-list-toolbar-search"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        submitSearch(searchDraft);
+                      }}
+                    >
                       <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
                       <input
                         type="search"
-                        value={searchTerm}
-                        onChange={(event) => {
-                          setSearchTerm(event.target.value);
-                          setPage(1);
-                          setSelectedIds([]);
-                        }}
+                        value={searchDraft}
+                        onChange={(event) => setSearchDraft(event.target.value)}
                         placeholder={
                           isZh
                             ? '搜索规则名称、正则、发件人或主题…'
@@ -541,31 +608,26 @@ export function ExtractorRulesPage() {
                             : 'Search rule name, pattern, sender, or subject'
                         }
                       />
-                      {searchTerm ? (
+                      {searchDraft || search ? (
                         <button
                           type="button"
                           className="table-toolbar-search-clear"
-                          onClick={() => {
-                            setSearchTerm('');
-                            setPage(1);
-                            setSelectedIds([]);
-                          }}
+                          onClick={() => submitSearch('')}
                           aria-label={text.common.clear}
                           title={text.common.clear}
                         >
                           <X size={12} aria-hidden="true" />
                         </button>
                       ) : null}
-                    </label>
+                    </form>
                     <SelectDropdown
                       size="sm"
                       className={`console-toolbar-select${statusFilter !== 'all' ? ' is-active' : ''}`}
                       value={statusFilter}
                       options={statusOptions}
                       onChange={(next) => {
-                        setStatusFilter(next as RuleStatusFilter);
-                        setPage(1);
-                        setSelectedIds([]);
+                        setFilter('status', next as RuleStatusFilter);
+                        selection.clearSelection();
                       }}
                       ariaLabel={isZh ? '按状态筛选提取规则' : 'Filter extractor rules by status'}
                     />
@@ -658,9 +720,12 @@ export function ExtractorRulesPage() {
                   onHiddenColumnKeysChange={setHiddenColumnKeys}
                   sortState={sortState}
                   onSortChange={(nextSort) => {
-                    setSortState(nextSort);
-                    setPage(1);
-                    setSelectedIds([]);
+                    selection.clearSelection();
+                    if (nextSort) {
+                      setSort(nextSort.key, nextSort.direction);
+                    } else {
+                      setSort('', undefined);
+                    }
                   }}
                   hiddenLabel={text.common.noColumnsSelected}
                   showAllColumnsLabel={text.common.showAllColumns}
@@ -714,7 +779,7 @@ export function ExtractorRulesPage() {
                           <input
                             type="checkbox"
                             checked={isOwned && selectedIdSet.has(rule.id)}
-                            disabled={!isOwned || bulkBusy}
+                            disabled={!isOwned || bulkBusy || scopeActionsPaused}
                             onChange={() => toggleSelectRow(rule.id)}
                             aria-label={`${isZh ? '选择规则' : 'Select rule'} ${rule.name}`}
                           />
@@ -832,40 +897,42 @@ export function ExtractorRulesPage() {
           )}
         </div>
 
-        {!rules.isError ? (
-          <div className="console-list-pager-bar">
-            <PaginationControls
-              page={safePage}
-              totalPages={totalPages}
-              totalItems={sortedList.length}
-              onPageChange={(nextPage) => {
-                setPage(nextPage);
-                setSelectedIds([]);
-              }}
-              rowsPerPage={pageSize}
-              rowsPerPageOptions={PAGE_SIZE_OPTIONS}
-              onRowsPerPageChange={(nextSize) => {
-                setPageSize(nextSize);
-                setPage(1);
-                setSelectedIds([]);
-              }}
-              rowsPerPageLabel={text.common.rowsPerPage}
-            />
-          </div>
-        ) : null}
+        <div className="console-list-pager-bar">
+          <PaginationControls
+            page={safePage}
+            totalPages={totalPages}
+            totalItems={sortedList.length}
+            disabled={rules.isError}
+            onPageChange={(nextPage) => {
+              setPage(nextPage);
+              selection.clearSelection();
+            }}
+            rowsPerPage={pageSize}
+            rowsPerPageOptions={STANDARD_PAGE_SIZE_OPTIONS}
+            onRowsPerPageChange={(nextSize) => {
+              setPageSize(nextSize);
+              selection.clearSelection();
+            }}
+            rowsPerPageLabel={text.common.rowsPerPage}
+          />
+        </div>
       </section>
 
       <BulkActionDock
         count={selectedOwnedRules.length}
-        onClear={() => setSelectedIds([])}
+        onClear={selection.clearSelection}
         clearLabel={isZh ? '取消选择' : 'Clear'}
-        disabled={bulkBusy}
+        disabled={bulkBusy || scopeActionsPaused}
+        clearDisabled={bulkBusy}
       >
         <button
           type="button"
           className="bulk-dock-btn"
-          disabled={bulkBusy || disabledSelectedRules.length === 0}
-          onClick={() => bulkToggle.mutate({ targets: disabledSelectedRules, enabled: true })}
+          disabled={bulkBusy || scopeActionsPaused || disabledSelectedRules.length === 0}
+          onClick={() => {
+            if (scopeActionsPaused || bulkBusy || disabledSelectedRules.length === 0) return;
+            bulkToggle.mutate({ targets: disabledSelectedRules, enabled: true });
+          }}
         >
           <CheckCircle2 size={13} aria-hidden="true" />
           <span>{isZh ? '启用' : 'Enable'}</span>
@@ -873,8 +940,11 @@ export function ExtractorRulesPage() {
         <button
           type="button"
           className="bulk-dock-btn"
-          disabled={bulkBusy || enabledSelectedRules.length === 0}
-          onClick={() => bulkToggle.mutate({ targets: enabledSelectedRules, enabled: false })}
+          disabled={bulkBusy || scopeActionsPaused || enabledSelectedRules.length === 0}
+          onClick={() => {
+            if (scopeActionsPaused || bulkBusy || enabledSelectedRules.length === 0) return;
+            bulkToggle.mutate({ targets: enabledSelectedRules, enabled: false });
+          }}
         >
           <PauseCircle size={13} aria-hidden="true" />
           <span>{isZh ? '停用' : 'Disable'}</span>
@@ -883,8 +953,11 @@ export function ExtractorRulesPage() {
         <button
           type="button"
           className="bulk-dock-btn is-danger"
-          disabled={bulkBusy}
-          onClick={() => setBulkDeleteOpen(true)}
+          disabled={bulkBusy || scopeActionsPaused}
+          onClick={() => {
+            if (scopeActionsPaused || bulkBusy) return;
+            setBulkDeleteOpen(true);
+          }}
         >
           <Trash2 size={13} aria-hidden="true" />
           <span>{`${text.common.delete} (${selectedOwnedRules.length})`}</span>
@@ -930,12 +1003,13 @@ export function ExtractorRulesPage() {
             : 'New messages will no longer run these rules. Previously saved extractions remain intact.'
         }
         danger
+        confirmDisabled={selectedOwnedRules.length === 0 || scopeActionsPaused}
         confirmLoading={bulkDelete.isPending}
         confirmText={text.common.delete}
         cancelText={text.common.cancel}
         onCancel={() => setBulkDeleteOpen(false)}
         onConfirm={() => {
-          if (selectedOwnedRules.length > 0 && !bulkBusy) {
+          if (selectedOwnedRules.length > 0 && !bulkBusy && !scopeActionsPaused) {
             bulkDelete.mutate(selectedOwnedRules);
           }
         }}

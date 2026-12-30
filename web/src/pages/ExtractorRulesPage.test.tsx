@@ -102,6 +102,7 @@ describe('Extractor rules', () => {
     vi.stubGlobal('fetch', fetchMock);
     fetchMock.mockReset();
     vi.mocked(runDeleteRowsEffect).mockReset().mockResolvedValue(undefined);
+    window.history.replaceState(null, '', '/app/extractor-rules');
     useAppStore.setState({ language: 'en-US' });
     client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     container = document.createElement('div');
@@ -343,8 +344,13 @@ describe('Extractor rules', () => {
     ]);
     expect(container.querySelectorAll('table tbody tr')).toHaveLength(2);
 
-    // Search by sender_contains
+    // Search by sender_contains (Q7 manual submit)
     change('.console-list-toolbar-search input', 'billing@acme.test', container);
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('.console-list-toolbar-search')?.dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true })
+      );
+    });
     await settle();
     expect(container.querySelectorAll('table tbody tr')).toHaveLength(1);
     expect(container.querySelector('.external-toolbar-match-meta')?.textContent).toContain('1 / 2');
@@ -352,6 +358,11 @@ describe('Extractor rules', () => {
 
     // Non-matching search shows Reset button inside filtered empty state (still NO create button)
     change('.console-list-toolbar-search input', 'no-such-rule-xyz', container);
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('.console-list-toolbar-search')?.dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true })
+      );
+    });
     await settle();
     const filteredEmpty = container.querySelector('.data-table-empty-stage');
     expect(filteredEmpty?.querySelectorAll('button')).toHaveLength(1);
@@ -797,5 +808,56 @@ describe('Extractor rules', () => {
     expect(container.textContent).not.toContain('A-17');
     await click('[role="alert"] button', container);
     expect(container.textContent).toContain(language === 'zh-CN' ? '没有已保存' : 'No saved extractions');
+  });
+
+  it('disables bulk enable/disable/delete buttons and blocks writes when scopeActionsPaused while keeping clear selection clickable', async () => {
+    const ownedEnabled = { ...order, id: 1, owner_id: 9, name: 'Owned On', enabled: true };
+    const ownedDisabled = { ...order, id: 2, owner_id: 9, name: 'Owned Off', enabled: false };
+    fetchMock.mockResolvedValueOnce(success([ownedEnabled, ownedDisabled]));
+
+    await render(<ExtractorRulesPage />);
+
+    // 先勾选两条个人规则
+    await click('table thead input[type="checkbox"]', container);
+    expect(container.querySelector('.bulk-dock-count-num')?.textContent).toBe('2');
+
+    // 切入 Q7 缺词降级暂停态（scopeActionsPaused=true）
+    await act(async () => {
+      window.history.replaceState(null, '', '/app/extractor-rules?has_q=1');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await settle();
+
+    expect(container.querySelector('[data-search-scope-notice="true"]')).toBeTruthy();
+
+    const dock = container.querySelector('.bulk-dock')!;
+    expect(dock).toBeTruthy();
+    const dockButtons = Array.from(dock.querySelectorAll<HTMLButtonElement>('.bulk-dock-btn'));
+    const enableBtn = dockButtons.find((btn) => btn.textContent?.includes('Enable'))!;
+    const disableBtn = dockButtons.find((btn) => btn.textContent?.includes('Disable'))!;
+    const deleteBtn = dockButtons.find((btn) => btn.classList.contains('is-danger'))!;
+    const clearBtn = dock.querySelector<HTMLButtonElement>('.bulk-dock-close')!;
+
+    // 批量启用/停用/删除按钮均禁用，点击不发起任何写请求
+    expect(enableBtn.disabled).toBe(true);
+    expect(disableBtn.disabled).toBe(true);
+    expect(deleteBtn.disabled).toBe(true);
+    await act(async () => {
+      enableBtn.click();
+      disableBtn.click();
+      deleteBtn.click();
+    });
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+
+    // 清空选择按钮仍保持可点击，点击后立即清空勾选
+    expect(clearBtn.disabled).toBe(false);
+    await act(async () => {
+      clearBtn.click();
+    });
+    await settle();
+    expect(container.querySelector('.bulk-dock')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

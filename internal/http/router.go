@@ -219,6 +219,7 @@ func (h *Handler) registerAuthUserRoutes(api *gin.RouterGroup) {
 	authAPI.POST("/feedback/tickets/:id/replies", h.replyFeedbackTicket)
 	authAPI.GET("/donate-rewards/me", h.donateRewardsMe)
 	authAPI.POST("/donate-rewards/draws", h.donateRewardDraw)
+	authAPI.GET("/app/donations", h.listMyDonations)
 }
 
 // registerFirstPartyMailRoutes 注册第一方本地域名邮箱、收件箱、事件流与批量核对路由。

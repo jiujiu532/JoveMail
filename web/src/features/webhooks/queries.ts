@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import type { UseMutationOptions } from '@tanstack/react-query';
 import { api, patchJSON, postJSON, type AdminWebhooksPage } from '../../api';
 import { queryKeys } from '../../lib/queryKeys';
@@ -11,12 +11,23 @@ import type {
   WebhookFormErrors,
   WebhookFormPayload,
   WebhookFormState,
-  WebhookScope
+  WebhookScope,
+  WebhookStatusFilter,
+  WebhooksListResponse
 } from './types';
 
-export const WEBHOOKS_PER_PAGE = 10;
+export const WEBHOOKS_PER_PAGE = 50;
 export const WEBHOOK_DELIVERIES_PER_PAGE = 20;
 export const MESSAGE_RECEIVED_EVENT = 'message.received';
+
+export type WebhooksListParams = {
+  page: number;
+  perPage?: number;
+  q?: string;
+  status?: WebhookStatusFilter;
+  createdFrom?: string;
+  createdBefore?: string;
+};
 
 export const webhookKeys = queryKeys.webhooks;
 
@@ -38,8 +49,21 @@ export function isWebhookEnabled(endpoint: WebhookEndpointDTO) {
   return endpoint.enabled && !endpoint.disabled_at;
 }
 
-export function fetchWebhooks(page: number, perPage = WEBHOOKS_PER_PAGE, signal?: AbortSignal) {
-  return api<PaginatedResponse<WebhookEndpointDTO>>(`/api/webhooks?page=${page}&per_page=${perPage}`, { signal });
+export function buildWebhooksQueryString(params: WebhooksListParams): string {
+  const search = new URLSearchParams({
+    page: String(params.page),
+    per_page: String(params.perPage ?? WEBHOOKS_PER_PAGE)
+  });
+  const trimmedQ = params.q?.trim();
+  if (trimmedQ) search.set('q', trimmedQ);
+  if (params.status && params.status !== 'all') search.set('status', params.status);
+  if (params.createdFrom) search.set('created_from', params.createdFrom);
+  if (params.createdBefore) search.set('created_before', params.createdBefore);
+  return search.toString();
+}
+
+export function fetchWebhooks(params: WebhooksListParams, signal?: AbortSignal) {
+  return api<WebhooksListResponse>(`/api/webhooks?${buildWebhooksQueryString(params)}`, { signal });
 }
 
 export async function fetchWebhookDeliveries(endpointId: number, page: number, perPage = WEBHOOK_DELIVERIES_PER_PAGE, signal?: AbortSignal) {
@@ -106,11 +130,32 @@ export async function deleteAdminWebhook(endpoint: AdminWebhookEndpointDTO) {
   await api<unknown>(`/api/admin/webhooks/${endpoint.id}`, { method: 'DELETE' });
 }
 
-export function useWebhooksQuery(page: number, perPage = WEBHOOKS_PER_PAGE) {
+export function useWebhooksQuery(params: WebhooksListParams) {
+  const perPage = params.perPage ?? WEBHOOKS_PER_PAGE;
+  const trimmedQ = params.q?.trim() || '';
+  const status = params.status ?? 'all';
+  const createdFrom = params.createdFrom?.trim() || '';
+  const createdBefore = params.createdBefore?.trim() || '';
   return useQuery({
-    queryKey: webhookKeys.list(page, perPage),
-    queryFn: ({ signal }) => fetchWebhooks(page, perPage, signal),
-    placeholderData: keepPreviousData,
+    queryKey: [
+      ...webhookKeys.list(params.page, perPage),
+      trimmedQ,
+      status,
+      createdFrom,
+      createdBefore
+    ],
+    queryFn: ({ signal }) =>
+      fetchWebhooks(
+        {
+          page: params.page,
+          perPage,
+          q: trimmedQ,
+          status,
+          createdFrom,
+          createdBefore
+        },
+        signal
+      ),
     retry: false
   });
 }
@@ -120,8 +165,6 @@ export function useWebhookDeliveriesQuery(endpointId: number, page: number) {
   return useQuery({
     queryKey: webhookKeys.deliveries(endpointId, page),
     queryFn: ({ signal }) => fetchWebhookDeliveries(endpointId, page, WEBHOOK_DELIVERIES_PER_PAGE, signal),
-    // 仅在同一端点内翻页时保留上一页，切换端点时不串显旧端点投递日志
-    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === endpointId ? prev : undefined),
     retry: false,
     refetchInterval: ({ state }) => state.status === 'success' && state.data?.items.some((row) =>
       row.status === 'pending' || row.status === 'retry' || row.status === 'delivering'

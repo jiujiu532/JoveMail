@@ -4,9 +4,22 @@ import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-q
 import { CheckCircle2, KeyRound, Loader2, PauseCircle, RefreshCw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { KeyPolicyDialog } from './KeyPolicyDialog';
 import { toast } from 'sonner';
-import { BulkActionDock, DataTable, DataTableViewOptions, IconButton, PaginationControls, QuotaThermometer, SelectDropdown } from '../../../components/shared';
+import {
+  BulkActionDock,
+  DEFAULT_STANDARD_PAGE_SIZE,
+  DataTable,
+  DataTableViewOptions,
+  IconButton,
+  PaginationControls,
+  QuotaThermometer,
+  STANDARD_PAGE_SIZE_OPTIONS,
+  SearchScopeNotice,
+  SelectDropdown
+} from '../../../components/shared';
 import type { DataTableColumn, DataTableSortState } from '../../../components/shared';
 import { Button, Switch } from '../../../components/ui';
+import { buildPageMemberSignature } from '../../../hooks/useTableSelection';
+import { useTableUrlState } from '../../../hooks/useTableUrlState';
 import { formatAPIKeyExpiry, relativeTime } from '../../../lib/display';
 import { notifySuccess } from '../../../lib/feedback';
 import { useText } from '../../../locales';
@@ -16,7 +29,9 @@ import type { APIKey, KeyScope } from '../types';
 
 type ApiKeyStatusFilter = 'all' | 'enabled' | 'disabled';
 
-const API_KEY_PAGE_SIZE_OPTIONS = [10, 20, 50];
+const API_KEY_STATUS_OPTIONS: readonly ApiKeyStatusFilter[] = ['all', 'enabled', 'disabled'];
+const DEFAULT_API_KEY_FILTERS: { status: ApiKeyStatusFilter } = { status: 'all' };
+const API_KEY_SORT_KEYS = ['name', 'enabled', 'today', 'total', 'expires', 'created', 'last-used'] as const;
 
 // 仅包含查询/下载/读取类操作；含其余修改或建箱操作则归类为「读写」
 const READ_ONLY_SCOPE_OPERATIONS = new Set<string>([
@@ -100,13 +115,48 @@ export function ApiKeysTable({
 }: ApiKeysTableProps) {
   const text = useText();
   const isZh = useAppStore((s) => s.language) === 'zh-CN';
+  const {
+    page,
+    setPage,
+    pageSize,
+    setPageSize,
+    search,
+    setSearch,
+    filters,
+    setFilter,
+    sort,
+    direction,
+    setSort,
+    resetAll,
+    clampPage,
+    missingSearchKeyword,
+    queryScopeDegraded,
+    scopeActionsPaused,
+    confirmBroadenedScope
+  } = useTableUrlState<{ status: ApiKeyStatusFilter }>({
+    defaultPageSize: DEFAULT_STANDARD_PAGE_SIZE,
+    pageSizeOptions: STANDARD_PAGE_SIZE_OPTIONS,
+    searchParam: 'q',
+    defaultFilters: DEFAULT_API_KEY_FILTERS,
+    filterOptions: { status: API_KEY_STATUS_OPTIONS },
+    sortParam: 'sort',
+    directionParam: 'direction',
+    sortOptions: API_KEY_SORT_KEYS
+  });
+
+  const statusFilter = filters.status;
+  const [searchDraft, setSearchDraft] = useState(search);
   const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
-  const [sortState, setSortState] = useState<DataTableSortState | null>(null);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<ApiKeyStatusFilter>('all');
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
   const [editing, setEditing] = useState<APIKey | null>(null);
+
+  useEffect(() => {
+    setSearchDraft(search);
+  }, [search]);
+
+  const sortState = useMemo<DataTableSortState | null>(
+    () => (sort ? { key: sort, direction } : null),
+    [direction, sort]
+  );
 
   const summary = useMemo(() => {
     let enabled = 0;
@@ -134,7 +184,7 @@ export function ApiKeysTable({
     ? (boxRemaining === 0 ? 'is-bad' : boxRemaining <= boxLimit * 0.2 ? 'is-warn' : 'is-neutral')
     : 'is-neutral';
 
-  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const normalizedSearch = search.trim().toLowerCase();
   const filteredKeys = useMemo(() => (
     keys.filter((key) => {
       if (statusFilter === 'enabled' && !key.enabled) return false;
@@ -147,13 +197,12 @@ export function ApiKeysTable({
     })
   ), [keys, normalizedSearch, statusFilter]);
 
-  const hasActiveFilter = Boolean(normalizedSearch) || statusFilter !== 'all';
-  const resetFilters = () => {
-    setSearchTerm('');
-    setStatusFilter('all');
-    setPage(1);
-    onSelectedKeyIdsChange([]);
-  };
+  const hasActiveFilter =
+    Boolean(searchDraft.trim()) ||
+    Boolean(normalizedSearch) ||
+    statusFilter !== 'all' ||
+    missingSearchKeyword ||
+    queryScopeDegraded;
 
   // 工具栏状态筛选下拉选项（含启用/停用计数，替换分段 Tabs）
   const statusOptions = useMemo(() => [
@@ -169,29 +218,88 @@ export function ApiKeysTable({
 
   const totalPages = Math.max(1, Math.ceil(sortedKeys.length / pageSize));
   const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    if (!isLoading) {
+      clampPage(totalPages);
+    }
+  }, [clampPage, isLoading, totalPages]);
+
   const pagedKeys = useMemo(
     () => sortedKeys.slice((safePage - 1) * pageSize, safePage * pageSize),
     [sortedKeys, safePage, pageSize]
   );
 
   const visibleKeyIds = useMemo(() => pagedKeys.map((key) => key.id), [pagedKeys]);
-  const selectedKeyIdSet = useMemo(() => new Set(selectedKeyIds), [selectedKeyIds]);
-  const selectedVisibleCount = visibleKeyIds.filter((id) => selectedKeyIdSet.has(id)).length;
+  const selectionScopeKey = `${safePage}|${pageSize}|${search}|${statusFilter}|${sort}|${direction}`;
+  const pageMemberSignature = useMemo(() => buildPageMemberSignature(visibleKeyIds), [visibleKeyIds]);
+
+  const prevScopeKeyRef = useRef(selectionScopeKey);
+  const prevMemberSigRef = useRef(pageMemberSignature);
+  const selectedIdsRef = useRef(selectedKeyIds);
+  selectedIdsRef.current = selectedKeyIds;
+
+  // Q22：查询范围变更或同页全体成员 ID 集合变化时清空勾选，同页成员变化额外轻提示
+  useEffect(() => {
+    const scopeChanged = prevScopeKeyRef.current !== selectionScopeKey;
+    const membersChanged = prevMemberSigRef.current !== pageMemberSignature;
+    prevScopeKeyRef.current = selectionScopeKey;
+    prevMemberSigRef.current = pageMemberSignature;
+
+    if (!scopeChanged && !membersChanged) return;
+    if (selectedIdsRef.current.length === 0) return;
+
+    if (scopeChanged) {
+      onSelectedKeyIdsChange([]);
+      return;
+    }
+
+    if (membersChanged && !isLoading) {
+      onSelectedKeyIdsChange([]);
+      toast.info(
+        isZh
+          ? '当前页 API 密钥列表已变更，已清空原勾选，请重新确认。'
+          : 'Current page API keys changed; selection was cleared.'
+      );
+    }
+  }, [isLoading, isZh, onSelectedKeyIdsChange, pageMemberSignature, selectionScopeKey]);
+
+  const submitSearch = (value: string) => {
+    const trimmed = value.trim();
+    setSearchDraft(trimmed);
+    onSelectedKeyIdsChange([]);
+    setSearch(trimmed);
+  };
+
+  const resetFilters = () => {
+    setSearchDraft('');
+    onSelectedKeyIdsChange([]);
+    resetAll({ keepPageSize: true });
+  };
+
+  const visibleKeyIdSet = useMemo(() => new Set(visibleKeyIds), [visibleKeyIds]);
+  const activeSelectedIds = useMemo(
+    () => (scopeActionsPaused ? [] : selectedKeyIds.filter((id) => visibleKeyIdSet.has(id))),
+    [scopeActionsPaused, selectedKeyIds, visibleKeyIdSet]
+  );
+  const selectedKeyIdSet = useMemo(() => new Set(activeSelectedIds), [activeSelectedIds]);
   const selectedKeys = useMemo(() => keys.filter((key) => selectedKeyIdSet.has(key.id)), [keys, selectedKeyIdSet]);
   const disabledSelectedKeys = useMemo(() => selectedKeys.filter((key) => !key.enabled), [selectedKeys]);
   const enabledSelectedKeys = useMemo(() => selectedKeys.filter((key) => key.enabled), [selectedKeys]);
   const bulkBusy = deletePending || bulkTogglePending;
   const deletingKeyIdSet = useMemo(() => new Set(deletingKeyIds), [deletingKeyIds]);
-  const allKeysSelected = visibleKeyIds.length > 0 && selectedVisibleCount === visibleKeyIds.length;
-  const someKeysSelected = selectedVisibleCount > 0 && !allKeysSelected;
+  const allKeysSelected = visibleKeyIds.length > 0 && activeSelectedIds.length === visibleKeyIds.length;
+  const someKeysSelected = activeSelectedIds.length > 0 && !allKeysSelected;
 
   const toggleSelectedKey = (id: number) => {
-    onSelectedKeyIdsChange((current) => (
+    if (scopeActionsPaused) return;
+    onSelectedKeyIdsChange((current) =>
       current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
-    ));
+    );
   };
 
   const toggleSelectAllKeys = useCallback(() => {
+    if (scopeActionsPaused) return;
     onSelectedKeyIdsChange((current) => {
       if (allKeysSelected) {
         const visibleSet = new Set(visibleKeyIds);
@@ -199,7 +307,7 @@ export function ApiKeysTable({
       }
       return [...new Set([...current, ...visibleKeyIds])];
     });
-  }, [allKeysSelected, visibleKeyIds, onSelectedKeyIdsChange]);
+  }, [allKeysSelected, onSelectedKeyIdsChange, scopeActionsPaused, visibleKeyIds]);
 
   const pageSelectionLabel = isZh ? '全选当前页' : 'Select page';
   const columns = useMemo<DataTableColumn[]>(() => [
@@ -214,7 +322,7 @@ export function ApiKeysTable({
           <input
             type="checkbox"
             checked={allKeysSelected}
-            disabled={visibleKeyIds.length === 0 || bulkBusy}
+            disabled={visibleKeyIds.length === 0 || bulkBusy || scopeActionsPaused}
             ref={(node) => {
               if (node) node.indeterminate = someKeysSelected;
             }}
@@ -234,12 +342,17 @@ export function ApiKeysTable({
     { key: 'created', header: text.common.createdAt, width: '5.5rem', sortable: true, sortLabel: String(text.common.createdAt), mobilePriority: 4 },
     { key: 'last-used', header: text.apiKeys.lastUsed, width: '5.5rem', sortable: true, sortLabel: String(text.apiKeys.lastUsed), mobilePriority: 5 },
     { key: 'actions', role: 'actions', header: text.apiKeys.actions, align: 'right', width: '6rem', hideable: false }
-  ], [allKeysSelected, bulkBusy, visibleKeyIds.length, someKeysSelected, text, toggleSelectAllKeys, pageSelectionLabel]);
+  ], [allKeysSelected, bulkBusy, visibleKeyIds.length, someKeysSelected, scopeActionsPaused, text, toggleSelectAllKeys, pageSelectionLabel]);
 
   const isFilteredEmpty = hasActiveFilter && keys.length > 0;
 
   return (
     <>
+      <SearchScopeNotice
+        missingSearchKeyword={missingSearchKeyword}
+        queryScopeDegraded={queryScopeDegraded}
+        onConfirmBroadenedScope={confirmBroadenedScope}
+      />
       <div
         className="console-list-toolbar is-quadrant"
         role="toolbar"
@@ -248,44 +361,41 @@ export function ApiKeysTable({
         {/* Row 1：左搜索 + 状态筛选 + 重置 | 右建箱协议 + 创建密钥 */}
         <div className="console-list-toolbar-row">
           <div className="console-list-toolbar-left">
-            <label className="table-toolbar-search console-list-toolbar-search">
+            <form
+              className="table-toolbar-search console-list-toolbar-search"
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitSearch(searchDraft);
+              }}
+            >
               <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
               <input
                 type="search"
-                value={searchTerm}
-                onChange={(event) => {
-                  setSearchTerm(event.target.value);
-                  setPage(1);
-                  onSelectedKeyIdsChange([]);
-                }}
+                value={searchDraft}
+                onChange={(event) => setSearchDraft(event.target.value)}
                 placeholder={isZh ? '搜索密钥名称或前缀...' : 'Search key name or prefix...'}
                 aria-label={isZh ? '搜索密钥名称或前缀' : 'Search key name or prefix'}
               />
-              {searchTerm ? (
+              {searchDraft || search ? (
                 <button
                   type="button"
                   className="table-toolbar-search-clear"
-                  onClick={() => {
-                    setSearchTerm('');
-                    setPage(1);
-                    onSelectedKeyIdsChange([]);
-                  }}
+                  onClick={() => submitSearch('')}
                   aria-label={text.common.clear}
                   title={text.common.clear}
                 >
                   <X size={12} aria-hidden="true" />
                 </button>
               ) : null}
-            </label>
+            </form>
             <SelectDropdown
               size="sm"
               className={`console-toolbar-select${statusFilter !== 'all' ? ' is-active' : ''}`}
               value={statusFilter}
               options={statusOptions}
               onChange={(next) => {
-                setStatusFilter(next as ApiKeyStatusFilter);
-                setPage(1);
                 onSelectedKeyIdsChange([]);
+                setFilter('status', next as ApiKeyStatusFilter);
               }}
               ariaLabel={isZh ? '按状态筛选 API 密钥' : 'Filter API keys by status'}
             />
@@ -393,8 +503,12 @@ export function ApiKeysTable({
           onHiddenColumnKeysChange={setHiddenColumnKeys}
           sortState={sortState}
           onSortChange={(nextSort) => {
-            setSortState(nextSort);
-            setPage(1);
+            onSelectedKeyIdsChange([]);
+            if (nextSort) {
+              setSort(nextSort.key, nextSort.direction);
+            } else {
+              setSort('', undefined);
+            }
           }}
           hiddenLabel={text.common.noColumnsSelected}
           showAllColumnsLabel={text.common.showAllColumns}
@@ -424,13 +538,13 @@ export function ApiKeysTable({
         const keyDeleting = deletingKeyIdSet.has(key.id);
         return {
           key: key.id,
-          selected: selectedKeyIds.includes(key.id),
+          selected: activeSelectedIds.includes(key.id),
           cells: [
             <label className="table-select">
               <input
                 type="checkbox"
-                checked={selectedKeyIds.includes(key.id)}
-                disabled={keyDeleting || bulkTogglePending}
+                checked={activeSelectedIds.includes(key.id)}
+                disabled={keyDeleting || bulkTogglePending || scopeActionsPaused}
                 onChange={() => toggleSelectedKey(key.id)}
                 aria-label={`${text.apiKeys.selectKey} ${key.name}`}
               />
@@ -504,10 +618,9 @@ export function ApiKeysTable({
             onSelectedKeyIdsChange([]);
           }}
           rowsPerPage={pageSize}
-          rowsPerPageOptions={API_KEY_PAGE_SIZE_OPTIONS}
+          rowsPerPageOptions={STANDARD_PAGE_SIZE_OPTIONS}
           onRowsPerPageChange={(nextSize) => {
             setPageSize(nextSize);
-            setPage(1);
             onSelectedKeyIdsChange([]);
           }}
           rowsPerPageLabel={text.common.rowsPerPage}
@@ -515,15 +628,15 @@ export function ApiKeysTable({
       </div>
 
       <BulkActionDock
-        count={selectedKeyIds.length}
+        count={activeSelectedIds.length}
         onClear={() => onSelectedKeyIdsChange([])}
         clearLabel={isZh ? '取消选择' : 'Clear'}
-        disabled={bulkBusy}
+        disabled={bulkBusy || scopeActionsPaused}
       >
         <button
           type="button"
           className="bulk-dock-btn"
-          disabled={bulkBusy || disabledSelectedKeys.length === 0 || !onRequestBulkEnable}
+          disabled={bulkBusy || scopeActionsPaused || disabledSelectedKeys.length === 0 || !onRequestBulkEnable}
           onClick={() => onRequestBulkEnable?.(disabledSelectedKeys)}
         >
           <CheckCircle2 size={13} aria-hidden="true" />
@@ -532,7 +645,7 @@ export function ApiKeysTable({
         <button
           type="button"
           className="bulk-dock-btn"
-          disabled={bulkBusy || enabledSelectedKeys.length === 0 || !onRequestBulkDisable}
+          disabled={bulkBusy || scopeActionsPaused || enabledSelectedKeys.length === 0 || !onRequestBulkDisable}
           onClick={() => onRequestBulkDisable?.(enabledSelectedKeys)}
         >
           <PauseCircle size={13} aria-hidden="true" />
@@ -543,11 +656,11 @@ export function ApiKeysTable({
           type="button"
           className="bulk-dock-btn is-danger"
           ref={deleteTriggerRef}
-          disabled={bulkBusy}
+          disabled={bulkBusy || scopeActionsPaused}
           onClick={onRequestBulkDelete}
         >
           <Trash2 size={13} aria-hidden="true" />
-          <span>{`${text.apiKeys.deleteSelected} (${selectedKeyIds.length})`}</span>
+          <span>{`${text.apiKeys.deleteSelected} (${activeSelectedIds.length})`}</span>
         </button>
       </BulkActionDock>
     </>

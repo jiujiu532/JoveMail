@@ -54,6 +54,7 @@ describe('RedeemPage', () => {
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    window.history.replaceState(null, '', '/app/redeem');
     useAppStore.setState({ language: 'zh-CN' });
     client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
@@ -69,6 +70,7 @@ describe('RedeemPage', () => {
     });
     container.remove();
     client.clear();
+    window.history.replaceState(null, '', '/');
     useAppStore.setState({ language: 'zh-CN' });
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -229,12 +231,14 @@ describe('RedeemPage', () => {
     expect(emptyStage!.querySelector('button')).toBeNull();
     expect(container.querySelector('.console-toolbar-reset')).toBeNull();
 
-    // 输入筛选前缀后等待 250ms 防抖，服务端筛选返回空集，空态切换为中性筛选空态并展示重置按钮
+    // 输入筛选前缀并手动提交搜索（Q7），服务端筛选返回空集，空态切换为中性筛选空态并展示重置按钮
     const searchInput = container.querySelector('input[type="search"]') as HTMLInputElement | null;
     expect(searchInput).not.toBeNull();
     await act(async () => {
       setNativeInputValue(searchInput!, 'no-such-prefix');
-      await new Promise((resolve) => setTimeout(resolve, 280));
+    });
+    await act(async () => {
+      searchInput!.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     await flush();
     expect(
@@ -258,8 +262,7 @@ describe('RedeemPage', () => {
     expect(container.querySelector('.data-table-empty-stage button')).toBeNull();
   });
 
-  it('passes debounced q and type params to server, resets page to 1, renders full server summary, and clears immediately', async () => {
-    vi.useFakeTimers();
+  it('passes manually submitted q and type params to server with standard 50 page size, resets page to 1, renders full server summary, and clears immediately', async () => {
     const requestedUrls: string[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -269,12 +272,12 @@ describe('RedeemPage', () => {
       const q = parsed.searchParams.get('q') || '';
       const type = parsed.searchParams.get('type') || 'all';
 
-      const summary = { total: 25, balance_count: 18, plan_count: 7 };
+      const summary = { total: 55, balance_count: 38, plan_count: 17 };
       if (q === 'cdk-bal' && type === 'balance') {
         return jsonEnvelope({
           items: [{ id: 101, code_prefix: 'cdk-bal-101', code_type: 'balance', created_at: '2026-04-05T10:00:00Z' }],
           page,
-          per_page: 20,
+          per_page: 50,
           total: 1,
           total_pages: 1,
           summary
@@ -287,46 +290,31 @@ describe('RedeemPage', () => {
             { id: 102, code_prefix: 'cdk-bal-102', code_type: 'balance', created_at: '2026-04-04T10:00:00Z' }
           ],
           page,
-          per_page: 20,
-          total: 18,
+          per_page: 50,
+          total: 38,
           total_pages: 1,
           summary
         });
       }
       return jsonEnvelope({
         items: [
-          { id: page === 2 ? 21 : 1, code_prefix: page === 2 ? 'cdk-p2-021' : 'cdk-p1-001', code_type: 'balance', created_at: '2026-04-01T10:00:00Z' }
+          { id: page === 2 ? 51 : 1, code_prefix: page === 2 ? 'cdk-p2-051' : 'cdk-p1-001', code_type: 'balance', created_at: '2026-04-01T10:00:00Z' }
         ],
         page,
-        per_page: 20,
-        total: 25,
+        per_page: 50,
+        total: 55,
         total_pages: 2,
         summary
       });
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const advance = async (ms: number) => {
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(ms);
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-    };
+    await renderPage();
 
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={client}>
-          <RedeemPage />
-        </QueryClientProvider>
-      );
-    });
-    await advance(1);
-
-    // 统计胶囊优先展示服务端全量 summary（25 / 18 / 7），而非当前页 1 条数据
+    // 统计胶囊优先展示服务端全量 summary（55 / 38 / 17）
     const statValues = () =>
       Array.from(container.querySelectorAll('.external-stat-value')).map((el) => el.textContent?.trim());
-    expect(statValues()).toEqual(['25', '18', '7']);
+    expect(statValues()).toEqual(['55', '38', '17']);
 
     // 翻到第 2 页
     const page2Btn = Array.from(container.querySelectorAll<HTMLButtonElement>('.pagination-page'))
@@ -334,10 +322,10 @@ describe('RedeemPage', () => {
     await act(async () => {
       page2Btn.click();
     });
-    await advance(1);
+    await flush();
     expect(requestedUrls.some((url) => url.includes('page=2'))).toBe(true);
 
-    // 切换权益类型为「余额」：page 归 1 且透传 type=balance，统计胶囊保持全量 25/18/7，匹配提示展示 18 / 25
+    // 切换权益类型为「余额」：page 归 1 且透传 type=balance，统计胶囊保持全量 55/38/17，匹配提示展示 38 / 55
     const filterTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="按权益类型筛选"]')!;
     await act(async () => {
       filterTrigger.click();
@@ -347,35 +335,38 @@ describe('RedeemPage', () => {
     await act(async () => {
       balanceOption.click();
     });
-    await advance(1);
+    await flush();
     expect(requestedUrls.at(-1)).toContain('page=1');
+    expect(requestedUrls.at(-1)).toContain('per_page=50');
     expect(requestedUrls.at(-1)).toContain('type=balance');
-    expect(statValues()).toEqual(['25', '18', '7']);
-    expect(container.querySelector('.external-toolbar-match-meta')?.textContent?.trim()).toBe('已匹配 18 / 25');
+    expect(statValues()).toEqual(['55', '38', '17']);
+    expect(container.querySelector('.external-toolbar-match-meta')?.textContent?.trim()).toBe('已匹配 38 / 55');
 
-    // 输入搜索前缀：250ms 防抖内不立即发请求，250ms 后发带 q=cdk-bal 的请求
+    // 输入搜索前缀不自动请求，手动提交表单后透传 q=cdk-bal
     const countBeforeSearch = requestedUrls.length;
     const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]')!;
     await act(async () => {
       setNativeInputValue(searchInput, 'cdk-bal');
     });
-    await advance(150);
+    await flush();
     expect(requestedUrls.length).toBe(countBeforeSearch);
 
-    await advance(120);
-    await advance(1);
+    await act(async () => {
+      searchInput.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flush();
     expect(requestedUrls.at(-1)).toContain('page=1');
     expect(requestedUrls.at(-1)).toContain('type=balance');
     expect(requestedUrls.at(-1)).toContain('q=cdk-bal');
-    expect(container.querySelector('.external-toolbar-match-meta')?.textContent?.trim()).toBe('已匹配 1 / 25');
+    expect(container.querySelector('.external-toolbar-match-meta')?.textContent?.trim()).toBe('已匹配 1 / 55');
 
-    // 点击清空按钮立即生效，无需等待 250ms 防抖
+    // 点击清空按钮立即生效
     const countBeforeClear = requestedUrls.length;
     const clearBtn = container.querySelector<HTMLButtonElement>('.table-toolbar-search-clear')!;
     await act(async () => {
       clearBtn.click();
     });
-    await advance(1);
+    await flush();
     expect(requestedUrls.length).toBeGreaterThan(countBeforeClear);
     expect(requestedUrls.at(-1)).not.toContain('q=');
   });
@@ -468,7 +459,7 @@ describe('RedeemPage', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.billing.timelineRoot });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.cdk.redemptionsRoot });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.billing.balanceRoot });
-    expect(requestedUrls.at(-1)).toContain('/api/cdk/redemptions?page=1&per_page=20');
+    expect(requestedUrls.at(-1)).toContain('/api/cdk/redemptions?page=1&per_page=50');
   });
 
   it('renders legacy addon history rows gracefully without showing 加油包 or Add-on', async () => {
@@ -500,10 +491,11 @@ describe('RedeemPage', () => {
     expect(container.textContent).not.toContain('Add-on');
   });
 
-  it('keeps previous table rows, stat pills, and pager mounted while switching type filter to prevent flicker', async () => {
+  it('does not auto-redeem codes from URL query and uses standard 50/200/500 pagination without stale cross-filter data', async () => {
+    window.history.replaceState(null, '', '/app/redeem?code=SHOULD-NOT-REDEEM');
     let resolveFiltered!: (res: Response) => void;
     const requestedUrls: string[] = [];
-    const summary = { total: 25, balance_count: 18, plan_count: 7 };
+    const summary = { total: 55, balance_count: 38, plan_count: 17 };
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -523,8 +515,8 @@ describe('RedeemPage', () => {
           { id: 2, code_prefix: 'cdk-pln-002', code_type: 'plan', created_at: '2026-04-02T10:00:00Z' }
         ],
         page: 1,
-        per_page: 20,
-        total: 25,
+        per_page: 50,
+        total: 55,
         total_pages: 2,
         summary
       });
@@ -533,16 +525,10 @@ describe('RedeemPage', () => {
 
     await renderPage();
 
-    const statValues = () =>
-      Array.from(container.querySelectorAll('.external-stat-value')).map((el) => el.textContent?.trim());
+    // 打开带 code 参数的链接绝不会预填或自动触发 POST /api/cdk/redeem
+    expect(requestedUrls.some((url) => url.includes('/api/cdk/redeem') && !url.includes('redemptions'))).toBe(false);
+    expect(container.querySelector<HTMLInputElement>('input.redeem-code-input')?.value).toBe('');
 
-    expect(container.querySelectorAll('.data-table-skeleton-row')).toHaveLength(0);
-    expect(container.querySelector('.console-list-pager-bar')).not.toBeNull();
-    expect(statValues()).toEqual(['25', '18', '7']);
-    expect(container.textContent).toContain('cdk-bal-001');
-    expect(container.textContent).toContain('cdk-pln-002');
-
-    // 从「全部类型」切换至「余额」，新请求挂起期间保持旧数据不闪骨架屏、不卸载分页栏、统计胶囊不闪成「—」
     const filterTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="按权益类型筛选"]')!;
     await act(async () => {
       filterTrigger.click();
@@ -554,15 +540,10 @@ describe('RedeemPage', () => {
     });
     await flush();
 
+    // 禁用不安全 keepPreviousData：筛选切换挂起期间不显示旧筛选结果行
     expect(requestedUrls.some((url) => url.includes('type=balance'))).toBe(true);
-    expect(container.querySelectorAll('.data-table-skeleton-row')).toHaveLength(0);
-    expect(container.querySelector('table')?.getAttribute('aria-busy')).toBeNull();
-    expect(container.querySelector('.console-list-pager-bar')).not.toBeNull();
-    expect(statValues()).toEqual(['25', '18', '7']);
-    expect(container.textContent).toContain('cdk-bal-001');
-    expect(container.textContent).toContain('cdk-pln-002');
+    expect(container.textContent).not.toContain('cdk-pln-002');
 
-    // 新响应返回后平滑更新为筛选结果
     await act(async () => {
       resolveFiltered(
         jsonEnvelope({
@@ -570,8 +551,8 @@ describe('RedeemPage', () => {
             { id: 101, code_prefix: 'cdk-bal-only', code_type: 'balance', created_at: '2026-04-15T10:00:00Z' }
           ],
           page: 1,
-          per_page: 20,
-          total: 18,
+          per_page: 50,
+          total: 38,
           total_pages: 1,
           summary
         })
@@ -579,11 +560,8 @@ describe('RedeemPage', () => {
     });
     await flush();
 
-    expect(container.querySelectorAll('.data-table-skeleton-row')).toHaveLength(0);
-    expect(container.querySelector('.console-list-pager-bar')).not.toBeNull();
-    expect(statValues()).toEqual(['25', '18', '7']);
     expect(container.textContent).toContain('cdk-bal-only');
     expect(container.textContent).not.toContain('cdk-pln-002');
-    expect(container.querySelector('.external-toolbar-match-meta')?.textContent?.trim()).toBe('已匹配 18 / 25');
+    expect(container.querySelector('.external-toolbar-match-meta')?.textContent?.trim()).toBe('已匹配 38 / 55');
   });
 });

@@ -59,6 +59,7 @@ describe('Dashboard workspace resources', () => {
     client.clear();
     container.remove();
     useAppStore.setState({ apiKey: '' });
+    window.history.replaceState(null, '', '/');
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -201,7 +202,8 @@ describe('Dashboard workspace resources', () => {
     const row = container.querySelector<HTMLElement>('.dashboard-recent-item')!;
     act(() => row.click());
     expect(useAppStore.getState().email).toBe('demo@shared.test');
-    expect(useAppStore.getState().page).toBe('inbox');
+    expect(window.location.pathname).toBe('/app/inbox');
+    expect(window.location.hash).toBe('');
   });
 
   it('switches workspace trend tabs, renders single-day data and computes accurate interval summary', async () => {

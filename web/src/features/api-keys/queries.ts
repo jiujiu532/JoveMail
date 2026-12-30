@@ -35,7 +35,7 @@ export function useKeyResources(kind: ResourceKind, q: string) {
 export function useApiKeyMailboxStatsQuery() {
   return useQuery({
     queryKey: apiKeyMailboxStatsQueryKey,
-    queryFn: fetchApiKeyMailboxStats,
+    queryFn: ({ signal }) => fetchApiKeyMailboxStats(signal),
     retry: false,
     staleTime: 30_000
   });
@@ -45,8 +45,8 @@ export function fetchApiKeys(signal?: AbortSignal) {
   return api<APIKey[]>('/api/api-keys', { signal });
 }
 
-export function fetchApiKeyMailboxStats() {
-  return api<MailboxStats>('/api/mailboxes/stats');
+export function fetchApiKeyMailboxStats(signal?: AbortSignal) {
+  return api<MailboxStats>('/api/mailboxes/stats', { signal });
 }
 
 export function createApiKey(payload: CreateApiKeyPayload) {

@@ -91,7 +91,7 @@ describe('useRequestHistory redaction', () => {
     expect(redactedTruncPrefix).not.toContain('key-jovemail-fullsecret');
   });
 
-  it('persists only redacted entries to localStorage and scrubs pre-existing unredacted data on load', async () => {
+  it('keeps history strictly in memory, scrubs legacy storage keys on mount, and redacts sensitive fields', async () => {
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify([
@@ -107,6 +107,8 @@ describe('useRequestHistory redaction', () => {
         }
       ])
     );
+    localStorage.setItem('jovemail_api_explorer_history', 'legacy-secret');
+    sessionStorage.setItem(STORAGE_KEY, 'session-secret');
 
     let apiRef!: ReturnType<typeof useRequestHistory>;
     function Harness() {
@@ -118,17 +120,17 @@ describe('useRequestHistory redaction', () => {
       root.render(createElement(Harness));
     });
 
-    // 加载旧历史时已立即脱敏并回写
-    const loadedRaw = localStorage.getItem(STORAGE_KEY) || '';
-    expect(loadedRaw).not.toContain('old-secret-token');
-    expect(loadedRaw).not.toContain('old-password');
-    expect(loadedRaw).not.toContain('key-jovemail-oldplain');
+    // 初始化时主动清除历史遗留落盘数据，且不会把旧存储加载回历史
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem('jovemail_api_explorer_history')).toBeNull();
+    expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(apiRef.history).toHaveLength(0);
 
     await act(async () => {
       apiRef.addEntry({
-        endpointKey: 'POST /api/remote-connections',
+        endpointKey: 'POST /api/generate-email',
         apiBase: 'https://mail.example.test',
-        requestPath: '/api/remote-connections',
+        requestPath: '/api/generate-email',
         queryString: 'secret=topsecret',
         requestBody: JSON.stringify({ client_secret: 'cs_live', refresh_token: 'rt_live' }),
         responsePreview: JSON.stringify({ access_key: 'ak_live' }),
@@ -136,11 +138,16 @@ describe('useRequestHistory redaction', () => {
       });
     });
 
-    const savedRaw = localStorage.getItem(STORAGE_KEY) || '';
-    expect(savedRaw).not.toContain('topsecret');
-    expect(savedRaw).not.toContain('cs_live');
-    expect(savedRaw).not.toContain('rt_live');
-    expect(savedRaw).not.toContain('ak_live');
-    expect(savedRaw).toContain('[REDACTED]');
+    // 仅保留在内存中且仍完成敏感字段脱敏，绝不写入 localStorage / sessionStorage
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(apiRef.history).toHaveLength(1);
+    const entry = apiRef.history[0];
+    expect(entry.queryString).not.toContain('topsecret');
+    expect(entry.requestBody).not.toContain('cs_live');
+    expect(entry.requestBody).not.toContain('rt_live');
+    expect(entry.responsePreview).not.toContain('ak_live');
+    expect(entry.responsePreview).toContain('[REDACTED]');
+    expect(apiRef.restoreEntry(entry.id)).toEqual(entry);
   });
 });

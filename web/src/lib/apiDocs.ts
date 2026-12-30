@@ -118,10 +118,11 @@ export const API_DOC_ENDPOINTS_FALLBACK = endpointsFromProjection(GENERATED_FRON
   includeSession: false
 });
 
-export async function fetchOpenAPIDocument(): Promise<OpenAPIDocument> {
+export async function fetchOpenAPIDocument(signal?: AbortSignal): Promise<OpenAPIDocument> {
   const response = await fetch(API_OPENAPI_JSON_PATH, {
     credentials: 'same-origin',
-    headers: { Accept: 'application/json' }
+    headers: { Accept: 'application/json' },
+    signal
   });
   if (!response.ok) throw new Error(response.statusText);
   const contentType = (response.headers.get('content-type') || '').toLowerCase();
@@ -131,28 +132,71 @@ export async function fetchOpenAPIDocument(): Promise<OpenAPIDocument> {
   return response.json();
 }
 
+function isRestrictedInternalDocPath(path: string): boolean {
+  const normalized = normalizePathTemplate(path).toLowerCase();
+  return (
+    normalized === '/api/admin' ||
+    normalized.startsWith('/api/admin/') ||
+    normalized === '/api/app' ||
+    normalized.startsWith('/api/app/')
+  );
+}
+
 /**
- * 试调工作台专用端点列表：故意过滤 session。
- * 防止「仅网页会话」接口出现在可发起真实 X-API-Key 请求的下拉框里。
+ * 试调工作台专用端点列表：双重防御——过滤 session 且显式排除 /api/admin* 与 /api/app/*。
+ * 防止「仅网页会话」与后台内部管理接口出现在可发起真实 X-API-Key 请求的下拉框里。
  */
 export function docEndpointsFromOpenAPI(spec?: OpenAPIDocument | null): DocEndpoint[] {
-  const projection = endpointsFromProjection(spec?.['x-jovemail-frontend'] || [], { includeSession: false });
+  const projection = endpointsFromProjection(spec?.['x-jovemail-frontend'] || [], {
+    includeSession: false,
+    excludeInternalPaths: true
+  });
   if (projection.length > 0) return projection;
-  const derived = deriveEndpointsFromPaths(spec, { includeSession: false });
+  const derived = deriveEndpointsFromPaths(spec, {
+    includeSession: false,
+    excludeInternalPaths: true
+  });
   if (derived.length > 0) return derived;
   return API_DOC_ENDPOINTS_FALLBACK;
 }
 
 /**
- * 接口速查专用：包含公开 / API Key / session 全部端点。
- * 与 `docEndpointsFromOpenAPI` 刻意分离，避免给试调台加开关造成误用回归。
+ * 官网公开文档（P03 `/docs`）参考表专用端点列表：
+ * 仅保留公开元数据、公开分享与允许的 API Key 自动化接口，严格排除 /api/admin*、/api/app/* 及 session-only 管理接口。
  */
-export function allDocEndpointsFromOpenAPI(spec?: OpenAPIDocument | null): DocEndpoint[] {
-  const projection = endpointsFromProjection(spec?.['x-jovemail-frontend'] || [], { includeSession: true });
-  const derived = deriveEndpointsFromPaths(spec, { includeSession: true });
+export function publicDocEndpointsFromOpenAPI(spec?: OpenAPIDocument | null): DocEndpoint[] {
+  const projection = endpointsFromProjection(spec?.['x-jovemail-frontend'] || [], {
+    includeSession: false,
+    excludeInternalPaths: true
+  });
+  const derived = deriveEndpointsFromPaths(spec, {
+    includeSession: false,
+    excludeInternalPaths: true
+  });
   const merged = mergeDocEndpoints(projection, derived);
   if (merged.length > 0) return merged;
-  return endpointsFromProjection(GENERATED_FRONTEND_PROJECTION, { includeSession: true });
+  return API_DOC_ENDPOINTS_FALLBACK;
+}
+
+/**
+ * 全量端点投影（兼容旧调用方）：包含公开 / API Key / session 端点。
+ * 与 `docEndpointsFromOpenAPI` 和 `publicDocEndpointsFromOpenAPI` 刻意分离。
+ */
+export function allDocEndpointsFromOpenAPI(spec?: OpenAPIDocument | null): DocEndpoint[] {
+  const projection = endpointsFromProjection(spec?.['x-jovemail-frontend'] || [], {
+    includeSession: true,
+    excludeInternalPaths: false
+  });
+  const derived = deriveEndpointsFromPaths(spec, {
+    includeSession: true,
+    excludeInternalPaths: false
+  });
+  const merged = mergeDocEndpoints(projection, derived);
+  if (merged.length > 0) return merged;
+  return endpointsFromProjection(GENERATED_FRONTEND_PROJECTION, {
+    includeSession: true,
+    excludeInternalPaths: false
+  });
 }
 
 export function resourceGroup(path: string): DocResourceGroup {
@@ -252,7 +296,7 @@ export function findDocEndpoint(
 
 function endpointsFromProjection(
   items: OpenAPIFrontendOperation[],
-  options: { includeSession: boolean }
+  options: { includeSession: boolean; excludeInternalPaths?: boolean }
 ): DocEndpoint[] {
   const endpoints: DocEndpoint[] = [];
   for (const item of items) {
@@ -261,6 +305,7 @@ function endpointsFromProjection(
     const auth = normalizeAuth(item.auth);
     if (!method || !path || !path.startsWith('/api/')) continue;
     if (!options.includeSession && auth === 'session') continue;
+    if (options.excludeInternalPaths && isRestrictedInternalDocPath(path)) continue;
     const title = item.title || fallbackTitle(method, path);
     const description = item.description || title;
     const localized = localizeEndpointTitles(method, path, title, description);
@@ -283,7 +328,7 @@ function endpointsFromProjection(
 
 function deriveEndpointsFromPaths(
   spec: OpenAPIDocument | null | undefined,
-  options: { includeSession: boolean }
+  options: { includeSession: boolean; excludeInternalPaths?: boolean }
 ): DocEndpoint[] {
   if (!spec?.paths) return [];
   const endpoints: DocEndpoint[] = [];
@@ -296,6 +341,7 @@ function deriveEndpointsFromPaths(
       const typedMethod = method.toUpperCase() as DocMethod;
       const path = normalizePathTemplate(rawPath);
       if (!path.startsWith('/api/')) continue;
+      if (options.excludeInternalPaths && isRestrictedInternalDocPath(path)) continue;
       const title = operation.summary || fallbackTitle(typedMethod, path);
       const description = operation.description || operation.summary || title;
       const localized = localizeEndpointTitles(typedMethod, path, title, description);

@@ -38,28 +38,109 @@ type patchWebhookRequest struct {
 	Enabled   *bool     `json:"enabled"`
 }
 
+type userWebhooksListResponse struct {
+	paginatedResponse[WebhookEndpointDTO]
+	Summary adminWebhooksSummaryDTO `json:"summary"`
+}
+
 func (h *Handler) listWebhooks(c *gin.Context) {
 	user, loggedIn := h.requireLogin(c)
 	if !loggedIn {
 		return
 	}
-	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 10, 100)
-	query := h.webhookEndpointsForUser(user)
-	var total int64
-	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	page, err := parseConsolePage(c.Query("page"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	totalPages := pageCount(total, perPage)
-	if page > totalPages {
-		page = totalPages
+	perPage, err := parseStrictPerPage(c.Query("per_page"), 10, consoleMaxPerPage)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
 	}
-	var endpoints []models.WebhookEndpoint
-	if err := query.Order("created_at desc").
-		Limit(perPage).
-		Offset((page - 1) * perPage).
-		Find(&endpoints).Error; err != nil {
+	status, err := parseConsoleEnumFilter("status", c.Query("status"), adminWebhooksDatasetSpec)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	fromTime, beforeTime, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), adminWebhooksDatasetSpec)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	q, err := parseConsoleSearch(c.Query("q"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var (
+		total      int64
+		totalPages int
+		summary    adminWebhooksSummaryDTO
+		endpoints  []models.WebhookEndpoint
+	)
+	if err := withReadView(h.DB.WithContext(c.Request.Context()), func(tx *gorm.DB) error {
+		base := tx.Model(&models.WebhookEndpoint{}).
+			Joins("LEFT JOIN domains ON domains.id = webhook_endpoints.domain_id").
+			Joins("LEFT JOIN mailboxes ON mailboxes.id = webhook_endpoints.mailbox_id").
+			Where("webhook_endpoints.owner_id = ?", user.ID)
+
+		// 仅搜名称、脱敏 URL（scheme://host[:port]）、关联域名、关联邮箱与精确正整数 ID，
+		// 严禁搜索 secret 或 URL 路径/查询/userinfo 凭据。
+		if q != "" {
+			like := likeContainsLiteral(strings.ToLower(q))
+			publicURLExpr := webhookPublicURLExpr(tx, "webhook_endpoints.url")
+			cond := "(LOWER(webhook_endpoints.name) LIKE ?" + likeEscapeClause +
+				" OR " + publicURLExpr + " LIKE ?" + likeEscapeClause +
+				" OR LOWER(domains.domain) LIKE ?" + likeEscapeClause +
+				" OR LOWER(mailboxes.email) LIKE ?" + likeEscapeClause
+			args := []any{like, like, like, like}
+			if idVal, okID := parseConsolePositiveInt64(q); okID {
+				cond += " OR webhook_endpoints.id = ?"
+				args = append(args, idVal)
+			}
+			cond += ")"
+			base = base.Where(cond, args...)
+		}
+		switch status {
+		case "enabled":
+			base = base.Where("webhook_endpoints.enabled = ?", true)
+		case "disabled":
+			base = base.Where("webhook_endpoints.enabled = ?", false)
+		case "failing":
+			base = base.Where("webhook_endpoints.failure_count > 0")
+		}
+		base = applyConsoleTimeRange(base, "webhook_endpoints.created_at", fromTime, beforeTime)
+
+		if err := base.Session(&gorm.Session{}).
+			Select(
+				"COUNT(*) AS total, "+
+					"COALESCE(SUM(CASE WHEN webhook_endpoints.enabled = ? THEN 1 ELSE 0 END), 0) AS enabled_count, "+
+					"COALESCE(SUM(CASE WHEN webhook_endpoints.enabled = ? THEN 1 ELSE 0 END), 0) AS disabled_count, "+
+					"COALESCE(SUM(CASE WHEN webhook_endpoints.failure_count > 0 THEN 1 ELSE 0 END), 0) AS failing_count",
+				true,
+				false,
+			).
+			Scan(&summary).Error; err != nil {
+			return err
+		}
+		total = summary.Total
+		totalPages = pageCount(total, perPage)
+		if page > totalPages {
+			page = totalPages
+		}
+		if total == 0 {
+			endpoints = []models.WebhookEndpoint{}
+			return nil
+		}
+		return base.Session(&gorm.Session{}).
+			Select("webhook_endpoints.*").
+			Order(consoleTimestampOrderExpr(tx, "webhook_endpoints.created_at") + " DESC, webhook_endpoints.id DESC").
+			Limit(perPage).
+			Offset((page - 1) * perPage).
+			Find(&endpoints).Error
+	}); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -67,12 +148,15 @@ func (h *Handler) listWebhooks(c *gin.Context) {
 	for _, endpoint := range endpoints {
 		items = append(items, webhookEndpointDTO(endpoint, ""))
 	}
-	webOK(c, paginatedResponse[WebhookEndpointDTO]{
-		Items:      items,
-		Page:       page,
-		PerPage:    perPage,
-		Total:      total,
-		TotalPages: totalPages,
+	webOK(c, userWebhooksListResponse{
+		paginatedResponse: paginatedResponse[WebhookEndpointDTO]{
+			Items:      items,
+			Page:       page,
+			PerPage:    perPage,
+			Total:      total,
+			TotalPages: totalPages,
+		},
+		Summary: summary,
 	})
 }
 

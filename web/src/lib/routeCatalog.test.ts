@@ -108,6 +108,8 @@ describe('routeCatalog T04 & T10 helpers', () => {
 
   it('resolves workspace landing paths for delivered main pages and rejects sub-pages, undelivered pages, and closed planes', () => {
     expect(isDeliveredWorkspaceMainPath('/app/billing')).toBe(true);
+    expect(isDeliveredWorkspaceMainPath('/app/donations')).toBe(true);
+    expect(isDeliveredWorkspaceMainPath('/app/account')).toBe(true);
     expect(isDeliveredWorkspaceMainPath('/app/tasks')).toBe(false);
     expect(isDeliveredWorkspaceMainPath('/app/batch-review/new')).toBe(false);
     expect(isDeliveredWorkspaceMainPath('/app/batch-review/42')).toBe(false);

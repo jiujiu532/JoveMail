@@ -6,13 +6,18 @@ import { useText } from '../locales';
 import { queryKeys } from '../lib/queryKeys';
 import { useAppStore } from '../store';
 import { relativeTime } from '../lib/display';
+import { useTableUrlState } from '../hooks/useTableUrlState';
 import { Button, PageHeader } from '../components/ui';
 import {
+  DEFAULT_STANDARD_PAGE_SIZE,
   DataTable,
   DataTableViewOptions,
+  DateTimeRangePicker,
   IconButton,
   OrderStatusPill,
   PaginationControls,
+  STANDARD_PAGE_SIZE_OPTIONS,
+  SearchScopeNotice,
   SelectDropdown,
   type DataTableColumn,
   type DataTableRow,
@@ -33,7 +38,12 @@ import '../styles/admin.css';
 import '../styles/automation.css';
 import '../styles/billing-workbench.css';
 
-const PAGE_SIZE = 10;
+const BILLING_CATEGORY_OPTIONS: readonly BillingTimelineCategory[] = ['all', 'orders', 'wallet', 'api_calls'];
+const BILLING_STATUS_OPTIONS: readonly BillingTimelineStatus[] = ['all', 'pending', 'manual_review', 'completed', 'cancelled'];
+const DEFAULT_BILLING_FILTERS: { category: BillingTimelineCategory; status: BillingTimelineStatus } = {
+  category: 'all',
+  status: 'all'
+};
 
 function delta(value: number, isMoney = false) {
   if (!Number.isSafeInteger(value) || value === 0) return '—';
@@ -110,37 +120,67 @@ export function BillingPage() {
   const text = useText();
   const en = useAppStore(s => s.language) === 'en-US';
   const client = useQueryClient();
-  const [page, setPage] = useState(1);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [category, setCategory] = useState<BillingTimelineCategory>('all');
-  const [statusFilter, setStatusFilter] = useState<BillingTimelineStatus>('all');
+  const {
+    page,
+    setPage,
+    pageSize,
+    setPageSize,
+    search,
+    setSearch,
+    filters,
+    setFilters,
+    createdFrom,
+    createdBefore,
+    timeRange,
+    setTimeRange,
+    resetAll,
+    clampPage,
+    missingSearchKeyword,
+    queryScopeDegraded,
+    confirmBroadenedScope
+  } = useTableUrlState<{ category: BillingTimelineCategory; status: BillingTimelineStatus }>({
+    defaultPageSize: DEFAULT_STANDARD_PAGE_SIZE,
+    pageSizeOptions: STANDARD_PAGE_SIZE_OPTIONS,
+    searchParam: 'q',
+    defaultFilters: DEFAULT_BILLING_FILTERS,
+    filterOptions: {
+      category: BILLING_CATEGORY_OPTIONS,
+      status: BILLING_STATUS_OPTIONS
+    },
+    createdFromParam: 'created_from',
+    createdBeforeParam: 'created_before'
+  });
+
+  const [searchDraft, setSearchDraft] = useState(search);
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const [claimDialogOpen, setClaimDialogOpen] = useState(false);
   const [claimInitialOrderNo, setClaimInitialOrderNo] = useState<string | undefined>(undefined);
 
-  // 搜索输入防抖，清空时立即生效，避免逐字触发服务端查询
   useEffect(() => {
-    const trimmed = searchQuery.trim();
-    if (!trimmed) {
-      setDebouncedSearch('');
-      return;
-    }
-    const timer = window.setTimeout(() => setDebouncedSearch(trimmed), 250);
-    return () => window.clearTimeout(timer);
-  }, [searchQuery]);
+    setSearchDraft(search);
+  }, [search]);
 
+  const category = filters.category;
+  const statusFilter = filters.status;
   const claimPending = useIsMutating({ mutationKey: MANUAL_CLAIM_MUTATION_KEY }) > 0;
   const effectiveStatus: BillingTimelineStatus = category === 'api_calls' ? 'all' : statusFilter;
 
   const balance = useWallet(1);
   const timeline = useBillingTimeline({
     page,
-    perPage: PAGE_SIZE,
+    perPage: pageSize,
     category,
     status: effectiveStatus,
-    q: debouncedSearch
+    q: search,
+    createdFrom,
+    createdBefore
   });
+
+  useEffect(() => {
+    if (timeline.isSuccess && timeline.data) {
+      clampPage(timeline.data.total_pages || 1);
+    }
+  }, [clampPage, timeline.data, timeline.isSuccess]);
 
   const openClaimDialog = (orderNo?: string) => {
     if (claimPending) return;
@@ -153,23 +193,23 @@ export function BillingPage() {
     setClaimInitialOrderNo(undefined);
   };
 
-  const handleSearchChange = (value: string) => {
-    setSearchQuery(value);
-    setPage(1);
+  const submitSearch = (nextKeyword: string) => {
+    const trimmed = nextKeyword.trim();
+    setSearchDraft(trimmed);
+    setSearch(trimmed);
   };
 
   const handleCategoryChange = (value: string) => {
     const next = value as BillingTimelineCategory;
-    setCategory(next);
-    setPage(1);
-    if (next === 'api_calls') {
-      setStatusFilter('all');
-    }
+    setFilters((current) => ({
+      ...current,
+      category: next,
+      status: next === 'api_calls' ? 'all' : current.status
+    }));
   };
 
   const handleStatusChange = (value: string) => {
-    setStatusFilter(value as BillingTimelineStatus);
-    setPage(1);
+    setFilters((current) => ({ ...current, status: value as BillingTimelineStatus }));
   };
 
   const sectionTitle = en ? 'Billing history' : '账单流水';
@@ -201,14 +241,22 @@ export function BillingPage() {
     { value: 'cancelled', label: en ? 'Cancelled' : '已取消' }
   ];
 
-  const hasFilter = category !== 'all' || effectiveStatus !== 'all' || Boolean(searchQuery.trim());
-  const hasAppliedFilter = category !== 'all' || effectiveStatus !== 'all' || Boolean(debouncedSearch);
+  const hasFilter =
+    category !== 'all' ||
+    effectiveStatus !== 'all' ||
+    Boolean(searchDraft.trim()) ||
+    Boolean(search.trim()) ||
+    Boolean(timeRange) ||
+    missingSearchKeyword ||
+    queryScopeDegraded;
+  const hasAppliedFilter =
+    category !== 'all' ||
+    effectiveStatus !== 'all' ||
+    Boolean(search.trim()) ||
+    Boolean(timeRange);
   const resetFilters = () => {
-    setSearchQuery('');
-    setDebouncedSearch('');
-    setCategory('all');
-    setStatusFilter('all');
-    setPage(1);
+    setSearchDraft('');
+    resetAll({ keepPageSize: true });
   };
 
   const items = timeline.data?.items || [];
@@ -313,11 +361,12 @@ export function BillingPage() {
     };
   });
 
+  const timelineUnavailable = timeline.isLoading || timeline.isError;
   const statPills = [
-    { label: en ? 'Total' : '全部', value: timeline.isSuccess && summary ? summary.total : '—', tone: 'is-neutral' },
-    { label: en ? 'Pending' : '待处理', value: timeline.isSuccess && summary ? summary.pending_action : '—', tone: 'is-warn' },
-    { label: en ? 'Credits' : '入账', value: timeline.isSuccess && summary ? summary.credit_count : '—', tone: 'is-good' },
-    { label: en ? 'Debits' : '支出', value: timeline.isSuccess && summary ? summary.debit_count : '—', tone: 'is-bad' }
+    { label: en ? 'Total' : '全部', value: !timelineUnavailable && timeline.isSuccess && summary ? summary.total : '—', tone: 'is-neutral' },
+    { label: en ? 'Pending' : '待处理', value: !timelineUnavailable && timeline.isSuccess && summary ? summary.pending_action : '—', tone: 'is-warn' },
+    { label: en ? 'Credits' : '入账', value: !timelineUnavailable && timeline.isSuccess && summary ? summary.credit_count : '—', tone: 'is-good' },
+    { label: en ? 'Debits' : '支出', value: !timelineUnavailable && timeline.isSuccess && summary ? summary.debit_count : '—', tone: 'is-bad' }
   ];
 
   const refreshing = timeline.isFetching || balance.isFetching;
@@ -354,32 +403,48 @@ export function BillingPage() {
 
       {/* Row 2：统一账单流水工作台（默认聚合单日同密钥调用扣次，可切换查看逐条扣次明细） */}
       <section className="billing-record-block" aria-label={sectionTitle}>
+        <SearchScopeNotice
+          missingSearchKeyword={missingSearchKeyword}
+          queryScopeDegraded={queryScopeDegraded}
+          onConfirmBroadenedScope={confirmBroadenedScope}
+        />
         <div className="console-list-toolbar is-quadrant billing-workbench-toolbar" role="toolbar" aria-label={sectionTitle}>
-          {/* Row 1：左标题 + 搜索 + 类型筛选 + 状态筛选 + 动态重置 | 右人工核销入口 */}
+          {/* Row 1：左标题 + 时间区间 + 手动提交搜索 + 类型筛选 + 状态筛选 + 动态重置 | 右人工核销入口 */}
           <div className="console-list-toolbar-row">
             <div className="console-list-toolbar-left">
               <h2 className="billing-block-title">{sectionTitle}</h2>
-              <label className="table-toolbar-search console-list-toolbar-search billing-workbench-search">
+              <DateTimeRangePicker
+                value={timeRange}
+                onChange={setTimeRange}
+                ariaLabel={en ? 'Filter by created time' : '按创建时间筛选'}
+              />
+              <form
+                className="table-toolbar-search console-list-toolbar-search billing-workbench-search"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  submitSearch(searchDraft);
+                }}
+              >
                 <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
                 <input
                   type="search"
-                  value={searchQuery}
-                  onChange={event => handleSearchChange(event.target.value)}
+                  value={searchDraft}
+                  onChange={event => setSearchDraft(event.target.value)}
                   placeholder={searchPlaceholder}
                   aria-label={searchPlaceholder}
                 />
-                {searchQuery ? (
+                {searchDraft || search ? (
                   <button
                     type="button"
                     className="table-toolbar-search-clear"
-                    onClick={() => handleSearchChange('')}
+                    onClick={() => submitSearch('')}
                     aria-label={text.common.clear}
                     title={text.common.clear}
                   >
                     <X size={12} aria-hidden="true" />
                   </button>
                 ) : null}
-              </label>
+              </form>
               <SelectDropdown
                 size="sm"
                 className={`console-toolbar-select${category !== 'all' ? ' is-active' : ''}`}
@@ -430,7 +495,7 @@ export function BillingPage() {
               {category === 'api_calls' ? (
                 <span className="external-toolbar-match-meta">
                   {en ? 'Showing individual API call deductions' : '当前展示逐条 API 调用扣次明细'}
-                  {debouncedSearch && timeline.isSuccess && timeline.data
+                  {(search.trim() || timeRange) && timeline.isSuccess && timeline.data
                     ? (en ? ` · Matched ${timeline.data.total}` : ` · 已匹配 ${timeline.data.total} 条`)
                     : null}
                 </span>
@@ -506,16 +571,19 @@ export function BillingPage() {
           />
         </div>
 
-        {timeline.isSuccess && timeline.data && (
-          <div className="console-list-pager-bar">
-            <PaginationControls
-              page={timeline.data.page || page}
-              totalPages={timeline.data.total_pages || 1}
-              totalItems={timeline.data.total ?? rows.length}
-              onPageChange={setPage}
-            />
-          </div>
-        )}
+        <div className="console-list-pager-bar">
+          <PaginationControls
+            page={timeline.data?.page || page}
+            totalPages={timeline.data?.total_pages || 1}
+            totalItems={timelineUnavailable ? undefined : (timeline.data?.total ?? rows.length)}
+            disabled={timeline.isError}
+            rowsPerPage={pageSize}
+            rowsPerPageOptions={STANDARD_PAGE_SIZE_OPTIONS}
+            onRowsPerPageChange={setPageSize}
+            rowsPerPageLabel={text.common.rowsPerPage}
+            onPageChange={setPage}
+          />
+        </div>
       </section>
 
       <ManualClaimDialog

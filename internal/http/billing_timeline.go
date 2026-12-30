@@ -113,7 +113,16 @@ func (h *Handler) getBillingTimeline(c *gin.Context) {
 	}
 
 	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 10, 100)
+	perPage, err := parseStrictPerPage(c.Query("per_page"), 10, consoleMaxPerPage)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	createdFrom, createdBefore, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), personalTimeRangeDatasetSpec)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	category := strings.ToLower(strings.TrimSpace(c.Query("category")))
 	if category == "" {
@@ -151,7 +160,7 @@ func (h *Handler) getBillingTimeline(c *gin.Context) {
 		rawSearchQuery = qLower
 	}
 
-	built, err := h.buildBillingTimeline(user.ID, rawSearchQuery)
+	built, err := h.buildBillingTimeline(user.ID, rawSearchQuery, createdFrom, createdBefore)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
@@ -171,7 +180,7 @@ func (h *Handler) getBillingTimeline(c *gin.Context) {
 			})
 			return
 		}
-		items, resolvedPage, total, totalPages, err := h.listRawAPICallTimeline(user.ID, page, perPage, qLower, built.apiCallsTotal, built.apiKeyNames, built.matchedRawAPICalls)
+		items, resolvedPage, total, totalPages, err := h.listRawAPICallTimeline(user.ID, page, perPage, qLower, createdFrom, createdBefore, built.apiCallsTotal, built.apiKeyNames, built.matchedRawAPICalls)
 		if err != nil {
 			fail(c, http.StatusInternalServerError, err.Error())
 			return
@@ -231,9 +240,10 @@ func (h *Handler) getBillingTimeline(c *gin.Context) {
 	})
 }
 
-func (h *Handler) buildBillingTimeline(userID uint, rawAPICallQuery string) (billingTimelineBuildResult, error) {
+func (h *Handler) buildBillingTimeline(userID uint, rawAPICallQuery string, createdFrom, createdBefore *time.Time) (billingTimelineBuildResult, error) {
 	var orders []models.Order
-	if err := h.DB.Where("user_id = ?", userID).Order("id ASC").Find(&orders).Error; err != nil {
+	ordersQ := applyConsoleTimeRange(h.DB.Where("user_id = ?", userID), "created_at", createdFrom, createdBefore)
+	if err := ordersQ.Order("id ASC").Find(&orders).Error; err != nil {
 		return billingTimelineBuildResult{}, err
 	}
 	planNameByID := h.timelinePlanNamesByID(orders)
@@ -294,7 +304,13 @@ func (h *Handler) buildBillingTimeline(userID uint, rawAPICallQuery string) (bil
 	}
 
 	var walletLedgers []models.CreditLedger
-	if err := h.DB.Where("user_id = ? AND reason NOT IN (?, ?)", userID, models.CreditReasonOrderPaid, billingTimelineReasonAPICall).
+	walletQ := applyConsoleTimeRange(
+		h.DB.Where("user_id = ? AND reason NOT IN (?, ?)", userID, models.CreditReasonOrderPaid, billingTimelineReasonAPICall),
+		"created_at",
+		createdFrom,
+		createdBefore,
+	)
+	if err := walletQ.
 		Order("id ASC").
 		Find(&walletLedgers).Error; err != nil {
 		return billingTimelineBuildResult{}, err
@@ -367,9 +383,15 @@ func (h *Handler) buildBillingTimeline(userID uint, rawAPICallQuery string) (bil
 	rollupBuckets := make(map[apiCallRollupKey]*apiCallRollupBucket)
 	var apiCallsTotal int64
 	var batch []models.CreditLedger
-	if err := h.DB.Model(&models.CreditLedger{}).
-		Select(apiCallSelectCols).
-		Where("user_id = ? AND reason = ?", userID, billingTimelineReasonAPICall).
+	apiCallQ := applyConsoleTimeRange(
+		h.DB.Model(&models.CreditLedger{}).
+			Select(apiCallSelectCols).
+			Where("user_id = ? AND reason = ?", userID, billingTimelineReasonAPICall),
+		"created_at",
+		createdFrom,
+		createdBefore,
+	)
+	if err := apiCallQ.
 		Order("id ASC").
 		FindInBatches(&batch, billingTimelineRollupBatchSize, func(_ *gorm.DB, _ int) error {
 			for i := range batch {
@@ -452,7 +474,7 @@ func (h *Handler) buildBillingTimeline(userID uint, rawAPICallQuery string) (bil
 	}, nil
 }
 
-func (h *Handler) listRawAPICallTimeline(userID uint, page, perPage int, qLower string, apiCallsTotal int64, apiKeyNames map[uint]string, preMatched []rawAPICallRef) ([]billingTimelineItemDTO, int, int64, int, error) {
+func (h *Handler) listRawAPICallTimeline(userID uint, page, perPage int, qLower string, createdFrom, createdBefore *time.Time, apiCallsTotal int64, apiKeyNames map[uint]string, preMatched []rawAPICallRef) ([]billingTimelineItemDTO, int, int64, int, error) {
 	// 无关键词或关键词直接命中 reason="api_call" 时，所有行均匹配，走数据库直接分页避免全量加载。
 	if qLower == "" || strings.Contains(billingTimelineReasonAPICall, qLower) {
 		total := apiCallsTotal
@@ -464,8 +486,14 @@ func (h *Handler) listRawAPICallTimeline(userID uint, page, perPage int, qLower 
 			return []billingTimelineItemDTO{}, page, 0, totalPages, nil
 		}
 		var rows []models.CreditLedger
-		if err := h.DB.Where("user_id = ? AND reason = ?", userID, billingTimelineReasonAPICall).
-			Order("created_at DESC, id DESC").
+		rawQ := applyConsoleTimeRange(
+			h.DB.Where("user_id = ? AND reason = ?", userID, billingTimelineReasonAPICall),
+			"created_at",
+			createdFrom,
+			createdBefore,
+		)
+		if err := rawQ.
+			Order(consoleTimestampOrderExpr(h.DB, "created_at") + " DESC, id DESC").
 			Offset((page - 1) * perPage).
 			Limit(perPage).
 			Find(&rows).Error; err != nil {
