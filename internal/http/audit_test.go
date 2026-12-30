@@ -94,9 +94,12 @@ func TestAdminAuditLogsFilterAndPagination(t *testing.T) {
 		t.Fatalf("unexpected second page: %+v", secondBody.Data.Items)
 	}
 
-	// Invalid page defaults to 1
+	// T06 严格校验：非法页码返回 400，且汇总口径在同一次查询中精确返回。
+	if firstBody.Data.Summary.Total != 2 || firstBody.Data.Summary.Security != 2 || firstBody.Data.Summary.Critical != 1 || firstBody.Data.Summary.Warning != 1 {
+		t.Fatalf("unexpected audit summary: %+v", firstBody.Data.Summary)
+	}
 	invalid := perform(router, http.MethodGet, "/api/admin/audit-logs?page=not-a-number", nil, headers)
-	if invalid.Code != http.StatusOK {
-		t.Fatalf("invalid page response = %d: %s", invalid.Code, invalid.Body.String())
+	if invalid.Code != http.StatusBadRequest {
+		t.Fatalf("invalid page response = %d, want 400: %s", invalid.Code, invalid.Body.String())
 	}
 }

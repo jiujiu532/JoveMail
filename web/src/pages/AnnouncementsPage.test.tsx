@@ -79,9 +79,19 @@ describe('AnnouncementsPage delete animation timing', () => {
     });
 
     vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === '/api/admin/announcements' && (!init?.method || init.method === 'GET')) {
+      if (path.startsWith('/api/admin/announcements?') && (!init?.method || init.method === 'GET')) {
         events.push('fetch-list');
-        return Response.json({ success: true, data: items });
+        return Response.json({
+          success: true,
+          data: {
+            items,
+            page: 1,
+            per_page: 50,
+            total: items.length,
+            total_pages: 1,
+            summary: { total: items.length, read_records: items.reduce((s, a) => s + a.reader_count, 0) },
+          },
+        });
       }
       if (path === '/api/admin/announcements/11' && init?.method === 'DELETE') {
         events.push('delete-api');
@@ -123,10 +133,17 @@ describe('AnnouncementsPage delete animation timing', () => {
 
   it('does not dissolve when server deletion fails', async () => {
     vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === '/api/admin/announcements' && (!init?.method || init.method === 'GET')) {
+      if (path.startsWith('/api/admin/announcements?') && (!init?.method || init.method === 'GET')) {
         return Response.json({
           success: true,
-          data: [{ id: 12, title: '失败用例', content: '不应消散', created_at: '2026-12-24T00:00:00Z', reader_count: 0 }]
+          data: {
+            items: [{ id: 12, title: '失败用例', content: '不应消散', created_at: '2026-12-24T00:00:00Z', reader_count: 0 }],
+            page: 1,
+            per_page: 50,
+            total: 1,
+            total_pages: 1,
+            summary: { total: 1, read_records: 0 },
+          }
         });
       }
       if (path === '/api/admin/announcements/12' && init?.method === 'DELETE') {

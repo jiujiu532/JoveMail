@@ -2,8 +2,15 @@ package httpapi
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,7 +20,10 @@ import (
 	"jovemail/internal/models"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
+
+const dnsPreviewTokenTTL = 15 * time.Minute
 
 type dnsProviderRequest struct {
 	Provider    string `json:"provider"`
@@ -50,6 +60,53 @@ type dnsChangeSetRequest struct {
 	Summary      string             `json:"summary"`
 }
 
+type dnsChangeSetApplyRequest struct {
+	ConfirmToken      string `json:"confirm_token"`
+	ProviderAccountID *uint  `json:"provider_account_id,omitempty"`
+	ZoneID            string `json:"zone_id,omitempty"`
+	ZoneName          string `json:"zone_name,omitempty"`
+	ConfirmDeletes    bool   `json:"confirm_deletes,omitempty"`
+}
+
+type dnsChangeSetHistoryItem struct {
+	ID                  uint       `json:"id"`
+	ProviderAccountID   uint       `json:"provider_account_id"`
+	Provider            string     `json:"provider,omitempty"`
+	ProviderDisplayName string     `json:"provider_display_name,omitempty"`
+	ZoneID              string     `json:"zone_id"`
+	ZoneName            string     `json:"zone_name"`
+	Status              string     `json:"status"`
+	Summary             string     `json:"summary"`
+	RequestedByUserID   uint       `json:"requested_by_user_id"`
+	PreviewExpiresAt    *time.Time `json:"preview_expires_at,omitempty"`
+	ErrorMessage        string     `json:"error_message,omitempty"`
+	AppliedAt           *time.Time `json:"applied_at,omitempty"`
+	CreatedAt           time.Time  `json:"created_at"`
+}
+
+func dnsProviderMetadataDTO(row models.DNSProviderAccount) gin.H {
+	authType := "token"
+	if row.Provider == "spaceship" {
+		authType = "spaceship"
+	}
+	var meta struct {
+		AuthType string `json:"auth_type"`
+	}
+	_ = json.Unmarshal([]byte(row.ExtraJSON), &meta)
+	if meta.AuthType != "" {
+		authType = meta.AuthType
+	}
+	return gin.H{
+		"id":           row.ID,
+		"provider":     row.Provider,
+		"display_name": row.DisplayName,
+		"enabled":      row.Enabled,
+		"auth_type":    authType,
+		"created_at":   row.CreatedAt,
+		"updated_at":   row.UpdatedAt,
+	}
+}
+
 func (h *Handler) listDNSProviders(c *gin.Context) {
 	user, loggedIn := h.requireLogin(c)
 	if !loggedIn {
@@ -62,28 +119,22 @@ func (h *Handler) listDNSProviders(c *gin.Context) {
 	}
 	out := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
-		authType := "token"
-		if row.Provider == "spaceship" {
-			authType = "spaceship"
-		}
-		var meta struct {
-			AuthType string `json:"auth_type"`
-		}
-		_ = json.Unmarshal([]byte(row.ExtraJSON), &meta)
-		if meta.AuthType != "" {
-			authType = meta.AuthType
-		}
-		out = append(out, gin.H{
-			"id":           row.ID,
-			"provider":     row.Provider,
-			"display_name": row.DisplayName,
-			"enabled":      row.Enabled,
-			"auth_type":    authType,
-			"created_at":   row.CreatedAt,
-			"updated_at":   row.UpdatedAt,
-		})
+		out = append(out, dnsProviderMetadataDTO(row))
 	}
 	ok(c, out)
+}
+
+// GET /api/dns-providers/:id — 返回本人 DNS 服务商账号安全元数据（不回传凭据），非本人或不存在返回 404。
+func (h *Handler) getDNSProvider(c *gin.Context) {
+	user, loggedIn := h.requireLogin(c)
+	if !loggedIn {
+		return
+	}
+	account, okAccount := h.loadOwnedDNSProvider(c, user.ID)
+	if !okAccount {
+		return
+	}
+	ok(c, dnsProviderMetadataDTO(account))
 }
 
 func (h *Handler) createDNSProvider(c *gin.Context) {
@@ -288,26 +339,36 @@ func (h *Handler) createDNSChangeSet(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	if account.Provider == "cloudflare" {
+		// 仅允许传入合法 32 位 hex zone_id，或留空 / 传域名本身触发 ListZones 解析，拒绝伪造自定义 zone_id 绕过 superseded。
+		if zoneID != "" && !looksLikeCFZoneID(zoneID) && !strings.EqualFold(zoneID, zoneName) {
+			fail(c, http.StatusBadRequest, "invalid zone_id for cloudflare")
+			return
+		}
 		if zoneID == "" || !looksLikeCFZoneID(zoneID) {
+			resolvedZoneID := ""
 			zones, zerr := client.ListZones(ctx)
 			if zerr == nil {
 				for _, z := range zones {
-					if strings.EqualFold(z.Name, zoneName) {
-						zoneID = z.ID
+					if strings.EqualFold(z.Name, zoneName) && looksLikeCFZoneID(z.ID) {
+						resolvedZoneID = z.ID
 						break
 					}
 				}
 			}
+			zoneID = resolvedZoneID
 		}
-		if zoneID == "" {
+		if !looksLikeCFZoneID(zoneID) {
 			fail(c, http.StatusBadRequest, "zone_id is required for cloudflare")
 			return
 		}
+		zoneID = strings.ToLower(zoneID)
 	} else {
-		// Spaceship uses zone name as id.
-		if zoneID == "" {
-			zoneID = zoneName
+		// Spaceship 以域名本身作为唯一区域标识；若显式传入了不一致的 zone_id 则直接拒绝，避免绕过同区域 superseded 判定。
+		if zoneID != "" && !strings.EqualFold(zoneID, zoneName) {
+			fail(c, http.StatusBadRequest, "zone_id must match zone_name for spaceship")
+			return
 		}
+		zoneID = strings.ToLower(zoneName)
 	}
 
 	desired := make([]dnsprovider.Record, 0)
@@ -395,6 +456,20 @@ func (h *Handler) createDNSChangeSet(c *gin.Context) {
 	h.persistDNSChangeSet(c, user, account, zoneName, zoneID, changes, req, desired, current, listErr, opts)
 }
 
+func generateDNSConfirmToken() (plain string, hashHex string, err error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", "", err
+	}
+	plain = base64.RawURLEncoding.EncodeToString(buf)
+	return plain, hashDNSConfirmToken(plain), nil
+}
+
+func hashDNSConfirmToken(token string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
+	return hex.EncodeToString(sum[:])
+}
+
 func (h *Handler) persistDNSChangeSet(
 	c *gin.Context,
 	user *models.User,
@@ -415,6 +490,14 @@ func (h *Handler) persistDNSChangeSet(
 	if listErr != nil {
 		listError = sanitizeDNSProviderError(listErr)
 	}
+	confirmToken, confirmTokenHash, err := generateDNSConfirmToken()
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	now := h.now().UTC()
+	previewExpiresAt := now.Add(dnsPreviewTokenTTL)
+
 	meta, _ := json.Marshal(map[string]any{
 		"zone_id":       zoneID,
 		"zone_name":     zoneName,
@@ -429,85 +512,118 @@ func (h *Handler) persistDNSChangeSet(
 
 	cs := models.DNSChangeSet{
 		ProviderAccountID: account.ID,
+		ZoneID:            zoneID,
 		ZoneName:          zoneName,
 		Status:            "previewed",
 		Summary:           summary,
 		RequestedByUserID: user.ID,
+		PreviewExpiresAt:  &previewExpiresAt,
+		ConfirmTokenHash:  confirmTokenHash,
+		ErrorMessage:      "",
 	}
-	if err := h.DB.Create(&cs).Error; err != nil {
+	opsOut := make([]models.DNSChangeOperation, 0, len(changes))
+
+	// 同事务将同账号同区域先前处于 previewed 状态的旧预览置为 superseded，确保每次仅最新预览可执行。
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		supersedeQuery := tx.Model(&models.DNSChangeSet{}).
+			Where("requested_by_user_id = ? AND provider_account_id = ? AND status = ?", user.ID, account.ID, "previewed")
+		lowerZoneID := strings.ToLower(zoneID)
+		lowerZoneName := strings.ToLower(zoneName)
+		switch {
+		case account.Provider == "spaceship":
+			supersedeQuery = supersedeQuery.Where(
+				"(LOWER(zone_id) = ? OR LOWER(zone_name) = ?)",
+				lowerZoneID, lowerZoneName,
+			)
+		case lowerZoneID != "":
+			supersedeQuery = supersedeQuery.Where(
+				"(LOWER(zone_id) = ? OR (zone_id = '' AND LOWER(zone_name) = ?))",
+				lowerZoneID, lowerZoneName,
+			)
+		default:
+			supersedeQuery = supersedeQuery.Where("LOWER(zone_name) = ?", lowerZoneName)
+		}
+		if err := supersedeQuery.Update("status", "superseded").Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&cs).Error; err != nil {
+			return err
+		}
+		for _, ch := range changes {
+			op := models.DNSChangeOperation{
+				ChangeSetID: cs.ID,
+				Operation:   ch.Operation,
+				Status:      "previewed",
+			}
+			if ch.After != nil {
+				op.RecordType = ch.After.Type
+				op.RecordName = ch.After.Name
+			} else if ch.Before != nil {
+				op.RecordType = ch.Before.Type
+				op.RecordName = ch.Before.Name
+			}
+			if ch.Before != nil {
+				b, _ := json.Marshal(ch.Before)
+				op.BeforeJSON = string(b)
+			}
+			if ch.Operation == "delete" && ch.Before != nil {
+				payload := map[string]any{"zone_id": zoneID, "zone_name": zoneName, "record": ch.Before}
+				b, _ := json.Marshal(payload)
+				op.AfterJSON = string(b)
+			} else if ch.After != nil {
+				payload := map[string]any{"zone_id": zoneID, "zone_name": zoneName, "record": ch.After}
+				b, _ := json.Marshal(payload)
+				op.AfterJSON = string(b)
+			}
+			if err := tx.Create(&op).Error; err != nil {
+				return err
+			}
+			opsOut = append(opsOut, op)
+		}
+		if len(changes) == 0 {
+			op := models.DNSChangeOperation{
+				ChangeSetID: cs.ID,
+				Operation:   "noop",
+				RecordType:  "NONE",
+				RecordName:  zoneName,
+				AfterJSON:   string(meta),
+				Status:      "previewed",
+			}
+			if err := tx.Create(&op).Error; err != nil {
+				return err
+			}
+			opsOut = append(opsOut, op)
+		} else {
+			metaOp := models.DNSChangeOperation{
+				ChangeSetID: cs.ID,
+				Operation:   "meta",
+				RecordType:  "META",
+				RecordName:  zoneName,
+				AfterJSON:   string(meta),
+				Status:      "previewed",
+			}
+			if err := tx.Create(&metaOp).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	opsOut := make([]models.DNSChangeOperation, 0, len(changes))
-	for _, ch := range changes {
-		op := models.DNSChangeOperation{
-			ChangeSetID: cs.ID,
-			Operation:   ch.Operation,
-			Status:      "previewed",
-		}
-		if ch.After != nil {
-			op.RecordType = ch.After.Type
-			op.RecordName = ch.After.Name
-		} else if ch.Before != nil {
-			op.RecordType = ch.Before.Type
-			op.RecordName = ch.Before.Name
-		}
-		if ch.Before != nil {
-			b, _ := json.Marshal(ch.Before)
-			op.BeforeJSON = string(b)
-		}
-		// Embed zone_id into after json for apply convenience when after is nil (delete).
-		if ch.Operation == "delete" && ch.Before != nil {
-			payload := map[string]any{"zone_id": zoneID, "zone_name": zoneName, "record": ch.Before}
-			b, _ := json.Marshal(payload)
-			op.AfterJSON = string(b)
-		} else if ch.After != nil {
-			payload := map[string]any{"zone_id": zoneID, "zone_name": zoneName, "record": ch.After}
-			b, _ := json.Marshal(payload)
-			op.AfterJSON = string(b)
-		}
-		_ = h.DB.Create(&op).Error
-		opsOut = append(opsOut, op)
-	}
-	// Store zone meta on first op if no changes — still save meta-only op.
-	if len(changes) == 0 {
-		op := models.DNSChangeOperation{
-			ChangeSetID: cs.ID,
-			Operation:   "noop",
-			RecordType:  "NONE",
-			RecordName:  zoneName,
-			AfterJSON:   string(meta),
-			Status:      "previewed",
-		}
-		_ = h.DB.Create(&op).Error
-		opsOut = append(opsOut, op)
-	} else {
-		// Persist policy meta on a side-car noop so apply can re-validate deletes.
-		// Keep real ops unchanged; store meta as a synthetic op only when needed.
-		// For non-empty change sets, attach meta via a dedicated field on summary path:
-		// write a small meta op after real ops.
-		metaOp := models.DNSChangeOperation{
-			ChangeSetID: cs.ID,
-			Operation:   "meta",
-			RecordType:  "META",
-			RecordName:  zoneName,
-			AfterJSON:   string(meta),
-			Status:      "previewed",
-		}
-		_ = h.DB.Create(&metaOp).Error
-	}
-
 	created(c, gin.H{
-		"change_set":    cs,
-		"operations":    opsOut,
-		"changes":       changes,
-		"summary":       summary,
-		"zone_id":       zoneID,
-		"allow_deletes": opts.AllowDeletes,
-		"replace_mx":    req.ReplaceMX,
-		"delete_count":  dnsprovider.CountDeletes(changes),
-		"meta":          json.RawMessage(meta),
+		"change_set":         cs,
+		"operations":         opsOut,
+		"changes":            changes,
+		"summary":            summary,
+		"zone_id":            zoneID,
+		"allow_deletes":      opts.AllowDeletes,
+		"replace_mx":         req.ReplaceMX,
+		"delete_count":       dnsprovider.CountDeletes(changes),
+		"confirm_token":      confirmToken,
+		"preview_expires_at": previewExpiresAt.Format(time.RFC3339),
+		"meta":               json.RawMessage(meta),
 	})
 }
 
@@ -515,35 +631,274 @@ func sanitizeDNSProviderError(err error) string {
 	if err == nil {
 		return ""
 	}
-	msg := err.Error()
-	// Avoid leaking long provider bodies / tokens in stored meta or API responses.
-	if len(msg) > 200 {
-		msg = msg[:200] + "…"
+	raw := err.Error()
+	lower := strings.ToLower(raw)
+	// 先对完整原始错误信息检查敏感词，防止超长响应中后段的凭据/密钥被先截断绕过。
+	for _, kw := range []string{
+		"authorization",
+		"api_key",
+		"api-key",
+		"auth_key",
+		"auth-key",
+		"credential",
+		"password",
+		"cookie",
+		"token",
+		"bearer",
+		"secret",
+	} {
+		if strings.Contains(lower, kw) {
+			return "provider request failed"
+		}
 	}
-	lower := strings.ToLower(msg)
-	// 过滤常见凭证关键词，防止上游 body / header 原文进 JSON。
-	if strings.Contains(lower, "authorization") ||
-		strings.Contains(lower, "api_key") ||
-		strings.Contains(lower, "api-key") ||
-		strings.Contains(lower, "token") ||
-		strings.Contains(lower, "bearer") ||
-		strings.Contains(lower, "secret") {
+	// 清理非法 UTF-8 字节与 NUL 字节，再按 Unicode 字符数安全截断，杜绝 PG16 SQLSTATE 22021 写库失败。
+	msg := strings.ToValidUTF8(raw, "")
+	msg = strings.ReplaceAll(msg, "\x00", "")
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
 		return "provider request failed"
+	}
+	runes := []rune(msg)
+	if len(runes) > 200 {
+		msg = string(runes[:200]) + "…"
 	}
 	return msg
 }
 
+type dnsChangeSetsQueryFilter struct {
+	Page              int
+	PerPage           int
+	ProviderAccountID *int64
+	ZoneID            string
+	ZoneName          string
+	Status            string
+	Query             string
+	CreatedFrom       *time.Time
+	CreatedBefore     *time.Time
+	Sort              string
+	Direction         string
+}
+
+func parseDNSChangeSetsQuery(c *gin.Context) (dnsChangeSetsQueryFilter, error) {
+	page, err := parseConsolePage(c.Query("page"))
+	if err != nil {
+		return dnsChangeSetsQueryFilter{}, err
+	}
+	perPage, err := parseConsolePerPage(c.Query("per_page"), dnsChangeSetsDatasetSpec)
+	if err != nil {
+		return dnsChangeSetsQueryFilter{}, err
+	}
+	fromTime, beforeTime, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), dnsChangeSetsDatasetSpec)
+	if err != nil {
+		return dnsChangeSetsQueryFilter{}, err
+	}
+	status, err := parseConsoleEnumFilter("status", c.Query("status"), dnsChangeSetsDatasetSpec)
+	if err != nil {
+		return dnsChangeSetsQueryFilter{}, err
+	}
+	q, err := parseConsoleSearch(c.Query("q"))
+	if err != nil {
+		return dnsChangeSetsQueryFilter{}, err
+	}
+	sortKey, direction, err := parseConsoleSort(c.Query("sort"), c.Query("direction"), dnsChangeSetsDatasetSpec)
+	if err != nil {
+		return dnsChangeSetsQueryFilter{}, err
+	}
+
+	var providerAccountID *int64
+	rawProvider := strings.TrimSpace(c.Query("provider_account_id"))
+	if rawProvider == "" {
+		rawProvider = strings.TrimSpace(c.Query("provider_id"))
+	}
+	if rawProvider != "" {
+		parsed, ok := parseConsolePositiveInt64(rawProvider)
+		if !ok {
+			return dnsChangeSetsQueryFilter{}, errors.New("provider_account_id must be a positive integer")
+		}
+		providerAccountID = &parsed
+	}
+
+	return dnsChangeSetsQueryFilter{
+		Page:              page,
+		PerPage:           perPage,
+		ProviderAccountID: providerAccountID,
+		ZoneID:            strings.TrimSpace(c.Query("zone_id")),
+		ZoneName:          strings.TrimSpace(c.Query("zone_name")),
+		Status:            status,
+		Query:             q,
+		CreatedFrom:       fromTime,
+		CreatedBefore:     beforeTime,
+		Sort:              sortKey,
+		Direction:         direction,
+	}, nil
+}
+
+// GET /api/dns-change-sets — 本人 DNS 变更只读历史列表（支持 T06 分页/筛选/排序/summary，绝不返回 confirm_token）。
 func (h *Handler) listDNSChangeSets(c *gin.Context) {
 	user, loggedIn := h.requireLogin(c)
 	if !loggedIn {
 		return
 	}
-	var rows []models.DNSChangeSet
-	if err := h.DB.Where("requested_by_user_id = ?", user.ID).Order("id desc").Limit(100).Find(&rows).Error; err != nil {
+	filter, err := parseDNSChangeSetsQuery(c)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var (
+		items      []dnsChangeSetHistoryItem
+		total      int64
+		totalPages int
+		page       int
+		summary    map[string]int64
+	)
+	if err := withReadView(h.DB, func(tx *gorm.DB) error {
+		base := tx.Model(&models.DNSChangeSet{}).Where("requested_by_user_id = ?", user.ID)
+		if filter.ProviderAccountID != nil {
+			base = base.Where("provider_account_id = ?", *filter.ProviderAccountID)
+		}
+		if filter.ZoneID != "" {
+			base = base.Where("LOWER(zone_id) = ?", strings.ToLower(filter.ZoneID))
+		}
+		if filter.ZoneName != "" {
+			base = base.Where("LOWER(zone_name) = ?", strings.ToLower(filter.ZoneName))
+		}
+		if filter.Status != "" {
+			base = base.Where("status = ?", filter.Status)
+		}
+		if filter.Query != "" {
+			like := likeContainsLiteral(strings.ToLower(filter.Query))
+			cond := "(LOWER(zone_name) LIKE ?" + likeEscapeClause +
+				" OR LOWER(zone_id) LIKE ?" + likeEscapeClause +
+				" OR LOWER(summary) LIKE ?" + likeEscapeClause +
+				" OR LOWER(error_message) LIKE ?" + likeEscapeClause
+			args := []any{like, like, like, like}
+			if exactID, ok := parseConsolePositiveInt64(filter.Query); ok {
+				cond += " OR id = ?"
+				args = append(args, exactID)
+			}
+			cond += ")"
+			base = base.Where(cond, args...)
+		}
+		base = applyConsoleTimeRange(base, "created_at", filter.CreatedFrom, filter.CreatedBefore)
+
+		if err := base.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+			return err
+		}
+
+		summary = map[string]int64{
+			"total":      total,
+			"previewed":  0,
+			"applying":   0,
+			"applied":    0,
+			"failed":     0,
+			"superseded": 0,
+		}
+		type statusAgg struct {
+			Status string
+			Total  int64
+		}
+		var aggRows []statusAgg
+		if err := base.Session(&gorm.Session{}).Select("status, COUNT(*) AS total").Group("status").Scan(&aggRows).Error; err != nil {
+			return err
+		}
+		for _, r := range aggRows {
+			switch r.Status {
+			case "previewed", "applying", "applied", "failed", "superseded":
+				summary[r.Status] += r.Total
+			}
+		}
+
+		totalPages = pageCount(total, filter.PerPage)
+		page = filter.Page
+		if page > totalPages {
+			page = totalPages
+		}
+
+		dirSQL := "DESC"
+		if filter.Direction == "asc" {
+			dirSQL = "ASC"
+		}
+		var orderSQL string
+		switch filter.Sort {
+		case "applied_at":
+			col := consoleTimestampOrderExpr(tx, "applied_at")
+			orderSQL = "CASE WHEN applied_at IS NULL THEN 1 ELSE 0 END ASC, " + col + " " + dirSQL + ", id " + dirSQL
+		case "id":
+			orderSQL = "id " + dirSQL
+		case "status":
+			orderSQL = "status " + dirSQL + ", id " + dirSQL
+		case "zone_name":
+			orderSQL = "LOWER(zone_name) " + dirSQL + ", id " + dirSQL
+		default:
+			orderSQL = consoleTimestampOrderExpr(tx, "created_at") + " " + dirSQL + ", id " + dirSQL
+		}
+
+		var rows []models.DNSChangeSet
+		if err := base.Session(&gorm.Session{}).
+			Order(orderSQL).
+			Offset((page - 1) * filter.PerPage).
+			Limit(filter.PerPage).
+			Find(&rows).Error; err != nil {
+			return err
+		}
+
+		providerMap := make(map[uint]models.DNSProviderAccount)
+		providerIDs := make([]uint, 0, len(rows))
+		seenProvider := make(map[uint]struct{}, len(rows))
+		for _, r := range rows {
+			if _, ok := seenProvider[r.ProviderAccountID]; ok {
+				continue
+			}
+			seenProvider[r.ProviderAccountID] = struct{}{}
+			providerIDs = append(providerIDs, r.ProviderAccountID)
+		}
+		if len(providerIDs) > 0 {
+			var accounts []models.DNSProviderAccount
+			if err := tx.Select("id", "provider", "display_name").
+				Where("owner_id = ? AND id IN ?", user.ID, providerIDs).
+				Find(&accounts).Error; err != nil {
+				return err
+			}
+			for _, acc := range accounts {
+				providerMap[acc.ID] = acc
+			}
+		}
+
+		items = make([]dnsChangeSetHistoryItem, 0, len(rows))
+		for _, r := range rows {
+			acc := providerMap[r.ProviderAccountID]
+			items = append(items, dnsChangeSetHistoryItem{
+				ID:                  r.ID,
+				ProviderAccountID:   r.ProviderAccountID,
+				Provider:            acc.Provider,
+				ProviderDisplayName: acc.DisplayName,
+				ZoneID:              r.ZoneID,
+				ZoneName:            r.ZoneName,
+				Status:              r.Status,
+				Summary:             r.Summary,
+				RequestedByUserID:   r.RequestedByUserID,
+				PreviewExpiresAt:    r.PreviewExpiresAt,
+				ErrorMessage:        r.ErrorMessage,
+				AppliedAt:           r.AppliedAt,
+				CreatedAt:           r.CreatedAt,
+			})
+		}
+		return nil
+	}); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ok(c, rows)
+
+	ok(c, gin.H{
+		"items":       items,
+		"change_sets": items,
+		"page":        page,
+		"per_page":    filter.PerPage,
+		"total":       total,
+		"total_pages": totalPages,
+		"summary":     summary,
+	})
 }
 
 func (h *Handler) applyDNSChangeSet(c *gin.Context) {
@@ -552,17 +907,21 @@ func (h *Handler) applyDNSChangeSet(c *gin.Context) {
 		return
 	}
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
+	if err != nil || id == 0 {
 		fail(c, http.StatusBadRequest, "invalid id")
 		return
 	}
+	var req dnsChangeSetApplyRequest
+	if c.Request.Body != nil && c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+			fail(c, http.StatusBadRequest, "invalid json")
+			return
+		}
+	}
+
 	var cs models.DNSChangeSet
 	if err := h.DB.Where("id = ? AND requested_by_user_id = ?", id, user.ID).First(&cs).Error; err != nil {
 		fail(c, http.StatusNotFound, "change set not found")
-		return
-	}
-	if cs.Status == "applied" {
-		ok(c, cs)
 		return
 	}
 	var account models.DNSProviderAccount
@@ -570,15 +929,53 @@ func (h *Handler) applyDNSChangeSet(c *gin.Context) {
 		fail(c, http.StatusNotFound, "provider not found")
 		return
 	}
+
+	// 严格门禁：仅当次 previewed 变更集允许执行，已应用/失败/替代/执行中一律返 409 要求重新预览。
+	if cs.Status != "previewed" {
+		fail(c, http.StatusConflict, "change set can no longer be applied; please preview again")
+		return
+	}
+	token := strings.TrimSpace(req.ConfirmToken)
+	if token == "" || cs.ConfirmTokenHash == "" {
+		fail(c, http.StatusConflict, "confirm_token is required; please preview again")
+		return
+	}
+	providedHash := hashDNSConfirmToken(token)
+	if subtle.ConstantTimeCompare([]byte(providedHash), []byte(cs.ConfirmTokenHash)) != 1 {
+		fail(c, http.StatusConflict, "invalid confirm_token; please preview again")
+		return
+	}
+	now := h.now().UTC()
+	if cs.PreviewExpiresAt == nil || now.After(cs.PreviewExpiresAt.UTC()) {
+		fail(c, http.StatusConflict, "preview expired; please preview again")
+		return
+	}
+	if req.ProviderAccountID != nil && *req.ProviderAccountID != cs.ProviderAccountID {
+		fail(c, http.StatusConflict, "provider_account_id mismatch; please preview again")
+		return
+	}
+	if reqZoneID := strings.TrimSpace(req.ZoneID); reqZoneID != "" && !strings.EqualFold(reqZoneID, cs.ZoneID) {
+		fail(c, http.StatusConflict, "zone_id mismatch; please preview again")
+		return
+	}
+	if reqZoneName := strings.TrimSpace(req.ZoneName); reqZoneName != "" && !strings.EqualFold(reqZoneName, cs.ZoneName) {
+		fail(c, http.StatusConflict, "zone_name mismatch; please preview again")
+		return
+	}
+
 	client, err := h.dnsAdapter(account)
 	if err != nil {
 		fail(c, http.StatusBadRequest, sanitizeDNSProviderError(err))
 		return
 	}
-	var ops []models.DNSChangeOperation
-	_ = h.DB.Where("change_set_id = ?", cs.ID).Find(&ops).Error
 
-	zoneID := ""
+	var ops []models.DNSChangeOperation
+	if err := h.DB.Where("change_set_id = ?", cs.ID).Find(&ops).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	zoneID := cs.ZoneID
 	zoneName := cs.ZoneName
 	allowDeletes := false
 	replaceMX := false
@@ -638,7 +1035,6 @@ func (h *Handler) applyDNSChangeSet(c *gin.Context) {
 		if wrapped.Record.Type != "" {
 			rec := wrapped.Record
 			if op.Operation == "delete" {
-				// Prefer before; fall back to wrapped record.
 				if ch.Before == nil {
 					ch.Before = &rec
 				}
@@ -646,7 +1042,6 @@ func (h *Handler) applyDNSChangeSet(c *gin.Context) {
 				ch.After = &rec
 			}
 		} else if op.AfterJSON != "" && op.Operation != "delete" {
-			// Legacy single-MX payload
 			var legacy struct {
 				ZoneID   string `json:"zone_id"`
 				MXTarget string `json:"mx_target"`
@@ -672,18 +1067,16 @@ func (h *Handler) applyDNSChangeSet(c *gin.Context) {
 				}
 			}
 		}
-		if ch.Operation == "delete" {
-			if ch.Before == nil {
-				fail(c, http.StatusBadRequest, "delete operation missing before record")
-				return
-			}
+		if ch.Operation == "delete" && ch.Before == nil {
+			fail(c, http.StatusBadRequest, "delete operation missing before record")
+			return
 		}
 		if ch.Operation != "" {
 			changes = append(changes, ch)
 		}
 	}
 
-	// Re-validate delete authorization from preview meta.
+	// Re-validate delete authorization from preview meta + 保留删除二次确认门槛。
 	deleteCount := dnsprovider.CountDeletes(changes)
 	if deleteCount > 0 {
 		if !allowDeletes && !replaceMX {
@@ -701,6 +1094,10 @@ func (h *Handler) applyDNSChangeSet(c *gin.Context) {
 				}
 			}
 		}
+		if !req.ConfirmDeletes {
+			fail(c, http.StatusConflict, "delete confirmation is required for change sets with deletes")
+			return
+		}
 	}
 
 	applyKey := zoneID
@@ -711,38 +1108,86 @@ func (h *Handler) applyDNSChangeSet(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "missing zone_id/zone_name for apply")
 		return
 	}
+
+	// 事务内原子条件更新抢占 previewed -> applying，防止并发重复执行外部 DNS 写入。
+	var claimed bool
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&models.DNSChangeSet{}).
+			Where("id = ? AND requested_by_user_id = ? AND status = ? AND confirm_token_hash = ?", cs.ID, user.ID, "previewed", cs.ConfirmTokenHash).
+			Update("status", "applying")
+		if res.Error != nil {
+			return res.Error
+		}
+		claimed = res.RowsAffected == 1
+		return nil
+	}); err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !claimed {
+		fail(c, http.StatusConflict, "change set is already being applied or superseded; please preview again")
+		return
+	}
+	cs.Status = "applying"
+
 	if len(changes) == 0 {
-		now := time.Now()
+		appliedAt := h.now().UTC()
 		cs.Status = "applied"
-		cs.AppliedAt = &now
-		_ = h.DB.Save(&cs).Error
+		cs.AppliedAt = &appliedAt
+		cs.ErrorMessage = ""
+		if err := h.DB.Model(&models.DNSChangeSet{}).Where("id = ?", cs.ID).Updates(map[string]any{
+			"status":        "applied",
+			"applied_at":    appliedAt,
+			"error_message": "",
+		}).Error; err != nil {
+			fail(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		_ = h.DB.Model(&models.DNSChangeOperation{}).
+			Where("change_set_id = ? AND operation <> ?", cs.ID, "meta").
+			Update("status", "applied").Error
 		ok(c, gin.H{"change_set": cs, "note": "no changes"})
 		return
 	}
+
 	if err := client.ApplyChanges(c.Request.Context(), applyKey, changes); err != nil {
+		sanitizedErr := sanitizeDNSProviderError(err)
 		cs.Status = "failed"
-		_ = h.DB.Save(&cs).Error
-		for i := range ops {
-			if ops[i].Operation == "meta" || ops[i].Operation == "noop" {
-				continue
-			}
-			ops[i].Status = "failed"
-			_ = h.DB.Save(&ops[i]).Error
+		cs.ErrorMessage = sanitizedErr
+		if uErr := h.DB.Model(&models.DNSChangeSet{}).Where("id = ?", cs.ID).Updates(map[string]any{
+			"status":        "failed",
+			"error_message": sanitizedErr,
+		}).Error; uErr != nil {
+			// 若带错误详情落库失败，兜底写入安全常量错误串以推进至 failed，防止永久滞留 applying。
+			const fallbackErr = "provider request failed"
+			cs.ErrorMessage = fallbackErr
+			_ = h.DB.Model(&models.DNSChangeSet{}).Where("id = ?", cs.ID).Updates(map[string]any{
+				"status":        "failed",
+				"error_message": fallbackErr,
+			}).Error
 		}
-		fail(c, http.StatusBadGateway, sanitizeDNSProviderError(err))
+		_ = h.DB.Model(&models.DNSChangeOperation{}).
+			Where("change_set_id = ? AND operation NOT IN ?", cs.ID, []string{"meta", "noop"}).
+			Update("status", "failed").Error
+		fail(c, http.StatusBadGateway, cs.ErrorMessage)
 		return
 	}
-	now := time.Now()
+
+	appliedAt := h.now().UTC()
 	cs.Status = "applied"
-	cs.AppliedAt = &now
-	_ = h.DB.Save(&cs).Error
-	for i := range ops {
-		if ops[i].Operation == "meta" {
-			continue
-		}
-		ops[i].Status = "applied"
-		_ = h.DB.Save(&ops[i]).Error
+	cs.AppliedAt = &appliedAt
+	cs.ErrorMessage = ""
+	if err := h.DB.Model(&models.DNSChangeSet{}).Where("id = ?", cs.ID).Updates(map[string]any{
+		"status":        "applied",
+		"applied_at":    appliedAt,
+		"error_message": "",
+	}).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
 	}
+	_ = h.DB.Model(&models.DNSChangeOperation{}).
+		Where("change_set_id = ? AND operation <> ?", cs.ID, "meta").
+		Update("status", "applied").Error
 	ok(c, cs)
 }
 
@@ -755,7 +1200,7 @@ type dnsAdapter interface {
 
 func (h *Handler) loadOwnedDNSProvider(c *gin.Context, ownerID uint) (models.DNSProviderAccount, bool) {
 	providerID, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
+	if err != nil || providerID == 0 {
 		fail(c, http.StatusBadRequest, "invalid id")
 		return models.DNSProviderAccount{}, false
 	}

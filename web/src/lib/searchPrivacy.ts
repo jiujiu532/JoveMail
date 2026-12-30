@@ -2,7 +2,7 @@
  * Q7 搜索词隐私保护与历史项恢复模块。
  *
  * 约定：
- * 1. 自由搜索关键词（q / search / domainSearch / feedbackSearch / shareSearch / webhookSearch）
+ * 1. 自由搜索关键词（q / search / domainSearch / feedbackSearch / shareSearch / webhookSearch / csQ）
  *    绝不写入可复制地址栏 URL；URL 仅保留非敏感标记 `has_q=1`。
  * 2. 实际搜索词按「账号 ID × 历史项标识 × 页面路径 × 搜索槽」隔离存于 sessionStorage，
  *    同标签页刷新、后退、前进可精准恢复。
@@ -20,6 +20,7 @@ export const PRIVATE_SEARCH_PARAM_NAMES = new Set<string>([
   'feedbackSearch',
   'shareSearch',
   'webhookSearch',
+  'csQ',
 ]);
 
 const STORAGE_PREFIX = 'jovemail.q7.search:';

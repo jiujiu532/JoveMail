@@ -1,617 +1,475 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Activity, Check, ChevronRight, Clock3, Loader2, Play, RefreshCw, RotateCcw, Save, Server, ShieldAlert, SlidersHorizontal } from 'lucide-react';
+import { Activity, ChevronRight, Clock3, Loader2, Play, SearchX, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { useText } from '../../../locales';
+import {
+  DEFAULT_STANDARD_PAGE_SIZE,
+  DataTable,
+  DataTableViewOptions,
+  DataWorkbenchToolbar,
+  DateTimeRangePicker,
+  PaginationControls,
+  STANDARD_PAGE_SIZE_OPTIONS,
+  SelectDropdown,
+  useWorkbenchCopy,
+} from '../../../components/shared';
+import type {
+  DataTableColumn,
+  DataTableSortState,
+  DataWorkbenchStatItem,
+} from '../../../components/shared';
+import { Button } from '../../../components/ui';
+import { useSessionUser } from '../../../hooks/useSessionUser';
+import { useTableUrlState } from '../../../hooks/useTableUrlState';
+import { useTableViewPreferences } from '../../../hooks/useTableViewPreferences';
 import { relativeTime } from '../../../lib/display';
 import { notifySuccess } from '../../../lib/feedback';
 import { queryKeys } from '../../../lib/queryKeys';
+import { useText } from '../../../locales';
 import { useAppStore } from '../../../store';
-import { useDirtyNavigationGuard } from '../../../hooks/useDirtyNavigationGuard';
-import { useTableUrlState } from '../../../hooks/useTableUrlState';
-import { DataTable, IconButton, PaginationControls, SearchScopeNotice } from '../../../components/shared';
-import { Button, Switch } from '../../../components/ui';
-import '../../../styles/automation.css';
-import type { DomainCheckSettings } from '../../../types';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { DomainCheckRunDialog } from '../components/DomainCheckRunDialog';
 import { SeverityPill } from '../components/SeverityPill';
 import {
-  domainCheckDuration,
-  domainCheckStatusLabel,
-  domainCheckTriggerLabel,
-  formFingerprint,
-  isDirtyFromBaseline,
-  queryErrorMessage,
-  splitResolvers,
-  toPositiveInt
-} from '../utils/adminFormatting';
-import {
   useDomainCheckRunsQuery,
   useDomainCheckSettingsQuery,
   useRunDomainCheckMutation,
-  useSaveDomainCheckSettingsMutation
 } from '../hooks/useAdminQueries';
-import type { DomainCheckSettingsPayload } from '../services/adminService';
+import {
+  domainCheckDuration,
+  domainCheckStatusLabel,
+  domainCheckTriggerLabel,
+  queryErrorMessage,
+} from '../utils/adminFormatting';
+import '../../../styles/automation.css';
+import '../../../styles/data-workspace.css';
 
-type DomainCheckSettingsForm = {
-  enabled: boolean;
-  interval_minutes: string;
-  timeout_ms: string;
-  max_concurrency: string;
-  resolvers: string;
-  check_inactive: boolean;
-  failure_threshold: string;
-  recovery_threshold: string;
+type RunStatusFilter = 'all' | 'running' | 'success' | 'failed' | 'canceled';
+type RunTriggerFilter = 'all' | 'manual' | 'schedule';
+type RunSortKey = 'started_at' | 'finished_at' | 'failed' | 'total';
+
+type CheckRunFilters = {
+  status: RunStatusFilter;
+  trigger: RunTriggerFilter;
 };
 
-const DEFAULT_SETTINGS_FORM: DomainCheckSettingsForm = {
-  enabled: true,
-  interval_minutes: '30',
-  timeout_ms: '3500',
-  max_concurrency: '5',
-  resolvers: '1.1.1.1:53\n8.8.8.8:53\n223.5.5.5:53',
-  check_inactive: false,
-  failure_threshold: '2',
-  recovery_threshold: '1'
+const DEFAULT_CHECK_RUN_FILTERS: CheckRunFilters = {
+  status: 'all',
+  trigger: 'all',
 };
 
-const DNS_PRESETS: Array<{
-  key: 'balanced' | 'strict';
-  labelZh: string;
-  labelEn: string;
-  values: Partial<DomainCheckSettingsForm>;
-}> = [
-  {
-    key: 'balanced',
-    labelZh: '推荐均衡',
-    labelEn: 'Balanced',
-    values: {
-      enabled: true,
-      interval_minutes: '30',
-      timeout_ms: '3500',
-      failure_threshold: '2',
-      recovery_threshold: '1',
-      max_concurrency: '5'
-    }
-  },
-  {
-    key: 'strict',
-    labelZh: '高频严检',
-    labelEn: 'Frequent',
-    values: {
-      enabled: true,
-      interval_minutes: '10',
-      timeout_ms: '3000',
-      failure_threshold: '2',
-      recovery_threshold: '2',
-      max_concurrency: '10'
-    }
-  }
-];
+const CHECK_RUN_FILTER_OPTIONS = {
+  status: ['all', 'running', 'success', 'failed', 'canceled'] as const,
+  trigger: ['all', 'manual', 'schedule'] as const,
+};
 
-const PUBLIC_DNS_NODES = [
-  { label: 'Cloudflare', addr: '1.1.1.1:53' },
-  { label: 'Google', addr: '8.8.8.8:53' },
-  { label: '阿里 DNS', addr: '223.5.5.5:53' },
-  { label: '腾讯 DNS', addr: '119.29.29.29:53' }
-] as const;
+const CHECK_RUN_SORT_KEYS: readonly RunSortKey[] = ['started_at', 'finished_at', 'failed', 'total'];
 
+const SORT_KEY_TO_COLUMN_KEY: Record<RunSortKey, string> = {
+  started_at: 'started-at',
+  finished_at: 'duration',
+  failed: 'failed',
+  total: 'progress',
+};
+
+const COLUMN_KEY_TO_SORT_KEY: Record<string, RunSortKey> = {
+  'started-at': 'started_at',
+  failed: 'failed',
+  progress: 'total',
+  duration: 'finished_at',
+};
+
+/** A07 域名巡检记录页（独立工作台，不再常驻策略配置表单；配置已拆分至 A08）。 */
 export function AdminDnsPage() {
   const text = useText();
+  const workbenchCopy = useWorkbenchCopy();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
+  const navigatePath = useAppStore((state) => state.navigatePath);
+  const user = useSessionUser();
+  const accountScope = user?.id != null ? `u${user.id}` : 'anon';
   const queryClient = useQueryClient();
-  const dnsRunsUrlState = useTableUrlState({
-    pageParam: 'dnsPage',
-    pageSizeParam: 'dnsPageSize',
-    pageSizeOptions: [10, 20, 50]
-  });
-  const domainCheckSettings = useDomainCheckSettingsQuery();
-  const domainCheckRuns = useDomainCheckRunsQuery(dnsRunsUrlState.page, dnsRunsUrlState.pageSize);
-  const saveButtonRef = useRef<HTMLButtonElement | null>(null);
+
   const runButtonRef = useRef<HTMLButtonElement | null>(null);
   const [detailRunId, setDetailRunId] = useState<number | null>(null);
-  const [settingsForm, setSettingsForm] = useState<DomainCheckSettingsForm>(DEFAULT_SETTINGS_FORM);
-  const settingsFormRef = useRef(settingsForm);
-  const settingsBaselineRef = useRef('');
+
+  const dnsRunsUrlState = useTableUrlState<CheckRunFilters>({
+    defaultPageSize: DEFAULT_STANDARD_PAGE_SIZE,
+    pageSizeOptions: STANDARD_PAGE_SIZE_OPTIONS,
+    pageParam: 'dnsPage',
+    pageSizeParam: 'dnsPageSize',
+    defaultFilters: DEFAULT_CHECK_RUN_FILTERS,
+    filterParams: {
+      status: 'runStatus',
+      trigger: 'runTrigger',
+    },
+    filterOptions: CHECK_RUN_FILTER_OPTIONS,
+    createdFromParam: 'created_from',
+    createdBeforeParam: 'created_before',
+    sortParam: 'sort',
+    directionParam: 'direction',
+    defaultSort: 'started_at',
+    defaultDirection: 'desc',
+    sortOptions: CHECK_RUN_SORT_KEYS,
+  });
+
+  const sortKey: RunSortKey = CHECK_RUN_SORT_KEYS.includes(dnsRunsUrlState.sort as RunSortKey)
+    ? (dnsRunsUrlState.sort as RunSortKey)
+    : 'started_at';
+
+  const domainCheckSettings = useDomainCheckSettingsQuery();
+  const domainCheckRuns = useDomainCheckRunsQuery(dnsRunsUrlState.page, dnsRunsUrlState.pageSize, {
+    status: dnsRunsUrlState.filters.status,
+    trigger: dnsRunsUrlState.filters.trigger,
+    createdFrom: dnsRunsUrlState.createdFrom,
+    createdBefore: dnsRunsUrlState.createdBefore,
+    sort: sortKey,
+    direction: dnsRunsUrlState.direction,
+    accountScope,
+  });
 
   useEffect(() => {
-    settingsFormRef.current = settingsForm;
-  }, [settingsForm]);
-
-  useEffect(() => {
-    const settings = domainCheckSettings.data;
-    if (!settings) return;
-    const nextForm = domainCheckSettingsFormFromSettings(settings);
-    if (isDirtyFromBaseline(settingsFormRef.current, settingsBaselineRef.current)) return;
-    settingsBaselineRef.current = formFingerprint(nextForm);
-    setSettingsForm(nextForm);
-  }, [domainCheckSettings.data]);
+    if (domainCheckRuns.isFetching || domainCheckRuns.isError || !domainCheckRuns.data) return;
+    const lastValidPage = Math.max(1, domainCheckRuns.data.total_pages || 1);
+    if (dnsRunsUrlState.page > lastValidPage) {
+      dnsRunsUrlState.clampPage(lastValidPage);
+    }
+  }, [domainCheckRuns.data, domainCheckRuns.isError, domainCheckRuns.isFetching, dnsRunsUrlState]);
 
   const invalidateDnsQueries = () => {
-    queryClient.invalidateQueries({ queryKey: queryKeys.admin.domainCheckSettings });
-    queryClient.invalidateQueries({ queryKey: queryKeys.admin.domainCheckRunsRoot });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.admin.domainCheckSettings });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.admin.domainCheckRunsRoot });
   };
-
-  const saveSettings = useSaveDomainCheckSettingsMutation({
-    onSuccess: (settings) => {
-      // 立即同步回写包含新 version 的巡检配置，避免连续保存时命中缓存旧版本导致 409。
-      queryClient.setQueryData(queryKeys.admin.domainCheckSettings, settings);
-      const nextForm = domainCheckSettingsFormFromSettings(settings);
-      settingsBaselineRef.current = formFingerprint(nextForm);
-      setSettingsForm(nextForm);
-      invalidateDnsQueries();
-      queryClient.invalidateQueries({ queryKey: queryKeys.admin.auditLogsRoot });
-      notifySuccess(text.admin.dnsCheck.saved, { origin: saveButtonRef.current });
-    },
-    onError: (error) => toast.error(error.message)
-  });
 
   const runCheck = useRunDomainCheckMutation({
     onSuccess: (result) => {
       invalidateDnsQueries();
-      queryClient.invalidateQueries({ queryKey: queryKeys.admin.domainHealthRoot });
-      queryClient.invalidateQueries({ queryKey: queryKeys.admin.stats });
-      notifySuccess(result.reused ? text.admin.dnsCheck.alreadyRunning : text.admin.dnsCheck.started, { origin: runButtonRef.current });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.admin.domainHealthRoot });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.admin.stats });
+      notifySuccess(
+        result.reused ? text.admin.dnsCheck.alreadyRunning : text.admin.dnsCheck.started,
+        { origin: runButtonRef.current }
+      );
     },
-    onError: (error) => toast.error(error.message)
+    onError: (error) => toast.error(error.message),
   });
 
-  const runRows = domainCheckRuns.data?.runs || domainCheckSettings.data?.recent_runs || [];
   const runsPage = domainCheckRuns.data;
+  const runRows = runsPage?.runs ?? runsPage?.items ?? [];
   const lastRun = domainCheckSettings.data?.last_run;
-  const hasRunningCheck = runRows.some((run) => run.status === 'running') || lastRun?.status === 'running';
-  const isRefreshing = domainCheckSettings.isFetching || domainCheckRuns.isFetching;
-  const hasSettingsChanges = isDirtyFromBaseline(settingsForm, settingsBaselineRef.current);
-  useDirtyNavigationGuard(hasSettingsChanges && !saveSettings.isPending, text.oauth.unsaved_desc);
+  const hasRunningCheck =
+    runRows.some((run) => run.status === 'running') || lastRun?.status === 'running';
 
-  const activeResolvers = useMemo(() => splitResolvers(settingsForm.resolvers), [settingsForm.resolvers]);
-  const timeoutSec = useMemo(() => {
-    const ms = Number.parseInt(settingsForm.timeout_ms, 10);
-    if (!Number.isFinite(ms) || ms <= 0) return '—';
-    return `${(ms / 1000).toFixed(ms % 1000 === 0 ? 0 : 1)}s`;
-  }, [settingsForm.timeout_ms]);
+  const columns = useMemo<DataTableColumn[]>(
+    () => [
+      { key: 'started-at', header: text.admin.dnsCheck.colTime, minWidth: '10.5rem', hideable: false, sortable: true },
+      { key: 'trigger', header: text.admin.dnsCheck.colTrigger, width: '6.5rem' },
+      { key: 'status', header: text.admin.dnsCheck.colStatus, align: 'center', width: '7rem' },
+      { key: 'progress', header: text.admin.dnsCheck.colProgress, align: 'center', width: '6rem', sortable: true },
+      { key: 'passed', header: text.admin.dnsCheck.colPassed, align: 'right', width: '5rem' },
+      { key: 'failed', header: text.admin.dnsCheck.colFailed, align: 'right', width: '5rem', sortable: true },
+      { key: 'duration', header: text.admin.dnsCheck.colDuration, align: 'right', width: '6rem', sortable: true },
+      { key: 'note', header: isZh ? '备注 / 中断提示' : 'Note', minWidth: '12rem' },
+    ],
+    [isZh, text]
+  );
 
-  const strategySummary = useMemo(() => {
-    const interval = settingsForm.interval_minutes || '—';
-    const failCount = settingsForm.failure_threshold || '—';
-    const recoverCount = settingsForm.recovery_threshold || '—';
-    const concurrency = settingsForm.max_concurrency || '—';
-    if (!settingsForm.enabled) {
-      return isZh
-        ? '当前已暂停定时自动巡检，仅在你点击右侧「立即检测」时手动检查域名 MX 解析。'
-        : 'Scheduled DNS checks are paused. Domains are checked only when you click "Run now".';
-    }
-    return isZh
-      ? `每 ${interval} 分钟自动巡检一次（超时 ${timeoutSec}、并发 ${concurrency}）；连续失败 ${failCount} 次标为异常，连续成功 ${recoverCount} 次自动恢复。`
-      : `Checks every ${interval} min (timeout ${timeoutSec}, concurrency ${concurrency}). Marks failed after ${failCount} consecutive failures and recovers after ${recoverCount} pass(es).`;
-  }, [isZh, settingsForm.enabled, settingsForm.failure_threshold, settingsForm.interval_minutes, settingsForm.max_concurrency, settingsForm.recovery_threshold, timeoutSec]);
+  const viewPrefs = useTableViewPreferences({
+    tableId: 'admin-domain-check-runs',
+    mode: 'admin',
+    userId: user?.id ?? null,
+    columns,
+    defaultDensity: 'compact',
+  });
 
-  const toggleResolverNode = (addr: string) => {
-    setSettingsForm((current) => {
-      const list = splitResolvers(current.resolvers);
-      const next = list.includes(addr) ? list.filter((item) => item !== addr) : [...list, addr];
-      return { ...current, resolvers: next.join('\n') };
-    });
-  };
+  const summary = runsPage?.summary;
+  const statsItems = useMemo<DataWorkbenchStatItem[]>(
+    () => [
+      { key: 'total', label: isZh ? '总计' : 'Total', value: summary?.total ?? null, tone: 'neutral' },
+      { key: 'running', label: isZh ? '巡检中' : 'Running', value: summary?.running ?? null, tone: 'warn' },
+      { key: 'success', label: isZh ? '成功' : 'Completed', value: summary?.success ?? null, tone: 'good' },
+      { key: 'failed', label: isZh ? '失败' : 'Failed', value: summary?.failed ?? null, tone: 'bad' },
+      { key: 'canceled', label: isZh ? '中断' : 'Interrupted', value: summary?.canceled ?? null, tone: 'warn' },
+    ],
+    [isZh, summary]
+  );
 
-  const resetFormToSaved = () => {
-    const settings = domainCheckSettings.data;
-    if (!settings) return;
-    const baseline = domainCheckSettingsFormFromSettings(settings);
-    settingsBaselineRef.current = formFingerprint(baseline);
-    setSettingsForm(baseline);
-  };
+  const hasActiveFilters =
+    dnsRunsUrlState.filters.status !== 'all' ||
+    dnsRunsUrlState.filters.trigger !== 'all' ||
+    Boolean(dnsRunsUrlState.timeRange);
 
-  const submitSettings = () => {
-    const payload = settingsPayload(settingsForm);
-    if (!payload) {
-      toast.error(text.admin.validation.invalidNumber);
-      return;
-    }
-    saveSettings.mutate({
-      ...payload,
-      expected_version: domainCheckSettings.data?.version ?? 1
-    });
+  const tableSortState = useMemo<DataTableSortState>(
+    () => ({
+      key: SORT_KEY_TO_COLUMN_KEY[sortKey],
+      direction: dnsRunsUrlState.direction,
+    }),
+    [dnsRunsUrlState.direction, sortKey]
+  );
+
+  const handleSortChange = (next: DataTableSortState) => {
+    const mapped = COLUMN_KEY_TO_SORT_KEY[next.key];
+    if (!mapped) return;
+    dnsRunsUrlState.setSort(mapped, next.direction, { resetPage: true });
   };
 
   return (
     <AdminPageFrame title={text.page['admin-dns']}>
-      {domainCheckSettings.isError && (
-        <div className="admin-risk admin-risk-warning" role="alert" style={{ marginBottom: '0.85rem' }}>
-          <ShieldAlert size={16} />
-          <span><small>{queryErrorMessage(domainCheckSettings.error, text.admin.dnsCheck.settingsError)}</small></span>
-          <button className="btn-ghost btn-sm" type="button" onClick={() => domainCheckSettings.refetch()} disabled={domainCheckSettings.isFetching}>
-            {text.common.retry}
-          </button>
-        </div>
-      )}
-
-      <div className="admin-dns-split" id="admin-dns-check">
-        {/* 左侧独立卡片：巡检策略设置（人话说明 + 预设 + 分组 + 专属保存） */}
-        <section className="panel admin-dns-card admin-dns-settings-card" aria-busy={domainCheckSettings.isLoading ? 'true' : undefined}>
-          <header className="admin-dns-card-head">
-            <div className="admin-dns-card-title-group">
-              <span className="admin-dns-card-icon" aria-hidden="true">
-                <SlidersHorizontal size={15} />
-              </span>
-              <div>
-                <h2>{isZh ? '巡检策略设置' : 'Check policy'}</h2>
-                <p>{isZh ? '配置巡检频率、容错阈值与解析节点' : 'Configure schedule, thresholds, and DNS resolvers'}</p>
-              </div>
-            </div>
-            <div className="admin-dns-head-actions">
-              {hasSettingsChanges ? (
-                <IconButton
-                  title={isZh ? '放弃未保存更改' : 'Discard changes'}
-                  ariaLabel={isZh ? '放弃未保存更改' : 'Discard changes'}
-                  onClick={resetFormToSaved}
-                  disabled={saveSettings.isPending}
-                >
-                  <RotateCcw size={14} />
-                </IconButton>
-              ) : null}
-              <Button
-                ref={saveButtonRef}
-                size="sm"
-                variant={hasSettingsChanges ? 'primary' : 'secondary'}
-                type="button"
-                onClick={submitSettings}
-                disabled={saveSettings.isPending || domainCheckSettings.isError || !hasSettingsChanges}
-                title={domainCheckSettings.isError ? text.admin.dnsCheck.settingsError : !hasSettingsChanges ? text.admin.dnsCheck.saved : undefined}
-                aria-label={text.admin.dnsCheck.save}
-                aria-busy={saveSettings.isPending ? 'true' : undefined}
-                leadingIcon={saveSettings.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-              >
-                {text.admin.dnsCheck.save}
-              </Button>
-            </div>
-          </header>
-
-          <div className="admin-dns-card-body">
-            {/* 实时人话策略摘要 + 快捷预设 */}
-            <div className="admin-dns-summary-box">
-              <p className="admin-dns-summary-text">{strategySummary}</p>
-              <div className="admin-dns-preset-row">
-                <span className="admin-dns-preset-label">{isZh ? '快捷预设：' : 'Presets:'}</span>
-                {DNS_PRESETS.map((preset) => (
-                  <button
-                    key={preset.key}
-                    type="button"
-                    className="admin-dns-preset-chip"
-                    disabled={saveSettings.isPending}
-                    onClick={() => setSettingsForm((current) => ({ ...current, ...preset.values }))}
-                  >
-                    {isZh ? preset.labelZh : preset.labelEn}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* 分节 1：基础开关 */}
-            <div className="admin-dns-toggle-strip">
-              <div className="admin-dns-toggle-item">
-                <div className="admin-dns-toggle-copy">
-                  <strong>{isZh ? '开启定时自动巡检' : text.admin.dnsCheck.enabled}</strong>
-                  <span>{isZh ? '按下方间隔自动扫描全站域名 MX 解析记录' : text.admin.dnsCheck.enabledDesc}</span>
-                </div>
-                <Switch
-                  size="sm"
-                  checked={settingsForm.enabled}
-                  onCheckedChange={(checked) => setSettingsForm((current) => ({ ...current, enabled: checked }))}
-                  aria-label={text.admin.dnsCheck.enabled}
-                />
-              </div>
-              <div className="admin-dns-toggle-item">
-                <div className="admin-dns-toggle-copy">
-                  <strong>{isZh ? '一并检测停用域名' : text.admin.dnsCheck.checkInactive}</strong>
-                  <span>{isZh ? '开启后已停用或暂不可用的域名也会纳入巡检' : text.admin.dnsCheck.checkInactiveDesc}</span>
-                </div>
-                <Switch
-                  size="sm"
-                  checked={settingsForm.check_inactive}
-                  onCheckedChange={(checked) => setSettingsForm((current) => ({ ...current, check_inactive: checked }))}
-                  aria-label={text.admin.dnsCheck.checkInactive}
-                />
-              </div>
-            </div>
-
-            {/* 分节 2：频率与容错阈值 */}
-            <div className="admin-dns-subsection">
-              <div className="admin-dns-subsection-head">
-                <h3>{isZh ? '频率与容错阈值' : 'Schedule & thresholds'}</h3>
-              </div>
-              <div className="admin-dns-fields-grid">
-                <label className="dns-form-field">
-                  <span className="dns-field-label">
-                    {isZh ? '巡检间隔' : text.admin.dnsCheck.interval}
-                    <span className="dns-field-unit">{isZh ? '分钟' : 'min'}</span>
-                  </span>
-                  <input
-                    className="input"
-                    type="number"
-                    min="1"
-                    value={settingsForm.interval_minutes}
-                    onChange={(event) => setSettingsForm((current) => ({ ...current, interval_minutes: event.target.value }))}
-                  />
-                  <span className="dns-field-hint">{isZh ? '每隔多久自动跑一轮' : 'Interval between automatic runs'}</span>
-                </label>
-
-                <label className="dns-form-field">
-                  <span className="dns-field-label">
-                    {isZh ? '单次超时' : text.admin.dnsCheck.timeout}
-                    <span className="dns-field-unit">ms ≈ {timeoutSec}</span>
-                  </span>
-                  <input
-                    className="input"
-                    type="number"
-                    min="500"
-                    step="500"
-                    value={settingsForm.timeout_ms}
-                    onChange={(event) => setSettingsForm((current) => ({ ...current, timeout_ms: event.target.value }))}
-                  />
-                  <span className="dns-field-hint">{isZh ? '单个域名最长等待时间' : 'Max wait per domain lookup'}</span>
-                </label>
-
-                <label className="dns-form-field">
-                  <span className="dns-field-label">
-                    {isZh ? '连续失败判定异常' : text.admin.dnsCheck.failureThreshold}
-                    <span className="dns-field-unit">{isZh ? '次' : 'runs'}</span>
-                  </span>
-                  <input
-                    className="input"
-                    type="number"
-                    min="1"
-                    value={settingsForm.failure_threshold}
-                    onChange={(event) => setSettingsForm((current) => ({ ...current, failure_threshold: event.target.value }))}
-                  />
-                  <span className="dns-field-hint">{isZh ? '防偶发网络抖动误报' : 'Avoid false alerts on brief blips'}</span>
-                </label>
-
-                <label className="dns-form-field">
-                  <span className="dns-field-label">
-                    {isZh ? '连续成功自动恢复' : text.admin.dnsCheck.recoveryThreshold}
-                    <span className="dns-field-unit">{isZh ? '次' : 'runs'}</span>
-                  </span>
-                  <input
-                    className="input"
-                    type="number"
-                    min="1"
-                    value={settingsForm.recovery_threshold}
-                    onChange={(event) => setSettingsForm((current) => ({ ...current, recovery_threshold: event.target.value }))}
-                  />
-                  <span className="dns-field-hint">{isZh ? '解析修复后几次通过恢复' : 'Consecutive passes to recover'}</span>
-                </label>
-
-                <label className="dns-form-field admin-dns-field-wide">
-                  <span className="dns-field-label">
-                    {isZh ? '并发检测数' : text.admin.dnsCheck.concurrency}
-                    <span className="dns-field-unit">{isZh ? '个域名同时查' : 'parallel'}</span>
-                  </span>
-                  <input
-                    className="input"
-                    type="number"
-                    min="1"
-                    value={settingsForm.max_concurrency}
-                    onChange={(event) => setSettingsForm((current) => ({ ...current, max_concurrency: event.target.value }))}
-                  />
-                  <span className="dns-field-hint">{isZh ? '域名较多时适当调大可加快巡检，建议 5–20' : 'Increase for large fleets (5–20 recommended)'}</span>
-                </label>
-              </div>
-            </div>
-
-            {/* 分节 3：DNS 解析节点 */}
-            <div className="admin-dns-subsection">
-              <div className="admin-dns-subsection-head">
-                <h3 className="inline-flex items-center gap-1.5">
-                  <Server size={13} aria-hidden="true" />
-                  <span>{isZh ? 'DNS 解析服务器' : text.admin.dnsCheck.resolvers}</span>
-                </h3>
-                <span className="admin-dns-subsection-meta">
-                  {isZh ? `已填 ${activeResolvers.length} 个` : `${activeResolvers.length} configured`}
-                </span>
-              </div>
-              <div className="admin-dns-node-chips" role="group" aria-label={isZh ? '常用公共 DNS 快捷填入' : 'Common public DNS presets'}>
-                {PUBLIC_DNS_NODES.map((node) => {
-                  const selected = activeResolvers.includes(node.addr);
-                  return (
-                    <button
-                      key={node.addr}
-                      type="button"
-                      className={`admin-dns-node-chip ${selected ? 'is-selected' : ''}`}
-                      disabled={saveSettings.isPending}
-                      onClick={() => toggleResolverNode(node.addr)}
-                    >
-                      {selected ? <Check size={12} aria-hidden="true" /> : null}
-                      <span>{node.label}</span>
-                      <code>{node.addr.replace(':53', '')}</code>
-                    </button>
-                  );
-                })}
-              </div>
-              <textarea
-                className="input-textarea font-mono text-xs"
-                rows={3}
-                aria-label={isZh ? 'DNS 解析服务器列表' : text.admin.dnsCheck.resolvers}
-                placeholder={'1.1.1.1:53\n8.8.8.8:53'}
-                value={settingsForm.resolvers}
-                onChange={(event) => setSettingsForm((current) => ({ ...current, resolvers: event.target.value }))}
-              />
-              <span className="dns-field-hint">
-                {isZh ? '每行一个「IP:端口」（如 1.1.1.1:53）；留空则自动使用服务器系统默认 DNS。' : 'One IP:port per line (e.g. 1.1.1.1:53). Leave empty to use system DNS.'}
-              </span>
-            </div>
-          </div>
-        </section>
-
-        {/* 右侧独立卡片：巡检执行记录（状态胶囊 + 立即检测 + 刷新 + 记录表） */}
-        <section className="panel admin-dns-card admin-dns-runs-card">
-          <header className="admin-dns-card-head">
-            <div className="admin-dns-card-title-group">
-              <span className="admin-dns-card-icon is-runs" aria-hidden="true">
-                <Activity size={15} />
-              </span>
-              <div>
-                <h2>{isZh ? '巡检执行记录' : text.admin.dnsCheck.title}</h2>
-                <div className="external-stat-pills admin-dns-run-pills">
-                  {lastRun ? (
-                    <span className="external-stat-pill">
-                      <span
-                        className={`external-stat-bar ${lastRun.status === 'failed' ? 'is-bad' : lastRun.status === 'running' ? 'is-warn' : 'is-good'}`}
-                        aria-hidden="true"
-                      />
-                      <span>{domainCheckStatusLabel(lastRun.status)}</span>
-                      <strong className="external-stat-value">{lastRun.checked}/{lastRun.total}</strong>
-                    </span>
-                  ) : (
-                    <span className="external-stat-pill">
-                      <span className="external-stat-bar is-neutral" aria-hidden="true" />
-                      <span>{text.admin.dnsCheck.noRunsYet}</span>
-                    </span>
-                  )}
-                  {domainCheckSettings.data?.next_run_at ? (
-                    <span className="external-stat-pill">
-                      <Clock3 size={12} aria-hidden="true" />
-                      <span>{text.admin.dnsCheck.nextRun}</span>
-                      <strong className="external-stat-value">{relativeTime(domainCheckSettings.data.next_run_at)}</strong>
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-            </div>
-
-            <div className="admin-dns-head-actions">
-              <Button
-                ref={runButtonRef}
-                size="sm"
-                variant="primary"
-                type="button"
-                onClick={() => runCheck.mutate()}
-                disabled={runCheck.isPending || hasRunningCheck}
-                aria-label={text.admin.dnsCheck.run}
-                aria-busy={runCheck.isPending ? 'true' : undefined}
-                leadingIcon={runCheck.isPending ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-              >
-                {text.admin.dnsCheck.run}
-              </Button>
-              <IconButton
-                title={text.admin.refresh}
-                onClick={invalidateDnsQueries}
-                disabled={isRefreshing}
-                className={isRefreshing ? 'is-pending' : ''}
-              >
-                <RefreshCw size={15} />
-              </IconButton>
-            </div>
-          </header>
-
-          <div className="admin-dns-runs-body">
-            <SearchScopeNotice
-              missingSearchKeyword={dnsRunsUrlState.missingSearchKeyword}
-              queryScopeDegraded={dnsRunsUrlState.queryScopeDegraded}
-              onConfirmBroadenedScope={dnsRunsUrlState.confirmBroadenedScope}
+      <div className="admin-ledger-stack" id="admin-dns-check">
+        <DataWorkbenchToolbar
+          ariaLabel={text.admin.dnsCheck.title}
+          scopeNotice={{
+            missingSearchKeyword: dnsRunsUrlState.missingSearchKeyword,
+            queryScopeDegraded: dnsRunsUrlState.queryScopeDegraded,
+            onConfirmBroadenedScope: dnsRunsUrlState.confirmBroadenedScope,
+          }}
+          timeRange={
+            <DateTimeRangePicker
+              value={dnsRunsUrlState.timeRange}
+              onChange={(range) => dnsRunsUrlState.setTimeRange(range)}
+              ariaLabel={isZh ? '按巡检开始时间筛选' : 'Filter by started time'}
             />
-            <DataTable
-              ariaLabel={text.admin.dnsCheck.title}
-              density="compact"
-              emptyLabel={text.admin.dnsCheck.empty}
-              emptyTone="neutral"
-              emptyIcon={<Activity size={18} strokeWidth={1.65} />}
-              emptyDescription={
-                isZh
+          }
+          filters={
+            <>
+              <SelectDropdown
+                size="sm"
+                className={`console-toolbar-select${dnsRunsUrlState.filters.status !== 'all' ? ' is-active' : ''}`}
+                value={dnsRunsUrlState.filters.status}
+                ariaLabel={text.admin.dnsCheck.colStatus}
+                onChange={(value) => dnsRunsUrlState.setFilter('status', value as RunStatusFilter)}
+                options={[
+                  { value: 'all', label: isZh ? '全部状态' : 'All statuses' },
+                  { value: 'running', label: domainCheckStatusLabel('running') },
+                  { value: 'success', label: domainCheckStatusLabel('success') },
+                  { value: 'failed', label: domainCheckStatusLabel('failed') },
+                  { value: 'canceled', label: domainCheckStatusLabel('canceled') },
+                ]}
+              />
+              <SelectDropdown
+                size="sm"
+                className={`console-toolbar-select${dnsRunsUrlState.filters.trigger !== 'all' ? ' is-active' : ''}`}
+                value={dnsRunsUrlState.filters.trigger}
+                ariaLabel={text.admin.dnsCheck.colTrigger}
+                onChange={(value) => dnsRunsUrlState.setFilter('trigger', value as RunTriggerFilter)}
+                options={[
+                  { value: 'all', label: isZh ? '全部触发方式' : 'All triggers' },
+                  { value: 'manual', label: domainCheckTriggerLabel('manual') },
+                  { value: 'schedule', label: domainCheckTriggerLabel('schedule') },
+                ]}
+              />
+            </>
+          }
+          hasActiveFilters={hasActiveFilters}
+          onReset={() => dnsRunsUrlState.resetAll()}
+          actions={
+            <Button
+              size="sm"
+              variant="secondary"
+              type="button"
+              leadingIcon={<SlidersHorizontal size={14} aria-hidden="true" />}
+              onClick={() => navigatePath('/admin/domains/inspections/settings')}
+            >
+              {isZh ? '巡检配置' : 'Check settings'}
+            </Button>
+          }
+          primaryAction={
+            <Button
+              ref={runButtonRef}
+              size="sm"
+              variant="primary"
+              type="button"
+              onClick={() => runCheck.mutate()}
+              disabled={runCheck.isPending || hasRunningCheck}
+              aria-label={text.admin.dnsCheck.run}
+              aria-busy={runCheck.isPending ? 'true' : undefined}
+              leadingIcon={
+                runCheck.isPending ? (
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Play size={14} aria-hidden="true" />
+                )
+              }
+            >
+              {hasRunningCheck ? (isZh ? '巡检运行中' : 'Check running') : text.admin.dnsCheck.run}
+            </Button>
+          }
+          stats={statsItems}
+          statsAriaLabel={isZh ? '巡检执行统计' : 'Inspection run summary'}
+          statsUnavailable={domainCheckRuns.isError}
+          statsExtra={
+            domainCheckSettings.data?.next_run_at ? (
+              <span className="dwb-stat-pill">
+                <Clock3 size={12} aria-hidden="true" />
+                <span>{text.admin.dnsCheck.nextRun}</span>
+                <strong className="dwb-stat-value">
+                  {relativeTime(domainCheckSettings.data.next_run_at)}
+                </strong>
+              </span>
+            ) : null
+          }
+          refreshing={domainCheckRuns.isFetching && !domainCheckRuns.isLoading}
+          viewOptions={
+            <DataTableViewOptions
+              size="sm"
+              columns={columns}
+              hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+              onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
+              columnOrder={viewPrefs.columnOrder}
+              onMoveColumn={viewPrefs.moveColumn}
+              columnWidths={viewPrefs.columnWidths}
+              onColumnWidthChange={viewPrefs.setColumnWidth}
+              density={viewPrefs.density}
+              onDensityChange={viewPrefs.setDensity}
+              isCustomized={viewPrefs.isCustomized}
+              onResetView={viewPrefs.resetView}
+              label={text.common.view}
+              menuLabel={text.common.toggleColumns}
+              resetLabel={text.common.reset}
+              emptyLabel={text.common.noToggleColumns}
+            />
+          }
+          onRefresh={invalidateDnsQueries}
+          refreshDisabled={domainCheckRuns.isFetching}
+          refreshLabel={text.admin.refresh}
+        />
+
+        <div className="console-list-table-box">
+          <DataTable
+            ariaLabel={text.admin.dnsCheck.title}
+            density={viewPrefs.density}
+            emptyLabel={
+              hasActiveFilters
+                ? isZh
+                  ? '当前条件下没有匹配的巡检记录'
+                  : 'No matching inspection runs'
+                : text.admin.dnsCheck.empty
+            }
+            emptyTone="neutral"
+            emptyIcon={
+              hasActiveFilters ? (
+                <SearchX size={18} strokeWidth={1.65} />
+              ) : (
+                <Activity size={18} strokeWidth={1.65} />
+              )
+            }
+            emptyDescription={
+              hasActiveFilters
+                ? isZh
+                  ? '可调整时间或状态筛选条件后重试。'
+                  : 'Adjust time or status filters and try again.'
+                : isZh
                   ? '点击右上角「立即检测」或等待定时巡检即可生成记录。'
                   : 'Click "Run now" above or wait for the scheduled check to generate records.'
-              }
-              loading={domainCheckRuns.isLoading}
-              loadingLabel={text.common.loading}
-              error={domainCheckRuns.isError}
-              errorLabel={queryErrorMessage(domainCheckRuns.error, text.admin.dnsCheck.empty)}
-              retryLabel={text.common.retry}
-              onRetry={() => domainCheckRuns.refetch()}
-              retryPending={domainCheckRuns.isFetching}
-              columns={[
-                { key: 'started-at', header: text.admin.dnsCheck.colTime, minWidth: '9.5rem' },
-                { key: 'trigger', header: text.admin.dnsCheck.colTrigger, width: '6.5rem' },
-                { key: 'status', header: text.admin.dnsCheck.colStatus, align: 'center', width: '6.5rem' },
-                { key: 'progress', header: text.admin.dnsCheck.colProgress, align: 'center', width: '6rem' },
-                { key: 'passed', header: text.admin.dnsCheck.colPassed, align: 'right', width: '5rem' },
-                { key: 'failed', header: text.admin.dnsCheck.colFailed, align: 'right', width: '5rem' },
-                { key: 'duration', header: text.admin.dnsCheck.colDuration, align: 'right', width: '5.5rem' }
-              ]}
-              rows={runRows.map((run) => ({
+            }
+            emptyAction={
+              hasActiveFilters ? (
+                <button
+                  className="btn-ghost"
+                  type="button"
+                  onClick={() => dnsRunsUrlState.resetAll()}
+                >
+                  {workbenchCopy.resetAll}
+                </button>
+              ) : undefined
+            }
+            loading={domainCheckRuns.isLoading}
+            refreshing={domainCheckRuns.isFetching && !domainCheckRuns.isLoading}
+            loadingLabel={text.common.loading}
+            error={domainCheckRuns.isError}
+            errorLabel={queryErrorMessage(domainCheckRuns.error, text.admin.dnsCheck.empty)}
+            retryLabel={text.common.retry}
+            onRetry={() => void domainCheckRuns.refetch()}
+            retryPending={domainCheckRuns.isFetching}
+            columns={columns}
+            hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+            onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
+            columnOrder={viewPrefs.columnOrder}
+            columnWidths={viewPrefs.columnWidths}
+            sortState={tableSortState}
+            onSortChange={handleSortChange}
+            hiddenLabel={text.common.noColumnsSelected}
+            showAllColumnsLabel={text.common.showAllColumns}
+            rows={runRows.map((run) => {
+              const interrupted =
+                run.error_message === 'domain check interrupted by service restart';
+              const note = interrupted
+                ? isZh
+                  ? '服务重启中断，仅保留已落库结果'
+                  : 'Interrupted by service restart; partial results saved'
+                : run.error_message || '—';
+              return {
                 key: run.id,
                 cells: [
                   <button
+                    key="detail"
                     className="inline-flex items-center gap-1.5 rounded-md border border-[color-mix(in_srgb,var(--accent)_28%,var(--border))] bg-[color-mix(in_srgb,var(--accent)_7%,var(--panel))] px-2 py-1 text-xs font-medium text-[var(--foreground)] transition-colors hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_13%,var(--panel))]"
                     type="button"
                     aria-label={`${isZh ? '查看巡检详情' : 'View check details'} #${run.id}`}
                     onClick={() => setDetailRunId(run.id)}
                   >
-                    <span className="tabular-nums text-[var(--muted)]">{relativeTime(run.started_at)}</span>
+                    <span className="tabular-nums text-[var(--muted)]">
+                      {relativeTime(run.started_at)}
+                    </span>
                     <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--accent)]">
                       {isZh ? '详情' : 'Details'}
                       <ChevronRight size={13} aria-hidden="true" />
                     </span>
                   </button>,
                   domainCheckTriggerLabel(run.trigger),
-                  <SeverityPill severity={run.status === 'failed' ? 'critical' : run.status === 'running' ? 'warning' : 'ok'}>{domainCheckStatusLabel(run.status)}</SeverityPill>,
-                  <span className="tabular-nums">{run.checked}/{run.total}</span>,
-                  <span className="tabular-nums">{run.passed}</span>,
-                  <span className="tabular-nums">{run.failed}</span>,
-                  <span className="tabular-nums">{domainCheckDuration(run)}</span>
-                ]
-              }))}
-            />
-            <div className="admin-dns-runs-pager">
-              <PaginationControls
-                page={runsPage?.page || dnsRunsUrlState.page}
-                totalPages={runsPage?.total_pages || 1}
-                totalItems={runsPage?.total}
-                onPageChange={dnsRunsUrlState.setPage}
-                rowsPerPage={dnsRunsUrlState.pageSize}
-                rowsPerPageOptions={[10, 20, 50]}
-                onRowsPerPageChange={dnsRunsUrlState.setPageSize}
-                rowsPerPageLabel={text.common.rowsPerPage}
-              />
-            </div>
-          </div>
-        </section>
+                  <SeverityPill
+                    key="status"
+                    severity={
+                      run.status === 'failed'
+                        ? 'critical'
+                        : run.status === 'running' || run.status === 'canceled'
+                          ? 'warning'
+                          : 'ok'
+                    }
+                  >
+                    {domainCheckStatusLabel(run.status)}
+                  </SeverityPill>,
+                  <span key="progress" className="tabular-nums">
+                    {run.checked}/{run.total}
+                  </span>,
+                  <span key="passed" className="tabular-nums">
+                    {run.passed}
+                  </span>,
+                  <span key="failed" className="tabular-nums">
+                    {run.failed}
+                  </span>,
+                  <span key="duration" className="tabular-nums">
+                    {domainCheckDuration(run)}
+                  </span>,
+                  <span key="note" className="text-xs text-[var(--muted)]">
+                    {note}
+                  </span>,
+                ],
+              };
+            })}
+          />
+        </div>
+
+        <div className="console-list-pager-bar">
+          <PaginationControls
+            page={runsPage?.page || dnsRunsUrlState.page}
+            totalPages={runsPage?.total_pages || 1}
+            totalItems={runsPage?.total}
+            onPageChange={dnsRunsUrlState.setPage}
+            rowsPerPage={dnsRunsUrlState.pageSize}
+            rowsPerPageOptions={[...STANDARD_PAGE_SIZE_OPTIONS]}
+            onRowsPerPageChange={dnsRunsUrlState.setPageSize}
+            rowsPerPageLabel={text.common.rowsPerPage}
+          />
+        </div>
       </div>
-      {detailRunId !== null && (
-        <DomainCheckRunDialog key={detailRunId} runId={detailRunId} onClose={() => setDetailRunId(null)} />
-      )}
+
+      {detailRunId !== null ? (
+        <DomainCheckRunDialog
+          key={detailRunId}
+          runId={detailRunId}
+          onClose={() => setDetailRunId(null)}
+        />
+      ) : null}
     </AdminPageFrame>
   );
-}
-
-function domainCheckSettingsFormFromSettings(settings: DomainCheckSettings): DomainCheckSettingsForm {
-  return {
-    enabled: settings.enabled,
-    interval_minutes: String(settings.interval_minutes),
-    timeout_ms: String(settings.timeout_ms),
-    max_concurrency: String(settings.max_concurrency),
-    resolvers: (settings.resolvers || []).join('\n'),
-    check_inactive: settings.check_inactive,
-    failure_threshold: String(settings.failure_threshold),
-    recovery_threshold: String(settings.recovery_threshold)
-  };
-}
-
-function settingsPayload(form: DomainCheckSettingsForm): Omit<DomainCheckSettingsPayload, 'expected_version'> | null {
-  const keys = ['interval_minutes', 'timeout_ms', 'max_concurrency', 'failure_threshold', 'recovery_threshold'] as const;
-  const allValid = keys.every((key) => {
-    const parsed = Number.parseInt(form[key], 10);
-    return Number.isFinite(parsed) && parsed > 0;
-  });
-  if (!allValid) return null;
-  return {
-    enabled: form.enabled,
-    interval_minutes: toPositiveInt(form.interval_minutes, 30),
-    timeout_ms: toPositiveInt(form.timeout_ms, 3500),
-    max_concurrency: toPositiveInt(form.max_concurrency, 5),
-    resolvers: splitResolvers(form.resolvers),
-    check_inactive: form.check_inactive,
-    failure_threshold: toPositiveInt(form.failure_threshold, 2),
-    recovery_threshold: toPositiveInt(form.recovery_threshold, 1)
-  };
 }

@@ -84,6 +84,18 @@ func TestAdminMustTestEmailBeforeEnablingEmailRegistration(t *testing.T) {
 	}, nil)
 	headers := sessionHeaders(login)
 	settingsPayload := map[string]any{
+		"expected_version":           1,
+		"registration_open":          true,
+		"email_registration_enabled": true,
+		"email_verification_mode":    models.EmailVerificationModeSMTP,
+		"smtp_host":                  "smtp.example.com",
+		"smtp_port":                  587,
+		"smtp_security":              models.SMTPSecuritySTARTTLS,
+		"smtp_username":              "mailer",
+		"smtp_password":              "secret",
+		"smtp_from_email":            "no-reply@example.com",
+	}
+	testSettingsDraft := map[string]any{
 		"registration_open":          true,
 		"email_registration_enabled": true,
 		"email_verification_mode":    models.EmailVerificationModeSMTP,
@@ -95,13 +107,13 @@ func TestAdminMustTestEmailBeforeEnablingEmailRegistration(t *testing.T) {
 		"smtp_from_email":            "no-reply@example.com",
 	}
 
-	blocked := perform(router, http.MethodPatch, "/api/admin/login-settings", settingsPayload, headers)
+	blocked := perform(router, http.MethodPatch, "/api/admin/registration-settings", settingsPayload, headers)
 	if blocked.Code != http.StatusBadRequest {
 		t.Fatalf("patch without test = %d, want %d: %s", blocked.Code, http.StatusBadRequest, blocked.Body.String())
 	}
-	tested := perform(router, http.MethodPost, "/api/admin/login-settings/test-email", map[string]any{
+	tested := perform(router, http.MethodPost, "/api/admin/registration-settings/test-email", map[string]any{
 		"recipient": "owner@example.com",
-		"settings":  settingsPayload,
+		"settings":  testSettingsDraft,
 	}, headers)
 	if tested.Code != http.StatusOK {
 		t.Fatalf("test email = %d, want %d: %s", tested.Code, http.StatusOK, tested.Body.String())
@@ -109,7 +121,7 @@ func TestAdminMustTestEmailBeforeEnablingEmailRegistration(t *testing.T) {
 	if len(sender.settings) != 1 || sender.settings[0].Mode != models.EmailVerificationModeSMTP || sender.settings[0].SMTPHost != "smtp.example.com" {
 		t.Fatalf("test email did not use draft SMTP settings: %+v", sender.settings)
 	}
-	saved := perform(router, http.MethodPatch, "/api/admin/login-settings", settingsPayload, headers)
+	saved := perform(router, http.MethodPatch, "/api/admin/registration-settings", settingsPayload, headers)
 	if saved.Code != http.StatusOK {
 		t.Fatalf("patch after test = %d, want %d: %s", saved.Code, http.StatusOK, saved.Body.String())
 	}
@@ -1163,10 +1175,7 @@ func TestAdminLoginSettingsSealsSecretsAtRestAndDecryptsOnUse(t *testing.T) {
 	}
 	headers := sessionHeaders(login)
 
-	settingsPayload := map[string]any{
-		"turnstile_enabled":          true,
-		"turnstile_site_key":         "ts-site-key",
-		"turnstile_secret_key":       "ts-secret-plain-value",
+	registrationDraft := map[string]any{
 		"registration_open":          true,
 		"email_registration_enabled": true,
 		"email_verification_mode":    models.EmailVerificationModeSMTP,
@@ -1177,21 +1186,47 @@ func TestAdminLoginSettingsSealsSecretsAtRestAndDecryptsOnUse(t *testing.T) {
 		"smtp_password":              "smtp-pass-plain-value",
 		"smtp_from_email":            "no-reply@example.com",
 	}
+	registrationPatch := map[string]any{
+		"expected_version":           1,
+		"registration_open":          true,
+		"email_registration_enabled": true,
+		"email_verification_mode":    models.EmailVerificationModeSMTP,
+		"smtp_host":                  "smtp.example.com",
+		"smtp_port":                  587,
+		"smtp_security":              models.SMTPSecuritySTARTTLS,
+		"smtp_username":              "mailer",
+		"smtp_password":              "smtp-pass-plain-value",
+		"smtp_from_email":            "no-reply@example.com",
+	}
+	securityPatch := map[string]any{
+		"expected_version":     1,
+		"turnstile_enabled":    true,
+		"turnstile_site_key":   "ts-site-key",
+		"turnstile_secret_key": "ts-secret-plain-value",
+	}
 
-	tested := perform(router, http.MethodPost, "/api/admin/login-settings/test-email", map[string]any{
+	tested := perform(router, http.MethodPost, "/api/admin/registration-settings/test-email", map[string]any{
 		"recipient": "owner@example.com",
-		"settings":  settingsPayload,
+		"settings":  registrationDraft,
 	}, headers)
 	if tested.Code != http.StatusOK {
 		t.Fatalf("test email = %d %s", tested.Code, tested.Body.String())
 	}
 
-	saved := perform(router, http.MethodPatch, "/api/admin/login-settings", settingsPayload, headers)
-	if saved.Code != http.StatusOK {
-		t.Fatalf("patch login settings = %d %s", saved.Code, saved.Body.String())
+	savedReg := perform(router, http.MethodPatch, "/api/admin/registration-settings", registrationPatch, headers)
+	if savedReg.Code != http.StatusOK {
+		t.Fatalf("patch registration settings = %d %s", savedReg.Code, savedReg.Body.String())
 	}
-	if strings.Contains(saved.Body.String(), "ts-secret-plain-value") || strings.Contains(saved.Body.String(), "smtp-pass-plain-value") {
-		t.Fatalf("patch response leaked plaintext secrets: %s", saved.Body.String())
+	if strings.Contains(savedReg.Body.String(), "smtp-pass-plain-value") {
+		t.Fatalf("registration patch response leaked plaintext secret: %s", savedReg.Body.String())
+	}
+
+	savedSec := perform(router, http.MethodPatch, "/api/admin/login-security", securityPatch, headers)
+	if savedSec.Code != http.StatusOK {
+		t.Fatalf("patch login security = %d %s", savedSec.Code, savedSec.Body.String())
+	}
+	if strings.Contains(savedSec.Body.String(), "ts-secret-plain-value") {
+		t.Fatalf("security patch response leaked plaintext secret: %s", savedSec.Body.String())
 	}
 
 	// 数据库必须存 AES-GCM v1: 密文，而非明文。
@@ -1207,9 +1242,9 @@ func TestAdminLoginSettingsSealsSecretsAtRestAndDecryptsOnUse(t *testing.T) {
 	}
 
 	// 读取管理端与公开端登录设置时，email_delivery_ready 必须因明文指纹一致仍为 true。
-	adminGet := perform(router, http.MethodGet, "/api/admin/login-settings", nil, headers)
+	adminGet := perform(router, http.MethodGet, "/api/admin/registration-settings", nil, headers)
 	if adminGet.Code != http.StatusOK || !strings.Contains(adminGet.Body.String(), `"email_delivery_ready":true`) {
-		t.Fatalf("admin get login settings = %d %s", adminGet.Code, adminGet.Body.String())
+		t.Fatalf("admin get registration settings = %d %s", adminGet.Code, adminGet.Body.String())
 	}
 	publicGet := perform(router, http.MethodGet, "/api/auth/login-settings", nil, nil)
 	if publicGet.Code != http.StatusOK || !strings.Contains(publicGet.Body.String(), `"email_delivery_ready":true`) {
@@ -1217,7 +1252,7 @@ func TestAdminLoginSettingsSealsSecretsAtRestAndDecryptsOnUse(t *testing.T) {
 	}
 
 	// 使用掩码 "***" 再次触发测试邮件时，应解封密文并向 SMTP 发送真实明文密码。
-	retest := perform(router, http.MethodPost, "/api/admin/login-settings/test-email", map[string]any{
+	retest := perform(router, http.MethodPost, "/api/admin/registration-settings/test-email", map[string]any{
 		"recipient": "owner@example.com",
 		"settings": map[string]any{
 			"smtp_password": "***",

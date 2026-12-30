@@ -41,7 +41,26 @@ export const LazyApiKeysFeature = lazy(() => import('../features/api-keys').then
 export const LazyWebhooksFeature = lazy(() => import('../features/webhooks').then((m) => ({ default: m.WebhooksFeature })));
 export const LazyAPIDocsPage = lazy(() => import('../pages/APIDocsPage').then((m) => ({ default: m.APIDocsPage })));
 export const LazyUsersPage = lazy(() => import('../pages/UsersPage').then((m) => ({ default: m.UsersPage })));
-export const LazyLoginSettingsPage = lazy(() => import('../pages/LoginSettingsPage').then((m) => ({ default: m.LoginSettingsPage })));
+export const LazyAdminRegistrationSettingsPage = lazy(() =>
+  import('../features/admin/pages/AdminRegistrationSettingsPage').then((m) => ({
+    default: m.AdminRegistrationSettingsPage,
+  }))
+);
+export const LazyAdminOAuthSettingsPage = lazy(() =>
+  import('../features/admin/pages/AdminOAuthSettingsPage').then((m) => ({
+    default: m.AdminOAuthSettingsPage,
+  }))
+);
+export const LazyAdminLoginSecurityPage = lazy(() =>
+  import('../features/admin/pages/AdminLoginSecurityPage').then((m) => ({
+    default: m.AdminLoginSecurityPage,
+  }))
+);
+export const LazyAdminGlobalPoliciesPage = lazy(() =>
+  import('../features/admin/pages/AdminGlobalPoliciesPage').then((m) => ({
+    default: m.AdminGlobalPoliciesPage,
+  }))
+);
 export const LazyAnnouncementsPage = lazy(() => import('../pages/AnnouncementsPage').then((m) => ({ default: m.AnnouncementsPage })));
 export const LazyExtractorRulesPage = lazy(() => import('../pages/ExtractorRulesPage').then((m) => ({ default: m.ExtractorRulesPage })));
 export const LazyAdvancedMailboxesPage = lazy(() => import('../pages/AdvancedMailboxesPage').then((m) => ({ default: m.AdvancedMailboxesPage })));
@@ -51,9 +70,19 @@ export const LazyRedeemPage = lazy(() => import('../pages/RedeemPage').then((m) 
 export const LazyPricingPage = lazy(() => import('../pages/PricingPage').then((m) => ({ default: m.PricingPage })));
 export const LazyBillingPage = lazy(() => import('../pages/BillingPage').then((m) => ({ default: m.BillingPage })));
 export const LazyDNSProvidersPage = lazy(() => import('../pages/DNSProvidersPage').then((m) => ({ default: m.DNSProvidersPage })));
+export const LazyAdminDomainCheckSettingsPage = lazy(() =>
+  import('../features/admin/pages/AdminDomainCheckSettingsPage').then((m) => ({
+    default: m.AdminDomainCheckSettingsPage,
+  }))
+);
 export const LazyAdminDomainRewardsPage = lazy(() =>
   import('../features/admin/pages/AdminDomainRewardsPage').then((m) => ({
     default: m.AdminDomainRewardsPage,
+  }))
+);
+export const LazyAdminDomainRewardsSettingsPage = lazy(() =>
+  import('../features/admin/pages/AdminDomainRewardsSettingsPage').then((m) => ({
+    default: m.AdminDomainRewardsSettingsPage,
   }))
 );
 
@@ -186,7 +215,7 @@ export function DnsProviderAccountLeaf({ accountId }: { accountId: string }) {
   return (
     <div data-dns-account-id={accountId}>
       <ConsoleRouteSuspense>
-        <LazyDNSProvidersPage initialAccountId={numericAccountId} />
+        <LazyDNSProvidersPage viewMode="account" initialAccountId={numericAccountId} />
       </ConsoleRouteSuspense>
     </div>
   );
@@ -212,7 +241,11 @@ export function DnsProviderZoneRecordsLeaf({
   return (
     <div data-dns-account-id={accountId} data-dns-zone-ref={zoneRef}>
       <ConsoleRouteSuspense>
-        <LazyDNSProvidersPage initialAccountId={numericAccountId} initialZoneRef={zoneRef} />
+        <LazyDNSProvidersPage
+          viewMode="zone-records"
+          initialAccountId={numericAccountId}
+          initialZoneRef={zoneRef}
+        />
       </ConsoleRouteSuspense>
     </div>
   );

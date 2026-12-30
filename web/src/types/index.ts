@@ -139,12 +139,43 @@ export type DomainCheckResultRecord = {
   created_at: string;
 };
 
-export type DomainCheckRunsPage = {
-  runs: DomainCheckRun[];
+export type AdminDomainHealthSummary = {
+  total: number;
+  critical: number;
+  warning: number;
+  ok: number;
+  active: number;
+  inactive: number;
+  mx_verified: number;
+};
+
+export type AdminDomainHealthPage = {
+  items: AdminDomainHealth[];
   total: number;
   page: number;
   per_page: number;
   total_pages: number;
+  summary?: AdminDomainHealthSummary;
+};
+
+export type DomainCheckRunsSummary = {
+  total: number;
+  running: number;
+  success: number;
+  failed: number;
+  canceled: number;
+  manual: number;
+  schedule: number;
+};
+
+export type DomainCheckRunsPage = {
+  runs: DomainCheckRun[];
+  items?: DomainCheckRun[];
+  total: number;
+  page: number;
+  per_page: number;
+  total_pages: number;
+  summary?: DomainCheckRunsSummary;
 };
 
 export type DomainCheckRunDetail = {
@@ -180,7 +211,19 @@ export type AuditLog = {
   created_at: string;
 };
 
-export type AuditLogPage = PaginatedResponse<AuditLog>;
+export type AuditLogSummary = {
+  total: number;
+  security: number;
+  activity: number;
+  system: number;
+  critical: number;
+  warning: number;
+  info: number;
+};
+
+export type AuditLogPage = PaginatedResponse<AuditLog> & {
+  summary?: AuditLogSummary;
+};
 
 export type OAuthProvider = {
   provider: 'github' | 'linuxdo' | OpenString;

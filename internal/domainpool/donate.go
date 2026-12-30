@@ -15,13 +15,15 @@ import (
 )
 
 var (
-	ErrAlreadyInPool = errors.New("domain is already in the site pool")
-	ErrDonateBlocked = errors.New("donate blocked")
-	ErrDomainUnready = errors.New("both root and wildcard MX must be verified")
-	ErrDomainName    = errors.New("only a registrable two-label domain can be donated")
-	ErrDomainGone    = errors.New("domain not found")
-	ErrNotInPool     = errors.New("domain is not in the site pool")
-	ErrOfferChanged  = errors.New("donation terms changed")
+	ErrAlreadyInPool    = errors.New("domain is already in the site pool")
+	ErrDonateBlocked    = errors.New("donate blocked")
+	ErrDonateNotBlocked = errors.New("not_blocked")
+	ErrExitLimitChanged = errors.New("donation exit_limit changed")
+	ErrDomainUnready    = errors.New("both root and wildcard MX must be verified")
+	ErrDomainName       = errors.New("only a registrable two-label domain can be donated")
+	ErrDomainGone       = errors.New("domain not found")
+	ErrNotInPool        = errors.New("domain is not in the site pool")
+	ErrOfferChanged     = errors.New("donation terms changed")
 )
 
 const day = 24 * time.Hour
@@ -119,7 +121,112 @@ func ReadSummary(db *gorm.DB, userID uint, m MachineConfig, now time.Time) (Summ
 }
 
 func ActiveViolations(db *gorm.DB, userID uint, now time.Time) *gorm.DB {
-	return db.Model(&models.DonateViolation{}).Where("user_id = ? AND released_at IS NULL AND expires_at > ?", userID, now)
+	if now.IsZero() {
+		now = db.NowFunc()
+	}
+	cond, arg := sitecal.TimestampAfterExpr(db, "expires_at", now.UTC())
+	return db.Model(&models.DonateViolation{}).Where("user_id = ? AND released_at IS NULL AND "+cond, userID, arg)
+}
+
+const activeViolationBatchSize = 500
+
+// ActiveViolationCountsByUser 按固定批次（每批最多 500 个去重用户 ID）统计给定用户集合当前尚未过期且未解除的有效违规数，
+// 避免超大用户集合触发 SQLite/PostgreSQL 参数数量上限。
+func ActiveViolationCountsByUser(db *gorm.DB, userIDs []uint, now time.Time) (map[uint]int64, error) {
+	counts := make(map[uint]int64, len(userIDs))
+	if db == nil || len(userIDs) == 0 {
+		return counts, nil
+	}
+	if now.IsZero() {
+		now = db.NowFunc()
+	}
+	unique := make([]uint, 0, len(userIDs))
+	seen := make(map[uint]struct{}, len(userIDs))
+	for _, uid := range userIDs {
+		if _, ok := seen[uid]; ok {
+			continue
+		}
+		seen[uid] = struct{}{}
+		unique = append(unique, uid)
+	}
+	cond, arg := sitecal.TimestampAfterExpr(db, "expires_at", now.UTC())
+	type row struct {
+		UserID uint
+		Total  int64
+	}
+	for start := 0; start < len(unique); start += activeViolationBatchSize {
+		end := min(start+activeViolationBatchSize, len(unique))
+		var rows []row
+		if err := db.Model(&models.DonateViolation{}).
+			Select("user_id, COUNT(*) AS total").
+			Where("user_id IN ? AND released_at IS NULL AND "+cond, unique[start:end], arg).
+			Group("user_id").
+			Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			counts[r.UserID] = r.Total
+		}
+	}
+	return counts, nil
+}
+
+// UnblockOutcome 描述按当前生效 exit_limit 复核解封用户的结果。
+type UnblockOutcome struct {
+	ActiveBefore int64
+	Released     int64
+	ExitLimit    int
+	Blocked      bool
+}
+
+// ReleaseViolationsIfBlocked 在事务内锁定捐赠账号并基于当前生效 exit_limit 复核用户有效违规数；
+// 仅当有效违规数 >= exit_limit 时清除该用户全部有效违规，否则保留全部有效违规并返回 ErrDonateNotBlocked。
+func ReleaseViolationsIfBlocked(tx *gorm.DB, userID, actorID uint, now time.Time) (UnblockOutcome, error) {
+	return ReleaseViolationsIfBlockedWithExpectedLimit(tx, userID, actorID, 0, now)
+}
+
+// ReleaseViolationsIfBlockedWithExpectedLimit 在事务内锁定捐赠账号并校验当前 exit_limit（当 expectedExitLimit > 0）；
+// 若期间阈值已变更则返回 ErrExitLimitChanged 阻断 TOCTOU 漂移；否则仅当有效违规数 >= 当前阈值时清除全部有效违规。
+func ReleaseViolationsIfBlockedWithExpectedLimit(
+	tx *gorm.DB,
+	userID, actorID uint,
+	expectedExitLimit int,
+	now time.Time,
+) (UnblockOutcome, error) {
+	if now.IsZero() {
+		now = tx.NowFunc()
+	}
+	if _, err := lockAccount(tx, userID); err != nil {
+		return UnblockOutcome{}, err
+	}
+	settings, err := LoadSettings(tx)
+	if err != nil {
+		return UnblockOutcome{}, err
+	}
+	if expectedExitLimit > 0 && settings.ExitLimit != expectedExitLimit {
+		return UnblockOutcome{ExitLimit: settings.ExitLimit}, ErrExitLimitChanged
+	}
+	var activeCount int64
+	if err := ActiveViolations(tx, userID, now).Count(&activeCount).Error; err != nil {
+		return UnblockOutcome{}, err
+	}
+	outcome := UnblockOutcome{
+		ActiveBefore: activeCount,
+		ExitLimit:    settings.ExitLimit,
+		Blocked:      activeCount >= int64(settings.ExitLimit),
+	}
+	if !outcome.Blocked {
+		return outcome, ErrDonateNotBlocked
+	}
+	res := ActiveViolations(tx, userID, now).Updates(map[string]any{
+		"released_at": now.UTC(),
+		"released_by": actorID,
+	})
+	if res.Error != nil {
+		return UnblockOutcome{}, res.Error
+	}
+	outcome.Released = res.RowsAffected
+	return outcome, nil
 }
 
 func ReleaseViolations(tx *gorm.DB, userID, actorID uint, now time.Time) error {

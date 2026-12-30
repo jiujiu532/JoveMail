@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import type { UseMutationOptions } from '@tanstack/react-query';
-import { api, patchJSON, postJSON } from '../../api';
+import { api, patchJSON, postJSON, type AdminWebhooksPage } from '../../api';
 import { queryKeys } from '../../lib/queryKeys';
 import { useVisibleRefetchInterval } from '../../hooks/useVisibleRefetchInterval';
 import type {
@@ -50,12 +50,20 @@ export async function fetchWebhookDeliveries(endpointId: number, page: number, p
   return result;
 }
 
-export function fetchAdminWebhooks(query: string) {
-  return api<PaginatedResponse<AdminWebhookEndpointDTO>>(`/api/admin/webhooks?${query}`);
+export function fetchAdminWebhooks(query: string, signal?: AbortSignal) {
+  return api<AdminWebhooksPage>(`/api/admin/webhooks?${query}`, { signal });
 }
 
-export function fetchAdminWebhookDeliveries(endpointId: number, page: number, perPage = WEBHOOK_DELIVERIES_PER_PAGE) {
-  return api<PaginatedResponse<WebhookDeliveryDTO>>(`/api/admin/webhooks/${endpointId}/deliveries?page=${page}&per_page=${perPage}`);
+export function fetchAdminWebhookDeliveries(
+  endpointId: number,
+  page: number,
+  perPage = WEBHOOK_DELIVERIES_PER_PAGE,
+  signal?: AbortSignal
+) {
+  return api<PaginatedResponse<WebhookDeliveryDTO>>(
+    `/api/admin/webhooks/${endpointId}/deliveries?page=${page}&per_page=${perPage}`,
+    { signal }
+  );
 }
 
 export function saveWebhook(endpointId: number | undefined, payload: WebhookFormPayload) {
@@ -121,23 +129,23 @@ export function useWebhookDeliveriesQuery(endpointId: number, page: number) {
   });
 }
 
-export function useAdminWebhooksQuery(query: string) {
+export function useAdminWebhooksQuery(query: string, accountScope?: string) {
   return useQuery({
-    queryKey: queryKeys.admin.webhooks(query),
-    queryFn: () => fetchAdminWebhooks(query),
-    placeholderData: keepPreviousData,
+    queryKey: accountScope
+      ? [...queryKeys.admin.webhooksRoot, accountScope, query]
+      : queryKeys.admin.webhooks(query),
+    queryFn: ({ signal }) => fetchAdminWebhooks(query, signal),
     retry: false,
-    staleTime: 30_000
+    staleTime: 30_000,
   });
 }
 
 export function useAdminWebhookDeliveriesQuery(endpointId: number, page: number) {
   return useQuery({
     queryKey: queryKeys.admin.webhookDeliveries(endpointId, page),
-    queryFn: () => fetchAdminWebhookDeliveries(endpointId, page),
-    // 仅在同一端点内翻页时保留上一页，切换端点时不串显旧端点投递日志
-    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === endpointId ? prev : undefined),
-    retry: false
+    queryFn: ({ signal }) =>
+      fetchAdminWebhookDeliveries(endpointId, page, WEBHOOK_DELIVERIES_PER_PAGE, signal),
+    retry: false,
   });
 }
 

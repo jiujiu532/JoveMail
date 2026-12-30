@@ -1635,6 +1635,17 @@ var registry = []Operation{
 		Responses:   okResponses("EnvelopeGeneric"),
 	},
 	{
+		ID:          "getDNSProvider",
+		Method:      http.MethodGet,
+		Path:        "/api/dns-providers/{id}",
+		Tags:        []string{TagWebSession},
+		Summary:     "读取单个 DNS Provider 详情",
+		Description: "管理员网页登录会话端点。仅返回当前管理员自己的 DNS 提供商账号安全元数据（不回传凭据），非本人或不存在返回 404。",
+		Auth:        AuthSession,
+		Parameters:  []Parameter{pathParam("id", "Provider ID。", integerSchema("uint64"), 1)},
+		Responses:   okResponses("EnvelopeGeneric"),
+	},
+	{
 		ID:          "createDNSProvider",
 		Method:      http.MethodPost,
 		Path:        "/api/dns-providers",

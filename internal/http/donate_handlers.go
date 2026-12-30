@@ -225,6 +225,10 @@ func (h *Handler) ownedDomainByParam(c *gin.Context, u *models.User) (models.Dom
 func donateNotFound(c *gin.Context) { fail(c, http.StatusNotFound, "not_found") }
 func writeDonateError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, domainpool.ErrDonateNotBlocked):
+		failWithCode(c, http.StatusConflict, "not_blocked", "not_blocked")
+	case errors.Is(err, domainpool.ErrExitLimitChanged):
+		fail(c, http.StatusConflict, err.Error())
 	case errors.Is(err, domainpool.ErrDonateBlocked), errors.Is(err, domainpool.ErrAlreadyInPool), errors.Is(err, domainpool.ErrOfferChanged), errors.Is(err, domainpool.ErrDrawUnavailable), errors.Is(err, domainpool.ErrUnconfigured), errors.Is(err, domainpool.ErrDrawReplayConflict):
 		fail(c, http.StatusConflict, err.Error())
 	case errors.Is(err, domainpool.ErrDomainGone), errors.Is(err, domainpool.ErrNotInPool), errors.Is(err, gorm.ErrRecordNotFound):

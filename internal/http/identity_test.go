@@ -51,7 +51,7 @@ func TestIdentityNoImplicitAdminGrants(t *testing.T) {
 	}
 	router := testRouter(t, db)
 	headers := adminLoginHeaders(t, router)
-	for _, path := range []string{"/api/admin/users", "/api/admin/login-settings", "/api/dns-providers"} {
+	for _, path := range []string{"/api/admin/users", "/api/admin/registration-settings", "/api/admin/login-security", "/api/dns-providers"} {
 		if res := perform(router, http.MethodGet, path, nil, headers); res.Code != http.StatusNotFound {
 			t.Errorf("admin without grants %s = %d", path, res.Code)
 		}
@@ -77,7 +77,8 @@ func TestIdentityGrantsApplyOnlyToNamedActions(t *testing.T) {
 			{http.MethodPost, "/api/admin/users"},
 			{http.MethodDelete, "/api/admin/users/:id"},
 			{http.MethodGet, "/api/admin/users/:id/api-keys"},
-			{http.MethodGet, "/api/admin/login-settings"},
+			{http.MethodGet, "/api/admin/registration-settings"},
+			{http.MethodGet, "/api/admin/login-security"},
 			{http.MethodGet, tc.path + "/unknown"},
 		} {
 			if canManageRoute(manager, route.method, route.path) {
@@ -266,7 +267,8 @@ func TestIdentityDelegationAndRevocation(t *testing.T) {
 		}
 	}
 	check("/api/admin/feedback/tickets", http.StatusOK)
-	check("/api/admin/login-settings", http.StatusNotFound)
+	check("/api/admin/registration-settings", http.StatusNotFound)
+	check("/api/admin/login-security", http.StatusNotFound)
 	check("/api/admin/remote-inventory", http.StatusNotFound)
 	patch(root.ID, headers, map[string]any{"enabled": false}, http.StatusBadRequest)
 	patch(manager.ID, headers, map[string]any{"enabled": false}, http.StatusBadRequest)

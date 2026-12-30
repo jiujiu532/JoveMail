@@ -1,283 +1,305 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  Award,
-  ReceiptText,
-  RefreshCw,
-  Search,
-  SearchX,
-  SlidersHorizontal,
-  Unlock,
-  X,
-} from 'lucide-react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Award, Loader2, SearchX, ShieldAlert, Unlock, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  ConfigHistoryDrawer,
+  BulkActionDock,
   ConfirmModal,
+  DEFAULT_STANDARD_PAGE_SIZE,
   DataTable,
   DataTableViewOptions,
+  DataWorkbenchToolbar,
+  DateTimeRangePicker,
+  DialogShell,
   IconButton,
-  InfoTip,
   PaginationControls,
-  SegmentedTabs,
+  STANDARD_PAGE_SIZE_OPTIONS,
   SelectDropdown,
-  SettingsSaveBar,
+  useWorkbenchCopy,
 } from '../../../components/shared';
-import type { DataTableColumn, DataTableRow } from '../../../components/shared';
-import { Button, Input } from '../../../components/ui';
-import { useSettingsDraft } from '../../../hooks';
-import { isVersionConflictError } from '../../../lib/openapiClient';
+import type {
+  DataTableColumn,
+  DataTableRow,
+  DataTableSortState,
+  DataWorkbenchStatItem,
+} from '../../../components/shared';
+import { Button } from '../../../components/ui';
+import { useSessionUser } from '../../../hooks/useSessionUser';
+import { useTableSelection } from '../../../hooks/useTableSelection';
+import { useTableUrlState } from '../../../hooks/useTableUrlState';
+import { useTableViewPreferences } from '../../../hooks/useTableViewPreferences';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useText } from '../../../locales';
 import { useAppStore } from '../../../store';
 import {
-  fetchDonateRewardSettings,
-  getDonateRewardSettingsHistoryVersion,
+  executeAdminDonateUnblock,
   listAdminDonateLedgers,
-  listDonateRewardSettingsHistory,
-  saveDonateRewardSettings,
+  previewAdminDonateUnblock,
   unblockDonateUser,
 } from '../../donate/api';
 import {
   awardText,
-  type DonateRewardSafeSnapshot,
-  type DonateRewardSettings,
+  type DonateLedger,
+  type DonateLedgerFilterPayload,
+  type DonateUnblockPreviewResponse,
 } from '../../donate/types';
-import { DonationSettingsForm } from '../../donate/DonationSettingsForm';
-import {
-  computeDonateConflictDiffs,
-  formatDonateFieldLabel,
-  normalizeDonateRewardSettings,
-  validateDonateRewardSettings,
-} from '../../donate/settingsHelpers';
+import { AdminPageFrame } from '../components/AdminPageFrame';
+import { queryErrorMessage } from '../utils/adminFormatting';
 import '../../../styles/automation.css';
-import '../../../styles/console-hub.css';
 import '../../../styles/admin.css';
 import '../../../styles/admin-rewards.css';
+import '../../../styles/data-workspace.css';
 
-const PAGE_SIZE = 20;
-type RewardsTab = 'config' | 'ledgers';
 type StatusFilter = 'all' | 'active' | 'exited_mx' | 'exited_admin' | 'exited_user';
+type ViolationFilter = 'all' | 'none' | 'active' | 'released' | 'expired' | 'blocked';
+type EventFilter = 'all' | 'cooling' | 'qualified' | 'granted' | 'paused' | 'exited';
+type LedgerSortKey = 'created_at' | 'id' | 'domain' | 'user_id' | 'reward_cents';
 
-export function AdminDomainRewardsPage({
-  initialTab = 'config',
-}: {
-  initialTab?: RewardsTab;
-} = {}) {
+type DonateLedgerFilters = {
+  status: StatusFilter;
+  violation: ViolationFilter;
+  event: EventFilter;
+};
+
+const DEFAULT_LEDGER_FILTERS: DonateLedgerFilters = {
+  status: 'all',
+  violation: 'all',
+  event: 'all',
+};
+
+const LEDGER_FILTER_OPTIONS = {
+  status: ['all', 'active', 'exited_mx', 'exited_admin', 'exited_user'] as const,
+  violation: ['all', 'none', 'active', 'released', 'expired', 'blocked'] as const,
+  event: ['all', 'cooling', 'qualified', 'granted', 'paused', 'exited'] as const,
+};
+
+const LEDGER_SORT_KEYS: readonly LedgerSortKey[] = [
+  'created_at',
+  'id',
+  'domain',
+  'user_id',
+  'reward_cents',
+];
+
+const SORT_KEY_TO_COLUMN_KEY: Record<LedgerSortKey, string> = {
+  created_at: 'created',
+  id: 'created',
+  domain: 'domain',
+  user_id: 'user',
+  reward_cents: 'reward',
+};
+
+const COLUMN_KEY_TO_SORT_KEY: Record<string, LedgerSortKey> = {
+  user: 'user_id',
+  domain: 'domain',
+  reward: 'reward_cents',
+  created: 'created_at',
+};
+
+/**
+ * A10 捐域奖励账本独立页（奖励配置已拆至 A11 AdminDomainRewardsSettingsPage）：
+ * - 接入 T05 工作台（创建时间、手动提交搜索、状态/违规/事件筛选、50/200/500 分页、服务端跨页汇总）
+ * - 支持行内单人解封（仅 user_blocked 可用）、勾选后底部「解封所选」与工具栏「解封匹配」三档去重解封
+ * - 移除旧页内 SegmentedTabs 与右侧手动输入用户 ID 解封框，搜索框回车绝不触发解封。
+ */
+export function AdminDomainRewardsPage() {
   const text = useText();
+  const workbenchCopy = useWorkbenchCopy();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
+  const user = useSessionUser();
+  const accountScope = user?.id != null ? `u${user.id}` : 'anon';
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<RewardsTab>(initialTab);
-  useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
-  const [status, setStatus] = useState<StatusFilter>('all');
-  const [q, setQ] = useState('');
-  const [page, setPage] = useState(1);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [selectedHistoryVersion, setSelectedHistoryVersion] = useState<number | null>(null);
-  const [rawNumericDrafts, setRawNumericDrafts] = useState<Record<string, string>>({});
-  const conflictPanelRef = useRef<HTMLDivElement | null>(null);
-  const releaseHint = isZh
-    ? '解除该账号所有仍有效的捐赠违规记录，保留历史。'
-    : 'Release all active donation violations for this account. History is retained.';
-  const [unblockId, setUnblockId] = useState('');
-  const [pendingUnblockId, setPendingUnblockId] = useState<number | null>(null);
-  // 控制奖励账本 7 列表格的显隐列
-  const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
 
-  const settings = useQuery({
-    queryKey: queryKeys.admin.donateSettings,
-    queryFn: fetchDonateRewardSettings,
-    staleTime: 30_000,
+  const urlState = useTableUrlState<DonateLedgerFilters>({
+    defaultPageSize: DEFAULT_STANDARD_PAGE_SIZE,
+    pageSizeOptions: STANDARD_PAGE_SIZE_OPTIONS,
+    searchParam: 'q',
+    defaultFilters: DEFAULT_LEDGER_FILTERS,
+    filterOptions: LEDGER_FILTER_OPTIONS,
+    createdFromParam: 'created_from',
+    createdBeforeParam: 'created_before',
+    sortParam: 'sort',
+    directionParam: 'direction',
+    defaultSort: 'created_at',
+    defaultDirection: 'desc',
+    sortOptions: LEDGER_SORT_KEYS,
   });
 
-  const normalizedBaseline = useMemo<DonateRewardSettings | null>(() => {
-    if (!settings.data) return null;
-    return {
-      ...settings.data,
-      version:
-        typeof settings.data.version === 'number' && settings.data.version > 0
-          ? settings.data.version
-          : 1,
-    };
-  }, [settings.data]);
+  const [resetVersion, setResetVersion] = useState(0);
+  const [singleTarget, setSingleTarget] = useState<DonateLedger | null>(null);
+  const [bulkPreview, setBulkPreview] = useState<{
+    data: DonateUnblockPreviewResponse;
+    epoch: number;
+  } | null>(null);
 
-  const handleRawNumericChange = useCallback((fieldKey: string, raw: string | null) => {
-    setRawNumericDrafts((prev) => {
-      if (raw === null) {
-        if (!(fieldKey in prev)) return prev;
-        const next = { ...prev };
-        delete next[fieldKey];
-        return next;
-      }
-      return { ...prev, [fieldKey]: raw };
-    });
-  }, []);
-
-  // 按前缀或全量清理表单内暂存的非法数字文本，避免切入 JSON 编辑、删行或切换奖品类型后残留旧键阻塞保存。
-  const handleClearRawNumericDrafts = useCallback((prefix?: string) => {
-    setRawNumericDrafts((prev) => {
-      if (!prefix) {
-        return Object.keys(prev).length === 0 ? prev : {};
-      }
-      let changed = false;
-      const next: Record<string, string> = {};
-      for (const [key, val] of Object.entries(prev)) {
-        if (key.startsWith(prefix)) {
-          changed = true;
-        } else {
-          next[key] = val;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, []);
-
-  const validateDraft = useCallback(
-    (draft: DonateRewardSettings) => validateDonateRewardSettings(draft, isZh, rawNumericDrafts),
-    [isZh, rawNumericDrafts]
-  );
-
-  const computeConflictDiffs = useCallback(
-    (latest: DonateRewardSettings, draft: DonateRewardSettings) =>
-      computeDonateConflictDiffs(latest, draft, isZh),
-    [isZh]
-  );
-
-  // JSON 模式下具体子字段输入不在 DOM 中，定位聚焦自动回退到 JSON 编辑区避免静默无反应。
-  const focusRewardsField = useCallback((fieldKey: string) => {
-    if (typeof document === 'undefined') return;
-    const escaped = fieldKey.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    const target =
-      document.querySelector<HTMLElement>(`[data-settings-field="${escaped}"]`) ??
-      document.getElementById(fieldKey) ??
-      document.querySelector<HTMLElement>('[data-settings-field="machine_json"]');
-    if (!target) return;
-    if (typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    }
-    if (typeof target.focus === 'function') {
-      target.focus();
-    }
-  }, []);
-
-  const settingsDraft = useSettingsDraft<DonateRewardSettings>({
-    baseline: normalizedBaseline,
-    normalize: normalizeDonateRewardSettings,
-    validate: validateDraft,
-    focusField: focusRewardsField,
-    computeConflictDiffs,
-    hasExternalDirty: Object.keys(rawNumericDrafts).length > 0,
-    unsavedMessage: text.oauth.unsaved_desc,
-    onSave: async ({ draft, expectedVersion, restoredFromVersion }) => {
-      return saveDonateRewardSettings({
-        expected_version: expectedVersion,
-        min_stay_days: draft.min_stay_days,
-        commitment_days: draft.commitment_days,
-        repair_days: draft.repair_days,
-        violation_days: draft.violation_days,
-        exit_limit: draft.exit_limit,
-        machine_json: draft.machine_json,
-        ...(restoredFromVersion != null ? { restored_from_version: restoredFromVersion } : {}),
-      });
-    },
-    onSaved: (saved) => {
-      setRawNumericDrafts({});
-      toast.success(text.adminDomainRewards.saved);
-      queryClient.setQueryData(queryKeys.admin.donateSettings, saved);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.admin.donateSettingsHistory });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.donate.me });
-    },
-    onBaselineSynced: (latest) => {
-      setRawNumericDrafts({});
-      queryClient.setQueryData(queryKeys.admin.donateSettings, latest);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.admin.donateSettingsHistory });
-    },
-    onError: (error) => {
-      if (isVersionConflictError(error)) {
-        toast.error(
-          isZh
-            ? '配置已被其他会话更新，草稿已保留，请核对最新变更。'
-            : 'Settings were updated elsewhere. Your draft is preserved; review the differences.'
-        );
-        return;
-      }
-      toast.error(error instanceof Error ? error.message : String(error));
-    },
-  });
-
-  const historyList = useQuery({
-    queryKey: queryKeys.admin.donateSettingsHistory,
-    queryFn: () => listDonateRewardSettingsHistory(),
-    enabled: historyOpen,
-    staleTime: 10_000,
-  });
-
-  const historyItems = useMemo(() => historyList.data?.items ?? [], [historyList.data]);
-
-  useEffect(() => {
-    if (!historyOpen) return;
-    if (historyItems.length === 0) return;
-    if (
-      selectedHistoryVersion == null ||
-      !historyItems.some((item) => item.version === selectedHistoryVersion)
-    ) {
-      setSelectedHistoryVersion(historyItems[0].version);
-    }
-  }, [historyItems, historyOpen, selectedHistoryVersion]);
-
-  const historyDetail = useQuery({
-    queryKey: queryKeys.admin.donateSettingsHistoryVersion(selectedHistoryVersion),
-    queryFn: () => getDonateRewardSettingsHistoryVersion(selectedHistoryVersion as number),
-    enabled: historyOpen && selectedHistoryVersion != null,
-    staleTime: 30_000,
-  });
+  const sortKey: LedgerSortKey = LEDGER_SORT_KEYS.includes(urlState.sort as LedgerSortKey)
+    ? (urlState.sort as LedgerSortKey)
+    : 'created_at';
 
   const ledgers = useQuery({
-    queryKey: queryKeys.admin.donateLedgers(status, q, page, PAGE_SIZE),
-    queryFn: () => {
-      const params = new URLSearchParams({ page: String(page), per_page: String(PAGE_SIZE) });
-      if (status !== 'all') params.set('status', status);
-      if (q.trim()) params.set('q', q.trim());
-      return listAdminDonateLedgers(params);
+    queryKey: [
+      ...queryKeys.admin.donateLedgersRoot,
+      accountScope,
+      urlState.filters.status,
+      urlState.filters.violation,
+      urlState.filters.event,
+      urlState.search,
+      urlState.createdFrom,
+      urlState.createdBefore,
+      sortKey,
+      urlState.direction,
+      urlState.page,
+      urlState.pageSize,
+    ],
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({
+        page: String(urlState.page),
+        per_page: String(urlState.pageSize),
+        sort: sortKey,
+        direction: urlState.direction,
+      });
+      if (urlState.filters.status !== 'all') params.set('status', urlState.filters.status);
+      if (urlState.filters.violation !== 'all') params.set('violation', urlState.filters.violation);
+      if (urlState.filters.event !== 'all') params.set('event', urlState.filters.event);
+      if (urlState.search.trim()) params.set('q', urlState.search.trim());
+      if (urlState.createdFrom) params.set('created_from', urlState.createdFrom);
+      if (urlState.createdBefore) params.set('created_before', urlState.createdBefore);
+      return listAdminDonateLedgers(params, { signal });
     },
-    placeholderData: keepPreviousData,
   });
 
-  const unblock = useMutation({
-    mutationFn: (id: number) => unblockDonateUser(id),
-    onSuccess: () => {
-      toast.success(text.adminDomainRewards.unblocked);
-      setPendingUnblockId(null);
-      setUnblockId('');
+  useEffect(() => {
+    if (ledgers.isFetching || ledgers.isError || !ledgers.data) return;
+    const lastValidPage = Math.max(1, ledgers.data.total_pages || 1);
+    if (urlState.page > lastValidPage) {
+      urlState.clampPage(lastValidPage);
+    }
+  }, [ledgers.data, ledgers.isError, ledgers.isFetching, urlState]);
+
+  const ledgerItems = useMemo(() => ledgers.data?.items ?? [], [ledgers.data?.items]);
+  const pageItemIds = useMemo(() => ledgerItems.map((row) => row.id), [ledgerItems]);
+  const eligibleMatchingUsers =
+    ledgers.data?.eligible_counts?.unblock_users ??
+    ledgers.data?.summary?.eligible_unblock_users ??
+    null;
+
+  const scopeKey = [
+    accountScope,
+    urlState.page,
+    urlState.pageSize,
+    urlState.search,
+    urlState.filters.status,
+    urlState.filters.violation,
+    urlState.filters.event,
+    urlState.createdFrom,
+    urlState.createdBefore,
+    sortKey,
+    urlState.direction,
+  ].join('|');
+
+  const selection = useTableSelection<number>({
+    pageItemIds,
+    matchingCount: eligibleMatchingUsers,
+    scopeKey,
+    loading: ledgers.isLoading,
+    error: ledgers.isError,
+    isPlaceholderData: ledgers.isPlaceholderData,
+    scopeActionsPaused: urlState.scopeActionsPaused,
+    onMembersInvalidated: () => {
+      setBulkPreview(null);
+      toast.info(
+        isZh
+          ? '本页账本记录已变化，已自动清空选择。'
+          : 'Ledger rows changed; selection was cleared automatically.'
+      );
+    },
+  });
+
+  const buildFilterPayload = (): DonateLedgerFilterPayload => {
+    const filters: DonateLedgerFilterPayload = {};
+    if (urlState.filters.status !== 'all') filters.status = urlState.filters.status;
+    if (urlState.filters.violation !== 'all') filters.violation = urlState.filters.violation;
+    if (urlState.filters.event !== 'all') filters.event = urlState.filters.event;
+    if (urlState.search.trim()) filters.q = urlState.search.trim();
+    if (urlState.createdFrom) filters.created_from = urlState.createdFrom;
+    if (urlState.createdBefore) filters.created_before = urlState.createdBefore;
+    return filters;
+  };
+
+  const singleUnblock = useMutation({
+    mutationFn: (userId: number) => unblockDonateUser(userId),
+    onSuccess: (res) => {
+      toast.success(
+        isZh
+          ? `已解除用户 #${res.user_id} 全部 ${res.released_violations} 条有效违规`
+          : `Released ${res.released_violations} active violation(s) for user #${res.user_id}`
+      );
+      setSingleTarget(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.donate.me });
-      queryClient.invalidateQueries({ queryKey: queryKeys.admin.donateLedgersRoot });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.admin.donateLedgersRoot });
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : String(error)),
   });
 
+  const previewMutation = useMutation({
+    mutationFn: async ({ mode, epoch }: { mode: 'selected' | 'matching'; epoch: number }) => {
+      const data =
+        mode === 'selected'
+          ? await previewAdminDonateUnblock({
+              scope_mode: 'selected',
+              ledger_ids: selection.selectedIds,
+            })
+          : await previewAdminDonateUnblock({
+              scope_mode: 'matching',
+              filters: buildFilterPayload(),
+            });
+      return { data, epoch };
+    },
+    onSuccess: ({ data, epoch }) => {
+      setBulkPreview({ data, epoch });
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : String(error)),
+  });
+
+  const executeBulkUnblock = useMutation({
+    mutationFn: (token: string) => executeAdminDonateUnblock(token),
+    onSuccess: (res) => {
+      setBulkPreview(null);
+      selection.clearSelection();
+      const summaryMsg = isZh
+        ? `批量解封完成：成功 ${res.succeeded_users} 人（解除 ${res.released_violations} 条违规），跳过 ${res.skipped_users} 人，失败 ${res.failed_users} 人。`
+        : `Bulk unblock finished: ${res.succeeded_users} succeeded (${res.released_violations} violations released), ${res.skipped_users} skipped, ${res.failed_users} failed.`;
+      if (res.failed_users > 0) {
+        toast.warning(summaryMsg);
+      } else {
+        toast.success(summaryMsg);
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.donate.me });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.admin.donateLedgersRoot });
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : String(error)),
+  });
+
+  const releaseHint = isZh
+    ? '按用户解除其全站全部仍有效的捐赠违规记录，保留违规历史、登录态与其他权限。'
+    : 'Releases all active donation violations for the user across the site while preserving history, login session, and other permissions.';
+
   const statusBadge = (value: string) => {
-    if (value === 'active')
+    if (value === 'active') {
       return <span className="status-pill status-ok">{text.adminDomainRewards.statusActive}</span>;
-    if (value === 'exited_mx')
+    }
+    if (value === 'exited_mx') {
       return <span className="status-pill status-bad">{text.adminDomainRewards.statusMx}</span>;
-    if (value === 'exited_admin')
+    }
+    if (value === 'exited_admin') {
       return <span className="status-pill status-warn">{text.adminDomainRewards.statusAdmin}</span>;
-    if (value === 'exited_user')
+    }
+    if (value === 'exited_user') {
       return <span className="status-pill">{text.adminDomainRewards.statusUser}</span>;
+    }
     return <span className="status-pill">{value}</span>;
   };
 
-  const statusOptions = [
-    { value: 'all', label: text.adminDomainRewards.statusAll },
-    { value: 'active', label: text.adminDomainRewards.statusActive },
-    { value: 'exited_mx', label: text.adminDomainRewards.statusMx },
-    { value: 'exited_admin', label: text.adminDomainRewards.statusAdmin },
-    { value: 'exited_user', label: text.adminDomainRewards.statusUser },
-  ];
-
-  // 映射后端入池档位枚举值到本地化文案（与 AdminSiteDomainsPage 保持一致）
   const stageLabel = (stage?: string) => {
     if (stage === 'junior') return <span className="mail-inline-chip">{text.donate.stageJunior}</span>;
     if (stage === 'middle') return <span className="mail-inline-chip">{text.donate.stageMiddle}</span>;
@@ -285,481 +307,585 @@ export function AdminDomainRewardsPage({
     return <span className="text-xs text-[var(--muted)]">{stage || '—'}</span>;
   };
 
-  const columns = useMemo<DataTableColumn[]>(() => [
-    { key: 'user', header: text.adminDomainRewards.colUser, width: '6.5rem' },
-    { key: 'domain', header: text.adminDomainRewards.colDomain, minWidth: '12rem', hideable: false },
-    { key: 'stage', header: isZh ? '入池档位' : 'Entry level', width: '6.5rem' },
-    { key: 'days', header: isZh ? '锁定奖励' : 'Locked reward', minWidth: '12rem' },
-    { key: 'draws', header: isZh ? '违规状态' : 'Violation', minWidth: '11rem' },
-    { key: 'status', header: text.adminDomainRewards.colStatus, width: '8rem' },
-    {
-      key: 'actions',
-      role: 'actions',
-      header: text.adminDomainRewards.colAction,
-      align: 'right',
-      width: '7rem',
-      hideable: false,
-    },
-  ], [isZh, text]);
+  const isBusy =
+    singleUnblock.isPending || previewMutation.isPending || executeBulkUnblock.isPending;
+  const scopeActionsPaused = urlState.scopeActionsPaused;
 
-  const rows: DataTableRow[] = (ledgers.data?.items || []).map((row) => ({
-    key: row.id,
-    cells: [
-      <span key="user" className="font-mono text-xs">
-        #{row.user_id}
-      </span>,
-      <span key="domain" className="font-medium">
-        {row.domain}
-      </span>,
-      <span key="stage">{stageLabel(row.stage)}</span>,
-      <span key="days" className="tabular-nums">
-        {row.reward_eligible ? awardText(row, isZh) : '—'}{' '}
-        {row.granted_at
-          ? isZh
-            ? '已发放'
-            : 'Granted'
-          : row.qualified_at && row.reward_eligible
-            ? isZh
-              ? '待发放'
-              : 'Pending'
-            : null}
-      </span>,
-      <span key="draws" className="tabular-nums">
-        {row.violation ? (
-          <>
-            {row.violation.reason === 'exited_mx'
-              ? isZh
-                ? '逾期'
-                : 'MX'
-              : isZh
-                ? '提前撤回'
-                : 'Early exit'}{' '}
-            ·{' '}
-            {row.violation.released_at
-              ? isZh
-                ? '已解除'
-                : 'Released'
-              : isZh
-                ? '到期 '
-                : 'Expires '}
-            {new Date(row.violation.released_at ?? row.violation.expires_at).toLocaleString()}
-          </>
-        ) : (
-          '—'
-        )}
-      </span>,
-      <span key="status">
-        {row.status === 'active' && row.suspended_at ? (
-          <span className="status-pill status-warn">{isZh ? '暂停供应' : 'Paused'}</span>
-        ) : (
-          statusBadge(row.status)
-        )}
-      </span>,
-      row.violation && !row.violation.released_at && row.user_id ? (
-        <Button
-          key="unblock"
-          type="button"
-          variant="ghost"
-          size="sm"
-          leadingIcon={<Unlock size={13} aria-hidden="true" />}
-          onClick={() => setPendingUnblockId(row.user_id ?? null)}
-        >
-          {text.adminDomainRewards.unblock}
-        </Button>
-      ) : (
-        <span key="none" className="text-xs text-[var(--muted)]">
-          —
-        </span>
-      ),
-    ],
-  }));
-
-  const triggerManualUnblock = () => {
-    const id = Number(unblockId);
-    if (id > 0) setPendingUnblockId(id);
-  };
-
-  const ledgerItems = ledgers.data?.items ?? [];
-  const totalLedgers = ledgers.data?.total ?? ledgerItems.length;
-  // 按账本状态计算只读统计胶囊数值（冷静/待入账、已入账、已退池）
-  const coolingLedgers = ledgerItems.filter(
-    (row) => row.status === 'active' && !row.granted_at
-  ).length;
-  const grantedLedgers = ledgerItems.filter((row) => Boolean(row.granted_at)).length;
-  const exitedLedgers = ledgerItems.filter((row) => row.status !== 'active').length;
-  const hasActiveLedgerFilter = status !== 'all' || Boolean(q.trim());
-  const resetLedgerFilter = () => {
-    setStatus('all');
-    setQ('');
-    setPage(1);
-  };
-
-  const hasRawNumericDrafts = Object.keys(rawNumericDrafts).length > 0;
-  const effectiveDirty = settingsDraft.isDirty || hasRawNumericDrafts;
-
-  const handleResetDraft = () => {
-    setRawNumericDrafts({});
-    settingsDraft.resetDraft();
-  };
-
-  const handleLoadHistoricalDraft = (snapshot: DonateRewardSafeSnapshot, fromVersion: number) => {
-    setRawNumericDrafts({});
-    const currentBase = settingsDraft.baseline;
-    const matchesCurrent =
-      currentBase != null &&
-      JSON.stringify(normalizeDonateRewardSettings({ ...currentBase, ...snapshot })) ===
-        JSON.stringify(normalizeDonateRewardSettings(currentBase));
-    settingsDraft.loadHistoricalDraft(snapshot, fromVersion);
-    if (matchesCurrent) {
-      const msg = isZh
-        ? '所选版本与当前线上配置一致，无需保存。'
-        : 'Selected version matches the current live settings; no save needed.';
-      if (typeof toast.info === 'function') {
-        toast.info(msg);
-      } else {
-        toast.success(msg);
+  const selectedEligibleUserCount = useMemo(() => {
+    const eligibleUsers = new Set<number>();
+    for (const row of ledgerItems) {
+      if (selection.isSelected(row.id) && row.user_blocked && row.user_id) {
+        eligibleUsers.add(row.user_id);
       }
-      return;
     }
-    toast.success(
-      isZh
-        ? `已将版本 v${fromVersion} 载入草稿，确认后点击保存即可生成新版本。`
-        : `Loaded v${fromVersion} into draft. Click save when ready to publish as a new version.`
-    );
+    return eligibleUsers.size;
+  }, [ledgerItems, selection]);
+
+  const columns = useMemo<DataTableColumn[]>(
+    () => [
+      {
+        key: 'select',
+        width: '2.75rem',
+        align: 'center',
+        hideable: false,
+        header: (
+          <label className="table-select">
+            <input
+              type="checkbox"
+              checked={selection.allPageSelected}
+              ref={(input) => {
+                if (input) input.indeterminate = selection.somePageSelected;
+              }}
+              disabled={ledgerItems.length === 0 || isBusy || scopeActionsPaused}
+              onChange={selection.toggleAllOnPage}
+              aria-label={isZh ? '全选本页账本' : 'Select all ledgers on this page'}
+            />
+          </label>
+        ),
+      },
+      { key: 'user', header: text.adminDomainRewards.colUser, minWidth: '10rem', sortable: true },
+      {
+        key: 'domain',
+        header: text.adminDomainRewards.colDomain,
+        minWidth: '11rem',
+        hideable: false,
+        sortable: true,
+      },
+      { key: 'stage', header: isZh ? '入池档位' : 'Entry level', width: '6rem' },
+      { key: 'reward', header: isZh ? '锁定奖励' : 'Locked reward', minWidth: '11rem', sortable: true },
+      { key: 'violation', header: isZh ? '违规与封禁状态' : 'Violation / Block', minWidth: '12rem' },
+      { key: 'status', header: text.adminDomainRewards.colStatus, width: '7.5rem' },
+      { key: 'created', header: isZh ? '创建时间' : 'Created', width: '8.5rem', sortable: true },
+      {
+        key: 'actions',
+        role: 'actions',
+        header: text.adminDomainRewards.colAction,
+        align: 'right',
+        width: '7rem',
+        hideable: false,
+      },
+    ],
+    [isBusy, isZh, ledgerItems.length, scopeActionsPaused, selection, text]
+  );
+
+  const viewPrefs = useTableViewPreferences({
+    tableId: 'admin-donate-ledgers',
+    mode: 'admin',
+    userId: user?.id ?? null,
+    columns,
+    defaultDensity: 'compact',
+  });
+
+  const rows: DataTableRow[] = ledgerItems.map((row) => {
+    const activeCount = row.active_violation_count ?? 0;
+    const exitLimit = row.exit_limit ?? ledgers.data?.exit_limit ?? 3;
+    const canSingleUnblock = Boolean(row.user_blocked && row.user_id);
+    return {
+      key: row.id,
+      selected: selection.isSelected(row.id),
+      cells: [
+        <label key="select" className="table-select">
+          <input
+            type="checkbox"
+            checked={selection.isSelected(row.id)}
+            disabled={isBusy || scopeActionsPaused}
+            onChange={(event) =>
+              selection.toggleRow(row.id, { shiftKey: (event.nativeEvent as MouseEvent).shiftKey })
+            }
+            aria-label={isZh ? `选择账本 #${row.id}` : `Select ledger #${row.id}`}
+          />
+        </label>,
+        <div key="user" className="grid gap-0.5">
+          <span className="font-mono text-xs">#{row.user_id}</span>
+          {row.user_email ? (
+            <span className="truncate text-xs text-[var(--muted)]">{row.user_email}</span>
+          ) : null}
+        </div>,
+        <span key="domain" className="font-medium">
+          {row.domain}
+        </span>,
+        <span key="stage">{stageLabel(row.stage)}</span>,
+        <span key="reward" className="tabular-nums text-xs">
+          {row.reward_eligible ? awardText(row, isZh) : '—'}{' '}
+          {row.granted_at
+            ? isZh
+              ? '已发放'
+              : 'Granted'
+            : row.qualified_at && row.reward_eligible
+              ? isZh
+                ? '待发放'
+                : 'Pending'
+              : null}
+        </span>,
+        <div key="violation" className="grid gap-0.5 text-xs tabular-nums">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {row.user_blocked ? (
+              <span className="status-pill status-bad">
+                {isZh ? `已封禁 (${activeCount}/${exitLimit})` : `Blocked (${activeCount}/${exitLimit})`}
+              </span>
+            ) : activeCount > 0 ? (
+              <span className="status-pill status-warn">
+                {isZh ? `未达阈值 (${activeCount}/${exitLimit})` : `Below limit (${activeCount}/${exitLimit})`}
+              </span>
+            ) : (
+              <span className="text-[var(--muted)]">{isZh ? '正常 (0)' : 'Clear (0)'}</span>
+            )}
+          </div>
+          {row.violation ? (
+            <span className="text-[var(--muted)]">
+              {row.violation.reason === 'exited_mx'
+                ? isZh
+                  ? 'MX 逾期'
+                  : 'MX exit'
+                : isZh
+                  ? '提前撤回'
+                  : 'Early exit'}{' '}
+              ·{' '}
+              {row.violation.released_at
+                ? isZh
+                  ? '已解除'
+                  : 'Released'
+                : `${isZh ? '到期 ' : 'Expires '}${new Date(row.violation.expires_at).toLocaleDateString()}`}
+            </span>
+          ) : null}
+        </div>,
+        <span key="status">
+          {row.status === 'active' && row.suspended_at ? (
+            <span className="status-pill status-warn">{isZh ? '暂停供应' : 'Paused'}</span>
+          ) : (
+            statusBadge(row.status)
+          )}
+        </span>,
+        <span key="created" className="text-xs tabular-nums text-[var(--muted)]">
+          {row.created_at ? new Date(row.created_at).toLocaleDateString() : '—'}
+        </span>,
+        canSingleUnblock ? (
+          <Button
+            key="unblock"
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-ledger-single-unblock={row.id}
+            leadingIcon={<Unlock size={13} aria-hidden="true" />}
+            disabled={isBusy}
+            onClick={() => setSingleTarget(row)}
+          >
+            {text.adminDomainRewards.unblock}
+          </Button>
+        ) : (
+          <span
+            key="none"
+            className="text-xs text-[var(--muted)]"
+            title={
+              activeCount > 0
+                ? isZh
+                  ? `当前有效违规 ${activeCount}/${exitLimit}，未达封禁阈值不可解封`
+                  : `Active violations ${activeCount}/${exitLimit}; below threshold`
+                : undefined
+            }
+          >
+            —
+          </span>
+        ),
+      ],
+    };
+  });
+
+  const summary = ledgers.data?.summary;
+  const statsItems = useMemo<DataWorkbenchStatItem[]>(
+    () => [
+      { key: 'total', label: isZh ? '匹配账本' : 'Matched rows', value: summary?.total ?? null, tone: 'neutral' },
+      { key: 'distinct_users', label: isZh ? '去重用户' : 'Distinct users', value: summary?.distinct_users ?? null, tone: 'primary' },
+      { key: 'eligible_unblock_users', label: isZh ? '待解封用户' : 'Eligible unblock', value: summary?.eligible_unblock_users ?? null, tone: 'bad' },
+      { key: 'in_pool', label: isZh ? '在池中' : 'In pool', value: summary?.in_pool ?? null, tone: 'good' },
+      { key: 'exited', label: isZh ? '已退池' : 'Exited', value: summary?.exited ?? null, tone: 'warn' },
+    ],
+    [isZh, summary]
+  );
+
+  const hasActiveLedgerFilter =
+    urlState.filters.status !== 'all' ||
+    urlState.filters.violation !== 'all' ||
+    urlState.filters.event !== 'all' ||
+    Boolean(urlState.search.trim()) ||
+    Boolean(urlState.timeRange);
+
+  const resetLedgerFilter = () => {
+    urlState.resetAll();
+    setResetVersion((v) => v + 1);
   };
 
-  const scrollToConflictPanel = () => {
-    conflictPanelRef.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  const tableSortState = useMemo<DataTableSortState>(
+    () => ({
+      key: SORT_KEY_TO_COLUMN_KEY[sortKey],
+      direction: urlState.direction,
+    }),
+    [sortKey, urlState.direction]
+  );
+
+  const handleSortChange = (next: DataTableSortState) => {
+    const mapped = COLUMN_KEY_TO_SORT_KEY[next.key];
+    if (!mapped) return;
+    urlState.setSort(mapped, next.direction, { resetPage: true });
   };
 
   return (
-    <div className="admin-page grid gap-4 rewards-page">
-      {/* 精简双 Tab 顶栏（移除装饰图标框，保持纯净文字主标题） */}
-      <header className="rewards-hub-bar">
-        <div className="rewards-hub-title">
-          <h1>
-            {activeTab === 'config'
-              ? text.adminDomainRewards.settings
-              : text.adminDomainRewards.ledgers}
-          </h1>
-        </div>
-        <div className="rewards-hub-tabs">
-          <SegmentedTabs
-            size="sm"
-            value={activeTab}
-            ariaLabel={text.page['admin-domain-rewards']}
-            items={[
-              {
-                value: 'config',
-                label: text.adminDomainRewards.settings,
-                icon: <SlidersHorizontal size={14} aria-hidden="true" />,
-              },
-              {
-                value: 'ledgers',
-                label: text.adminDomainRewards.ledgers,
-                icon: <ReceiptText size={14} aria-hidden="true" />,
-              },
-            ]}
-            onValueChange={(value) => setActiveTab(value as RewardsTab)}
+    <AdminPageFrame title={text.adminDomainRewards.ledgers}>
+      <div className="admin-ledger-stack">
+        <DataWorkbenchToolbar
+          ariaLabel={text.adminDomainRewards.ledgers}
+          scopeNotice={{
+            missingSearchKeyword: urlState.missingSearchKeyword,
+            queryScopeDegraded: urlState.queryScopeDegraded,
+            onConfirmBroadenedScope: urlState.confirmBroadenedScope,
+          }}
+          timeRange={
+            <DateTimeRangePicker
+              value={urlState.timeRange}
+              onChange={(range) => urlState.setTimeRange(range)}
+              ariaLabel={isZh ? '按账本创建时间筛选' : 'Filter by ledger creation time'}
+            />
+          }
+          search={{
+            value: urlState.search,
+            onSubmit: (next) => urlState.setSearch(next),
+            resetVersion,
+            placeholder: isZh
+              ? '搜索域名、用户 ID 或邮箱（回车仅搜索）…'
+              : 'Search domain, user ID, or email (Enter searches only)…',
+            ariaLabel: isZh ? '搜索奖励账本' : 'Search reward ledgers',
+          }}
+          filters={
+            <>
+              <SelectDropdown
+                size="sm"
+                className={`console-toolbar-select${urlState.filters.status !== 'all' ? ' is-active' : ''}`}
+                value={urlState.filters.status}
+                ariaLabel={text.adminDomainRewards.colStatus}
+                onChange={(value) => urlState.setFilter('status', value as StatusFilter)}
+                options={[
+                  { value: 'all', label: text.adminDomainRewards.statusAll },
+                  { value: 'active', label: text.adminDomainRewards.statusActive },
+                  { value: 'exited_mx', label: text.adminDomainRewards.statusMx },
+                  { value: 'exited_admin', label: text.adminDomainRewards.statusAdmin },
+                  { value: 'exited_user', label: text.adminDomainRewards.statusUser },
+                ]}
+              />
+              <SelectDropdown
+                size="sm"
+                className={`console-toolbar-select${urlState.filters.violation !== 'all' ? ' is-active' : ''}`}
+                value={urlState.filters.violation}
+                ariaLabel={isZh ? '违规状态' : 'Violation status'}
+                onChange={(value) => urlState.setFilter('violation', value as ViolationFilter)}
+                options={[
+                  { value: 'all', label: isZh ? '全部违规态' : 'All violation states' },
+                  { value: 'blocked', label: isZh ? '已达阈值（待解封）' : 'Blocked (eligible)' },
+                  { value: 'active', label: isZh ? '有效违规' : 'Active violation' },
+                  { value: 'released', label: isZh ? '已解除' : 'Released' },
+                  { value: 'expired', label: isZh ? '已过期' : 'Expired' },
+                  { value: 'none', label: isZh ? '无违规' : 'No violation' },
+                ]}
+              />
+              <SelectDropdown
+                size="sm"
+                className={`console-toolbar-select${urlState.filters.event !== 'all' ? ' is-active' : ''}`}
+                value={urlState.filters.event}
+                ariaLabel={isZh ? '奖励阶段' : 'Reward stage'}
+                onChange={(value) => urlState.setFilter('event', value as EventFilter)}
+                options={[
+                  { value: 'all', label: isZh ? '全部阶段' : 'All phases' },
+                  { value: 'cooling', label: isZh ? '冷静中' : 'Cooling' },
+                  { value: 'qualified', label: isZh ? '待发放' : 'Qualified' },
+                  { value: 'granted', label: isZh ? '已发放' : 'Granted' },
+                  { value: 'paused', label: isZh ? '暂停供应' : 'Paused' },
+                  { value: 'exited', label: isZh ? '已退池' : 'Exited' },
+                ]}
+              />
+            </>
+          }
+          hasActiveFilters={hasActiveLedgerFilter}
+          onReset={resetLedgerFilter}
+          scopeAction={{
+            label: isZh ? '解封匹配' : 'Unblock matching',
+            matchingCount: eligibleMatchingUsers,
+            countBadge: (count) => (isZh ? `${count} 人` : `${count} users`),
+            disabled: !selection.canRunScopeAction || isBusy,
+            disabledReason:
+              eligibleMatchingUsers === 0
+                ? isZh
+                  ? '当前匹配结果中没有达到封禁阈值的用户'
+                  : 'No matched users have reached the block threshold'
+                : undefined,
+            loading: previewMutation.isPending && previewMutation.variables?.mode === 'matching',
+            icon: <Unlock size={13} aria-hidden="true" />,
+            onClick: () =>
+              previewMutation.mutate({ mode: 'matching', epoch: selection.selectionEpoch }),
+          }}
+          stats={statsItems}
+          statsAriaLabel={isZh ? '账本统计摘要' : 'Ledger summary'}
+          statsUnavailable={ledgers.isError}
+          refreshing={ledgers.isFetching && !ledgers.isLoading}
+          viewOptions={
+            <DataTableViewOptions
+              size="sm"
+              columns={columns}
+              hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+              onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
+              columnOrder={viewPrefs.columnOrder}
+              onMoveColumn={viewPrefs.moveColumn}
+              columnWidths={viewPrefs.columnWidths}
+              onColumnWidthChange={viewPrefs.setColumnWidth}
+              density={viewPrefs.density}
+              onDensityChange={viewPrefs.setDensity}
+              isCustomized={viewPrefs.isCustomized}
+              onResetView={viewPrefs.resetView}
+              label={text.common.view}
+              menuLabel={text.common.toggleColumns}
+              resetLabel={text.common.reset}
+              emptyLabel={text.common.noToggleColumns}
+            />
+          }
+          onRefresh={() => void ledgers.refetch()}
+          refreshDisabled={ledgers.isFetching}
+          refreshLabel={text.common.refresh}
+        />
+
+        <div className="console-list-table-box">
+          <DataTable
+            ariaLabel={text.adminDomainRewards.ledgers}
+            density={viewPrefs.density}
+            emptyLabel={text.adminDomainRewards.empty}
+            emptyTone={hasActiveLedgerFilter ? 'neutral' : 'accent'}
+            emptyIcon={
+              hasActiveLedgerFilter ? (
+                <SearchX size={18} strokeWidth={1.65} />
+              ) : (
+                <Award size={18} strokeWidth={1.65} />
+              )
+            }
+            emptyDescription={
+              hasActiveLedgerFilter
+                ? isZh
+                  ? '当前搜索或筛选下没有匹配的奖励账本。'
+                  : 'No reward ledgers match the current search or filters.'
+                : isZh
+                  ? '暂无捐赠记录'
+                  : 'No donations yet'
+            }
+            emptyAction={
+              hasActiveLedgerFilter ? (
+                <Button variant="ghost" size="sm" type="button" onClick={resetLedgerFilter}>
+                  {workbenchCopy.resetAll}
+                </Button>
+              ) : undefined
+            }
+            loading={ledgers.isLoading}
+            refreshing={ledgers.isFetching && !ledgers.isLoading}
+            loadingLabel={text.common.loading}
+            error={ledgers.isError}
+            errorLabel={queryErrorMessage(ledgers.error, text.common.loadFailed)}
+            retryLabel={text.common.retry}
+            onRetry={() => void ledgers.refetch()}
+            retryPending={ledgers.isFetching}
+            columns={columns}
+            hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+            onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
+            columnOrder={viewPrefs.columnOrder}
+            columnWidths={viewPrefs.columnWidths}
+            sortState={tableSortState}
+            onSortChange={handleSortChange}
+            hiddenLabel={text.common.noColumnsSelected}
+            showAllColumnsLabel={text.common.showAllColumns}
+            rows={rows}
           />
         </div>
-      </header>
 
-      {activeTab === 'config' ? (
-        settingsDraft.draft && settingsDraft.baseline ? (
-          <>
-            <DonationSettingsForm
-              value={settingsDraft.draft}
-              currentVersion={settingsDraft.baseline.version}
-              change={settingsDraft.setDraft}
-              pending={settingsDraft.isSaving}
-              canSubmit={effectiveDirty && !settingsDraft.conflict}
-              save={() => void settingsDraft.save()}
-              fieldErrors={settingsDraft.fieldErrors}
-              rawNumericDrafts={rawNumericDrafts}
-              onRawNumericChange={handleRawNumericChange}
-              onClearRawNumericDrafts={handleClearRawNumericDrafts}
-              onClearFieldError={settingsDraft.clearFieldError}
-              conflict={settingsDraft.conflict}
-              conflictPanelRef={conflictPanelRef}
-              onReloadLatest={() => {
-                setRawNumericDrafts({});
-                settingsDraft.adoptLatestAndReload();
-              }}
-              onRebaseLatest={settingsDraft.rebaseOntoLatest}
-              onOpenHistory={() => setHistoryOpen(true)}
-            />
-
-            <SettingsSaveBar
-              isDirty={effectiveDirty}
-              isSaving={settingsDraft.isSaving}
-              restoredFromVersion={settingsDraft.restoredFromVersion}
-              conflictVersion={settingsDraft.conflict?.currentVersion ?? null}
-              saveError={settingsDraft.saveError}
-              saveLabel={isZh ? '保存奖励配置' : 'Save reward settings'}
-              discardLabel={isZh ? '放弃更改' : 'Discard changes'}
-              onDiscard={handleResetDraft}
-              onSave={() => void settingsDraft.save()}
-              onReloadLatest={() => {
-                setRawNumericDrafts({});
-                settingsDraft.adoptLatestAndReload();
-              }}
-              onRebaseLatest={settingsDraft.rebaseOntoLatest}
-              onReviewConflict={scrollToConflictPanel}
-            />
-
-            <ConfigHistoryDrawer<DonateRewardSafeSnapshot>
-              open={historyOpen}
-              scope="donate_rewards"
-              title={isZh ? '奖励配置版本历史' : 'Reward settings history'}
-              currentVersion={settingsDraft.baseline.version}
-              isDirty={effectiveDirty}
-              items={historyItems}
-              isLoadingList={historyList.isLoading || historyList.isFetching}
-              listError={
-                historyList.isError
-                  ? historyList.error instanceof Error
-                    ? historyList.error.message
-                    : String(historyList.error)
-                  : null
-              }
-              onRefreshList={() => void historyList.refetch()}
-              selectedVersion={selectedHistoryVersion}
-              onSelectVersion={setSelectedHistoryVersion}
-              detail={historyDetail.data ?? null}
-              isLoadingDetail={historyDetail.isLoading || historyDetail.isFetching}
-              detailError={
-                historyDetail.isError
-                  ? historyDetail.error instanceof Error
-                    ? historyDetail.error.message
-                    : String(historyDetail.error)
-                  : null
-              }
-              formatFieldLabel={(field) => formatDonateFieldLabel(field, isZh)}
-              onLoadDraft={handleLoadHistoricalDraft}
-              onClose={() => setHistoryOpen(false)}
-            />
-          </>
-        ) : (
-          <div className="panel rewards-config-fallback">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              loading={settings.isFetching}
-              onClick={() => void settings.refetch()}
-              disabled={settings.isFetching}
-            >
-              {settings.isError ? text.common.refresh : text.common.loading}
-            </Button>
-          </div>
-        )
-      ) : (
-        <div className="admin-ledger-stack">
-          <div
-            className="console-list-toolbar rewards-ledger-toolbar"
-            role="toolbar"
-            aria-label={text.adminDomainRewards.ledgers}
-          >
-            {/* Row 1：左侧搜索 + 紧凑状态下拉 + 动态重置；右侧内联用户解封操作 + InfoTip */}
-            <div className="console-list-toolbar-row rewards-ledger-toolbar-row">
-              <div className="console-list-toolbar-left">
-                <label className="table-toolbar-search console-list-toolbar-search">
-                  <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
-                  <input
-                    type="search"
-                    value={q}
-                    onChange={(event) => {
-                      setQ(event.target.value);
-                      setPage(1);
-                    }}
-                    placeholder={text.adminSiteDomains.search}
-                    aria-label={text.adminSiteDomains.search}
-                  />
-                  {q ? (
-                    <button
-                      type="button"
-                      className="table-toolbar-search-clear"
-                      onClick={() => {
-                        setQ('');
-                        setPage(1);
-                      }}
-                      aria-label={text.common.clear}
-                      title={text.common.clear}
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  ) : null}
-                </label>
-                <SelectDropdown
-                  size="sm"
-                  className={`rewards-status-select ${status !== 'all' ? 'is-active' : ''}`}
-                  value={status}
-                  options={statusOptions}
-                  ariaLabel={text.adminDomainRewards.colStatus}
-                  onChange={(value) => {
-                    setStatus(value as StatusFilter);
-                    setPage(1);
-                  }}
-                />
-                {hasActiveLedgerFilter ? (
-                  <button
-                    type="button"
-                    className="rewards-toolbar-reset"
-                    onClick={resetLedgerFilter}
-                  >
-                    {text.common.reset}
-                  </button>
-                ) : null}
-              </div>
-
-              <div className="console-list-toolbar-right rewards-unblock-cluster">
-                <Input
-                  id="rewards-unblock-uid"
-                  controlSize="sm"
-                  className="rewards-unblock-input"
-                  placeholder={text.adminDomainRewards.userId}
-                  aria-label={text.adminDomainRewards.unblockSection}
-                  value={unblockId}
-                  onChange={(event) => setUnblockId(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      triggerManualUnblock();
-                    }
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  className="rewards-unblock-btn"
-                  leadingIcon={<Unlock size={13} aria-hidden="true" />}
-                  disabled={!(Number(unblockId) > 0)}
-                  onClick={triggerManualUnblock}
-                >
-                  {text.adminDomainRewards.unblock}
-                </Button>
-                <InfoTip wide text={releaseHint} label={text.adminDomainRewards.unblockSection} />
-              </div>
-            </div>
-
-            {/* Row 2（无横向分割线）：左侧只读彩色竖条统计胶囊，右侧 28px 同高视图与刷新维护簇 */}
-            <div className="rewards-toolbar-stats-row">
-              <div className="rewards-stat-pills" aria-label={isZh ? '账本统计' : 'Ledger stats'}>
-                <span className="rewards-stat-pill">
-                  <span className="rewards-stat-bar is-neutral" aria-hidden="true" />
-                  <span>{isZh ? '全部账本' : 'All ledgers'}</span>
-                  <span className="rewards-stat-value">{totalLedgers}</span>
-                </span>
-                <span className="rewards-stat-pill">
-                  <span className="rewards-stat-bar is-warn" aria-hidden="true" />
-                  <span>{isZh ? '冷却中' : 'Cooling'}</span>
-                  <span className="rewards-stat-value">{coolingLedgers}</span>
-                </span>
-                <span className="rewards-stat-pill">
-                  <span className="rewards-stat-bar is-good" aria-hidden="true" />
-                  <span>{isZh ? '已入账' : 'Granted'}</span>
-                  <span className="rewards-stat-value">{grantedLedgers}</span>
-                </span>
-                <span className="rewards-stat-pill">
-                  <span className="rewards-stat-bar is-bad" aria-hidden="true" />
-                  <span>{isZh ? '已退池' : 'Exited'}</span>
-                  <span className="rewards-stat-value">{exitedLedgers}</span>
-                </span>
-              </div>
-
-              <div className="rewards-toolbar-maint">
-                <DataTableViewOptions
-                  size="sm"
-                  columns={columns}
-                  hiddenColumnKeys={hiddenColumnKeys}
-                  onHiddenColumnKeysChange={setHiddenColumnKeys}
-                  label={text.common.view}
-                  menuLabel={text.common.toggleColumns}
-                  resetLabel={text.common.reset}
-                  emptyLabel={text.common.noToggleColumns}
-                />
-                <IconButton
-                  title={text.common.refresh}
-                  onClick={() => ledgers.refetch()}
-                  disabled={ledgers.isFetching}
-                  className={ledgers.isFetching ? 'is-pending' : ''}
-                >
-                  <RefreshCw size={14} />
-                </IconButton>
-              </div>
-            </div>
-          </div>
-
-          <div className="console-list-table-box">
-            <DataTable
-              ariaLabel={text.adminDomainRewards.ledgers}
-              density="compact"
-              emptyLabel={text.adminDomainRewards.empty}
-              emptyTone={hasActiveLedgerFilter ? 'neutral' : 'accent'}
-              emptyIcon={
-                hasActiveLedgerFilter ? (
-                  <SearchX size={18} strokeWidth={1.65} />
-                ) : (
-                  <Award size={18} strokeWidth={1.65} />
-                )
-              }
-              emptyDescription={
-                hasActiveLedgerFilter
-                  ? isZh
-                    ? '当前搜索或状态筛选下没有匹配的奖励账本。'
-                    : 'No reward ledgers match the current search or status filter.'
-                  : isZh
-                    ? '暂无捐赠记录'
-                    : 'No donations yet'
-              }
-              emptyAction={
-                hasActiveLedgerFilter ? (
-                  <Button variant="ghost" size="sm" type="button" onClick={resetLedgerFilter}>
-                    {text.common.reset}
-                  </Button>
-                ) : undefined
-              }
-              loading={ledgers.isLoading}
-              loadingLabel={text.common.loading}
-              error={ledgers.isError}
-              errorLabel={text.adminDomainRewards.empty}
-              retryLabel={text.common.retry}
-              onRetry={() => ledgers.refetch()}
-              retryPending={ledgers.isFetching}
-              columns={columns}
-              hiddenColumnKeys={hiddenColumnKeys}
-              onHiddenColumnKeysChange={setHiddenColumnKeys}
-              hiddenLabel={text.common.noColumnsSelected}
-              showAllColumnsLabel={text.common.showAllColumns}
-              rows={rows}
-            />
-          </div>
-
-          <div className="console-list-pager-bar">
-            <PaginationControls
-              page={ledgers.data?.page || page}
-              totalPages={ledgers.data?.total_pages || 1}
-              totalItems={ledgers.data?.total}
-              onPageChange={setPage}
-            />
-          </div>
+        <div className="console-list-pager-bar">
+          <PaginationControls
+            page={ledgers.data?.page || urlState.page}
+            totalPages={ledgers.data?.total_pages || 1}
+            totalItems={ledgers.data?.total}
+            onPageChange={urlState.setPage}
+            rowsPerPage={urlState.pageSize}
+            rowsPerPageOptions={[...STANDARD_PAGE_SIZE_OPTIONS]}
+            onRowsPerPageChange={urlState.setPageSize}
+            rowsPerPageLabel={text.common.rowsPerPage}
+          />
         </div>
-      )}
+      </div>
+
+      <BulkActionDock
+        count={selection.selectedCount}
+        onClear={selection.clearSelection}
+        clearLabel={isZh ? '取消选择' : 'Clear'}
+        disabled={isBusy || scopeActionsPaused}
+        clearDisabled={isBusy}
+      >
+        <button
+          type="button"
+          className="bulk-dock-btn"
+          data-bulk-unblock-selected="true"
+          disabled={isBusy || !selection.canRunSelectionAction}
+          onClick={() =>
+            previewMutation.mutate({ mode: 'selected', epoch: selection.selectionEpoch })
+          }
+        >
+          {previewMutation.isPending && previewMutation.variables?.mode === 'selected' ? (
+            <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+          ) : (
+            <Unlock size={13} aria-hidden="true" />
+          )}
+          <span>
+            {isZh
+              ? `解封所选 (${selection.selectedCount} 行 · ${selectedEligibleUserCount} 人待解封)`
+              : `Unblock selected (${selection.selectedCount} rows · ${selectedEligibleUserCount} eligible)`}
+          </span>
+        </button>
+      </BulkActionDock>
 
       <ConfirmModal
-        open={pendingUnblockId != null}
+        open={singleTarget != null}
         title={text.adminDomainRewards.unblockTitle}
-        description={`#${pendingUnblockId} · ${releaseHint}`}
+        description={
+          singleTarget
+            ? `${singleTarget.user_email || `#${singleTarget.user_id}`} · ${releaseHint}`
+            : ''
+        }
         confirmText={text.adminDomainRewards.unblock}
         cancelText={text.common.cancel}
-        confirmLoading={unblock.isPending}
+        confirmLoading={singleUnblock.isPending}
         onConfirm={() => {
-          if (pendingUnblockId != null && pendingUnblockId > 0) unblock.mutate(pendingUnblockId);
+          if (singleTarget?.user_id) {
+            singleUnblock.mutate(singleTarget.user_id);
+          }
         }}
-        onCancel={() => setPendingUnblockId(null)}
+        onCancel={() => setSingleTarget(null)}
       />
-    </div>
+
+      {bulkPreview ? (
+        <BulkUnblockPreviewDialog
+          preview={bulkPreview.data}
+          pending={executeBulkUnblock.isPending}
+          stale={!selection.isEpochCurrent(bulkPreview.epoch)}
+          onConfirm={() => executeBulkUnblock.mutate(bulkPreview.data.preview_token)}
+          onClose={() => {
+            if (!executeBulkUnblock.isPending) setBulkPreview(null);
+          }}
+        />
+      ) : null}
+    </AdminPageFrame>
+  );
+}
+
+function BulkUnblockPreviewDialog({
+  preview,
+  pending,
+  stale,
+  onConfirm,
+  onClose,
+}: {
+  preview: DonateUnblockPreviewResponse;
+  pending: boolean;
+  stale: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const titleId = useId();
+  const text = useText();
+  const isZh = useAppStore((state) => state.language) === 'zh-CN';
+  const canExecute = !pending && !stale && preview.eligible_user_count > 0 && Boolean(preview.preview_token);
+
+  return (
+    <DialogShell open titleId={titleId} onClose={onClose} style={{ width: 'min(100%, 32rem)' }}>
+      <div className="modal-header">
+        <div>
+          <h2 id={titleId}>
+            {preview.scope_mode === 'selected'
+              ? isZh
+                ? '确认解封所选范围'
+                : 'Confirm unblock for selected rows'
+              : isZh
+                ? '确认解封全部匹配范围'
+                : 'Confirm unblock for matching scope'}
+          </h2>
+        </div>
+        <IconButton className="modal-close-btn" title={text.common.close} onClick={onClose}>
+          <X size={16} />
+        </IconButton>
+      </div>
+      <div className="modal-body grid gap-3 text-sm" data-unblock-preview-modal="true">
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="panel p-3">
+            <div className="text-xs text-[var(--muted)]">{isZh ? '匹配账本行数' : 'Matched ledgers'}</div>
+            <div className="mt-1 text-lg font-semibold tabular-nums">{preview.matched_ledger_count}</div>
+          </div>
+          <div className="panel p-3">
+            <div className="text-xs text-[var(--muted)]">{isZh ? '去重后用户数' : 'Distinct users'}</div>
+            <div className="mt-1 text-lg font-semibold tabular-nums">{preview.distinct_user_count}</div>
+          </div>
+          <div className="panel border border-[var(--accent)] p-3">
+            <div className="text-xs text-[var(--muted)]">
+              {isZh ? `实际待解封人数（有效违规 ≥ ${preview.exit_limit}）` : `Eligible users (≥ ${preview.exit_limit})`}
+            </div>
+            <div className="mt-1 text-lg font-semibold tabular-nums text-[var(--accent)]">
+              {preview.eligible_user_count}
+            </div>
+          </div>
+          <div className="panel p-3">
+            <div className="text-xs text-[var(--muted)]">{isZh ? '未达阈值（不清除）' : 'Ineligible (untouched)'}</div>
+            <div className="mt-1 text-lg font-semibold tabular-nums">{preview.ineligible_user_count}</div>
+          </div>
+        </div>
+
+        <p className="m-0 rounded-md border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_75%,var(--bg))] p-3 text-xs text-[var(--muted)]">
+          {isZh
+            ? `系统按用户去重执行：对符合当前阈值（${preview.exit_limit} 次）的每位用户仅解封一次，清除其全站全部仍有效的捐赠违规记录；未达阈值用户的有效违规将完整保留，且不影响任何违规历史、登录态或其他权限。`
+            : `Deduplicated by user: each user meeting the current threshold (${preview.exit_limit}) is unblocked once, releasing all their active donation violations across the site. Ineligible users keep their violations; history, login sessions, and other permissions stay untouched.`}
+        </p>
+
+        {preview.eligible_user_count === 0 ? (
+          <div className="admin-risk admin-risk-warning" role="alert">
+            <ShieldAlert size={15} aria-hidden="true" />
+            <span>
+              <small>
+                {isZh
+                  ? '当前范围内有 0 人达到封禁阈值，无法执行解封。'
+                  : '0 users in this scope have reached the block threshold; execution is disabled.'}
+              </small>
+            </span>
+          </div>
+        ) : null}
+
+        {stale ? (
+          <div className="admin-risk admin-risk-warning" role="alert">
+            <ShieldAlert size={15} aria-hidden="true" />
+            <span>
+              <small>
+                {isZh
+                  ? '列表范围已发生变化，请关闭并重新发起预览。'
+                  : 'List scope changed since preview. Close and preview again.'}
+              </small>
+            </span>
+          </div>
+        ) : null}
+      </div>
+      <div className="modal-footer flex items-center justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={onClose} disabled={pending}>
+          {text.common.cancel}
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          data-confirm-bulk-unblock="true"
+          disabled={!canExecute}
+          loading={pending}
+          onClick={onConfirm}
+        >
+          {isZh
+            ? `确认解封 ${preview.eligible_user_count} 人`
+            : `Confirm unblock (${preview.eligible_user_count})`}
+        </Button>
+      </div>
+    </DialogShell>
   );
 }

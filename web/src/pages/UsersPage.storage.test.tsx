@@ -43,7 +43,23 @@ describe('UsersPage storage warnings', () => {
   const userPatches = vi.fn<(id: string, data: Record<string, unknown>) => Response>();
   const request = vi.fn(async (path: string, init: RequestInit) => {
     if (path === '/api/plans') return success({ plans: [] });
-    if (path.startsWith('/api/admin/users?')) return success({ plan_options: [{ id: 3, name: 'Award', code: 'pro' }], items: users, total: users.length, page: 1, total_pages: 1 });
+    if (path.startsWith('/api/admin/users?')) {
+      return success({
+        plan_options: [{ id: 3, name: 'Award', code: 'pro' }],
+        items: users,
+        total: users.length,
+        page: 1,
+        per_page: 50,
+        total_pages: 1,
+        summary: {
+          total: users.length,
+          enabled: users.filter((u) => u.enabled).length,
+          disabled: users.filter((u) => !u.enabled).length,
+          admin: users.filter((u) => u.role === 'admin').length,
+          user: users.filter((u) => u.role === 'user').length,
+        },
+      });
+    }
     if (path.startsWith('/api/admin/users/') && init.method === 'PATCH') {
       const id = path.slice('/api/admin/users/'.length);
       return userPatches(id, JSON.parse(String(init.body)));
@@ -54,8 +70,6 @@ describe('UsersPage storage warnings', () => {
     }
     throw new Error('Unexpected request');
   });
-  const field = (label: string) => Array.from(container.querySelectorAll('label')).find((node) => node.textContent === label)?.control as HTMLInputElement;
-  const save = () => container.querySelector<HTMLButtonElement>('.quota-settings-header button.btn-secondary')!;
   const render = async (user: User) => {
     await act(async () => root.render(<QueryClientProvider client={client}><UsersPage currentUser={user} /></QueryClientProvider>));
     await settle();
@@ -141,54 +155,13 @@ describe('UsersPage storage warnings', () => {
     expect(container.textContent).not.toContain('/957');
   });
 
-  it('reads the disabled value and saves only the edited alert fields, including zero and an empty template', async () => {
+  it('T13: never fetches /api/admin/quota-settings or renders global policies panel even for site Root', async () => {
+    users = [{ ...owner, id: 2, email: 'member@example.test', role: 'user', is_root: false }];
     await render(owner);
-    expect(field('用户每日公开域名建箱额度')).toBeUndefined();
-    expect(field('公开域名邮箱上限').value).toBe('5');
-    const percent = field('存储告警阈值（%）');
-    const message = field('存储告警文案');
-    expect(percent.value).toBe('0');
-    expect(message.value).toBe('旧提示');
-    expect(save().disabled).toBe(true);
-    for (const invalid of ['101', '-1', '2.5', '']) {
-      input(percent, invalid);
-      expect(save().disabled).toBe(true);
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain('0 到 100');
-    }
-    input(percent, '100');
-    input(message, '用量达到 {percent}%');
-    expect(updates).not.toHaveBeenCalled();
-    await act(async () => save().click());
-    await settle();
-    expect(updates).toHaveBeenCalledWith({
-      expected_version: 1,
-      storage_warn_percent: 100,
-      storage_warn_message: '用量达到 {percent}%'
-    });
-    expect(save().disabled).toBe(true);
-    expect(percent.value).toBe('100');
-    input(percent, '0');
-    input(message, '');
-    await act(async () => save().click());
-    await settle();
-    expect(updates).toHaveBeenLastCalledWith({
-      expected_version: 2,
-      storage_warn_percent: 0,
-      storage_warn_message: ''
-    });
-    expect(request.mock.calls.filter(([path, init]) => path === '/api/admin/quota-settings' && init.method !== 'PATCH')).toHaveLength(3);
-  });
-
-  it('keeps the draft after a rejected save and does not retry the write automatically', async () => {
-    updates.mockImplementationOnce(() => Response.json({ success: false, error: 'conflict' }, { status: 409 }));
-    await render(owner);
-    input(field('存储告警阈值（%）'), '85');
-    await act(async () => save().click());
-    await settle();
-    expect(field('存储告警阈值（%）').value).toBe('85');
-    expect(save().disabled).toBe(false);
-    expect(updates).toHaveBeenCalledTimes(1);
-    expect(updates).toHaveBeenCalledWith({ expected_version: 1, storage_warn_percent: 85 });
+    expect(container.querySelector('.quota-settings-panel')).toBeNull();
+    expect(container.querySelector('[data-testid="site-timezone-readonly-card"]')).toBeNull();
+    expect(request.mock.calls.some(([path]) => path.includes('/api/admin/quota-settings'))).toBe(false);
+    expect(request.mock.calls.some(([path]) => path.includes('per_page=50'))).toBe(true);
   });
 
   it('offers both per-order limits and a separate monthly credit override without direct plan assignment selectors', async () => {

@@ -11,8 +11,9 @@ import {
   ShieldAlert,
   ShieldCheck,
   Users,
-  type LucideIcon
+  type LucideIcon,
 } from 'lucide-react';
+import type { User } from '../../../api';
 import { currentText, useText } from '../../../locales';
 import type { Page } from '../../../store';
 import type { AdminGrowthCounts, AdminStats, TimeseriesStats } from '../../../types';
@@ -20,21 +21,20 @@ import {
   InfoTip,
   countDateRangeDays,
   formatLocalDate,
-  type DateRangeValue
+  type DateRangeValue,
 } from '../../../components/shared';
 import '../../../styles/dashboard.css';
-import {
-  formatNumber,
-  type ConfigRisk
-} from '../utils/adminFormatting';
-import {
-  BreakdownPanel,
-  DashboardAlert,
-  SummaryMetric,
-  TrendPanel
-} from './DashboardCards';
+import { hasAdminPermission, isSiteRoot } from '../permissions';
+import { formatNumber, type ConfigRisk } from '../utils/adminFormatting';
+import { BreakdownPanel, DashboardAlert, SummaryMetric, TrendPanel } from './DashboardCards';
+
+type OverviewQuickTarget = {
+  path: string;
+  page: Page;
+};
 
 export function DashboardOverview({
+  user,
   stats,
   risks,
   statsLoading,
@@ -49,8 +49,10 @@ export function DashboardOverview({
   quotaAlertsError = false,
   hasRunningCheck,
   dnsCheckError = false,
-  onOpenPage
+  onOpenPath,
+  onOpenPage,
 }: {
+  user?: User | null;
   stats?: AdminStats;
   risks: ConfigRisk[];
   statsLoading: boolean;
@@ -65,50 +67,92 @@ export function DashboardOverview({
   quotaAlertsError?: boolean;
   hasRunningCheck: boolean;
   dnsCheckError?: boolean;
-  onOpenPage: (page: Page) => void;
+  onOpenPath?: (path: string) => void;
+  onOpenPage?: (page: Page) => void;
 }) {
   const text = useText();
   const rangeDays = Math.max(1, countDateRangeDays(dateRange));
-  const { growth, isPresetWindow, hasRemoteGrowth } = resolveWindowGrowth(stats, timeseries, dateRange, rangeDays);
-  const rangeLabel = (isPresetWindow ? text.admin.dashboard.rangeLabel : text.admin.dashboard.customRangeLabel)
-    .replace('{days}', String(rangeDays));
-  const remoteGrowthLabel = hasRemoteGrowth ? rangeLabel : text.admin.dashboard.customRangeUnavailable;
+  const { growth, isPresetWindow, hasRemoteGrowth } = resolveWindowGrowth(
+    stats,
+    timeseries,
+    dateRange,
+    rangeDays
+  );
+  const rangeLabel = (
+    isPresetWindow ? text.admin.dashboard.rangeLabel : text.admin.dashboard.customRangeLabel
+  ).replace('{days}', String(rangeDays));
+  const remoteGrowthLabel = hasRemoteGrowth
+    ? rangeLabel
+    : text.admin.dashboard.customRangeUnavailable;
   const domainsTotal = stats?.total_domains ?? 0;
   const usersTotal = stats?.users ?? 0;
-  const systemRiskItems = buildSystemRiskItems(text, stats, risks, quotaAlertsTotal, quotaAlertsError, hasRunningCheck, dnsCheckError, onOpenPage);
+
+  // T13：按当前管理员权限门禁概览快捷入口，无权目标仅只读展示，避免点击跳入 403
+  const hasPermissionContext = user !== undefined;
+  const canOpenDomains = !hasPermissionContext || hasAdminPermission(user, 'domains');
+  const canOpenUsers = !hasPermissionContext || hasAdminPermission(user, 'users');
+  const canOpenQuotaAlerts = !hasPermissionContext || hasAdminPermission(user, 'overview');
+  const canOpenSiteSettings = !hasPermissionContext || isSiteRoot(user);
+
+  const openTarget = (target: OverviewQuickTarget) => {
+    if (onOpenPath) {
+      onOpenPath(target.path);
+      return;
+    }
+    onOpenPage?.(target.page);
+  };
+
+  const systemRiskItems = buildSystemRiskItems(
+    text,
+    stats,
+    risks,
+    quotaAlertsTotal,
+    quotaAlertsError,
+    hasRunningCheck,
+    dnsCheckError,
+    {
+      domains: canOpenDomains,
+      quotaAlerts: canOpenQuotaAlerts,
+      siteSettings: canOpenSiteSettings,
+    },
+    openTarget
+  );
+
   const domainBreakdown = [
     { label: text.admin.dashboard.breakdownActiveDomains, value: stats?.active_domains ?? 0, tone: 'good' as const },
     { label: text.admin.dashboard.breakdownFailedDomains, value: stats?.failed_domains ?? 0, tone: 'bad' as const },
     { label: text.admin.dashboard.breakdownPublicDomains, value: stats?.public_domains ?? 0, tone: 'focus' as const },
-    { label: text.admin.dashboard.breakdownPrivateDomains, value: stats?.private_domains ?? 0, tone: 'neutral' as const }
+    { label: text.admin.dashboard.breakdownPrivateDomains, value: stats?.private_domains ?? 0, tone: 'neutral' as const },
   ];
   const userBreakdown = [
     { label: text.admin.dashboard.breakdownEnabledUsers, value: stats?.enabled_users ?? 0, tone: 'good' as const },
     { label: text.admin.dashboard.breakdownDisabledUsers, value: stats?.disabled_users ?? 0, tone: 'bad' as const },
     { label: text.admin.dashboard.breakdownAdminUsers, value: stats?.admin_users ?? 0, tone: 'focus' as const },
-    { label: text.admin.dashboard.breakdownRegularUsers, value: stats?.regular_users ?? 0, tone: 'neutral' as const }
+    { label: text.admin.dashboard.breakdownRegularUsers, value: stats?.regular_users ?? 0, tone: 'neutral' as const },
   ];
   const mailboxBreakdown = [
     { label: text.admin.dashboard.breakdownPublicMailboxes, value: stats?.public_mailboxes ?? 0, tone: 'focus' as const },
-    { label: text.admin.dashboard.breakdownPrivateMailboxes, value: stats?.private_mailboxes ?? 0, tone: 'neutral' as const }
+    { label: text.admin.dashboard.breakdownPrivateMailboxes, value: stats?.private_mailboxes ?? 0, tone: 'neutral' as const },
   ];
   const firstPartyMessages = stats?.first_party_messages ?? stats?.messages ?? 0;
   const remoteMessages = stats?.remote_messages ?? 0;
   const remoteConnections = stats?.remote_connections ?? 0;
   const messageBreakdown = [
     { label: text.admin.dashboard.breakdownFirstPartyMessages, value: firstPartyMessages, tone: 'focus' as const },
-    { label: text.admin.dashboard.breakdownRemoteMessages, value: remoteMessages, tone: 'neutral' as const }
+    { label: text.admin.dashboard.breakdownRemoteMessages, value: remoteMessages, tone: 'neutral' as const },
   ];
   const remoteBreakdown = [
     { label: text.admin.dashboard.breakdownRemoteHealthy, value: stats?.remote_connections_healthy ?? 0, tone: 'good' as const },
     { label: text.admin.dashboard.breakdownRemoteDegraded, value: stats?.remote_connections_degraded ?? 0, tone: 'bad' as const },
     { label: text.admin.dashboard.breakdownRemoteReauth, value: stats?.remote_connections_reauthorization_required ?? 0, tone: 'bad' as const },
-    { label: text.admin.dashboard.breakdownRemoteInitial, value: stats?.remote_connections_initial ?? 0, tone: 'neutral' as const }
+    { label: text.admin.dashboard.breakdownRemoteInitial, value: stats?.remote_connections_initial ?? 0, tone: 'neutral' as const },
   ];
 
   return (
     <section className="admin-dashboard-overview" aria-labelledby="admin-dashboard-title">
-      <h2 id="admin-dashboard-title" className="sr-only">{text.admin.dashboard.title}</h2>
+      <h2 id="admin-dashboard-title" className="sr-only">
+        {text.admin.dashboard.title}
+      </h2>
 
       {statsError && <DashboardAlert label={text.admin.dashboard.statsError} onRetry={onRetryStats} />}
 
@@ -144,7 +188,11 @@ export function DashboardOverview({
           growth={growth.domains}
           growthLabel={rangeLabel}
           loading={statsLoading}
-          onClick={() => onOpenPage('admin-domains')}
+          onClick={
+            canOpenDomains
+              ? () => openTarget({ path: '/admin/domains/health', page: 'admin-domains' })
+              : undefined
+          }
         />
         <SummaryMetric
           icon={Users}
@@ -153,7 +201,11 @@ export function DashboardOverview({
           growth={growth.users}
           growthLabel={rangeLabel}
           loading={statsLoading}
-          onClick={() => onOpenPage('users')}
+          onClick={
+            canOpenUsers
+              ? () => openTarget({ path: '/admin/users', page: 'users' })
+              : undefined
+          }
         />
       </div>
 
@@ -170,18 +222,25 @@ export function DashboardOverview({
                     text.admin.dashboard.timelineRangeHint
                       .replace('{start}', dateRange.start)
                       .replace('{end}', dateRange.end)
-                      .replace('{days}', String(rangeDays))
+                      .replace('{days}', String(rangeDays)),
                   ].join('\n')}
                 />
               </h2>
             </div>
             <span className="admin-dashboard-api-chip">
               <Activity size={14} aria-hidden="true" />
-              {text.admin.dashboard.apiCallsToday.replace('{count}', formatNumber(stats?.api_usage_today ?? 0))}
+              {text.admin.dashboard.apiCallsToday.replace(
+                '{count}',
+                formatNumber(stats?.api_usage_today ?? 0)
+              )}
             </span>
           </div>
           {timeseriesError && (
-            <DashboardAlert label={text.admin.dashboard.timeseriesError} onRetry={onRetryTimeseries} compact />
+            <DashboardAlert
+              label={text.admin.dashboard.timeseriesError}
+              onRetry={onRetryTimeseries}
+              compact
+            />
           )}
           <div className="admin-dashboard-chart-grid">
             <TrendPanel
@@ -234,21 +293,38 @@ export function DashboardOverview({
               </div>
             </div>
             <div className="admin-dashboard-action-list">
-              {systemRiskItems.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  className={`admin-dashboard-action admin-dashboard-action-${item.level}`}
-                  onClick={item.onClick}
-                >
-                  <item.icon size={16} aria-hidden="true" />
-                  <span>
-                    <b>{item.title}</b>
-                    <small>{item.desc}</small>
-                  </span>
-                  <strong>{item.count}</strong>
-                </button>
-              ))}
+              {systemRiskItems.map((item) =>
+                item.onClick ? (
+                  <button
+                    key={item.key}
+                    type="button"
+                    data-risk-key={item.key}
+                    className={`admin-dashboard-action admin-dashboard-action-${item.level}`}
+                    onClick={item.onClick}
+                  >
+                    <item.icon size={16} aria-hidden="true" />
+                    <span>
+                      <b>{item.title}</b>
+                      <small>{item.desc}</small>
+                    </span>
+                    <strong>{item.count}</strong>
+                  </button>
+                ) : (
+                  <div
+                    key={item.key}
+                    data-risk-key={item.key}
+                    data-readonly="true"
+                    className={`admin-dashboard-action admin-dashboard-action-${item.level} is-readonly`}
+                  >
+                    <item.icon size={16} aria-hidden="true" />
+                    <span>
+                      <b>{item.title}</b>
+                      <small>{item.desc}</small>
+                    </span>
+                    <strong>{item.count}</strong>
+                  </div>
+                )
+              )}
             </div>
           </section>
 
@@ -261,10 +337,26 @@ export function DashboardOverview({
       </div>
 
       <div className="admin-dashboard-breakdowns">
-        <BreakdownPanel title={text.admin.dashboard.domainBreakdownTitle} total={domainsTotal} items={domainBreakdown} />
-        <BreakdownPanel title={text.admin.dashboard.userBreakdownTitle} total={usersTotal} items={userBreakdown} />
-        <BreakdownPanel title={text.admin.dashboard.mailboxBreakdownTitle} total={stats?.mailboxes ?? 0} items={mailboxBreakdown} />
-        <BreakdownPanel title={text.admin.dashboard.messageBreakdownTitle} total={firstPartyMessages + remoteMessages} items={messageBreakdown} />
+        <BreakdownPanel
+          title={text.admin.dashboard.domainBreakdownTitle}
+          total={domainsTotal}
+          items={domainBreakdown}
+        />
+        <BreakdownPanel
+          title={text.admin.dashboard.userBreakdownTitle}
+          total={usersTotal}
+          items={userBreakdown}
+        />
+        <BreakdownPanel
+          title={text.admin.dashboard.mailboxBreakdownTitle}
+          total={stats?.mailboxes ?? 0}
+          items={mailboxBreakdown}
+        />
+        <BreakdownPanel
+          title={text.admin.dashboard.messageBreakdownTitle}
+          total={firstPartyMessages + remoteMessages}
+          items={messageBreakdown}
+        />
       </div>
     </section>
   );
@@ -309,14 +401,18 @@ function resolveWindowGrowth(
   return {
     growth: {
       mailboxes: hasSeries ? sumSeries(timeseries?.new_mailboxes) : base.mailboxes,
-      messages: hasSeries ? sumSeries(timeseries?.new_messages ?? timeseries?.messages) : base.messages,
+      messages: hasSeries
+        ? sumSeries(timeseries?.new_messages ?? timeseries?.messages)
+        : base.messages,
       domains: hasSeries ? sumSeries(timeseries?.new_domains) : base.domains,
       users: hasSeries ? sumSeries(timeseries?.new_users) : base.users,
       api_calls: hasSeries ? sumSeries(timeseries?.api_calls) : base.api_calls,
-      remote_messages: hasRemoteSeries ? sumSeries(timeseries?.new_remote_messages) : (presetGrowth?.remote_messages ?? 0)
+      remote_messages: hasRemoteSeries
+        ? sumSeries(timeseries?.new_remote_messages)
+        : (presetGrowth?.remote_messages ?? 0),
     },
     isPresetWindow,
-    hasRemoteGrowth: hasRemoteSeries || presetGrowth !== null || !hasSeries
+    hasRemoteGrowth: hasRemoteSeries || presetGrowth !== null || !hasSeries,
   };
 }
 
@@ -332,7 +428,12 @@ function buildSystemRiskItems(
   quotaAlertsError: boolean,
   hasRunningCheck: boolean,
   dnsCheckError: boolean,
-  onOpenPage: (page: Page) => void
+  access: {
+    domains: boolean;
+    quotaAlerts: boolean;
+    siteSettings: boolean;
+  },
+  openTarget: (target: OverviewQuickTarget) => void
 ) {
   const failedDomains = stats?.failed_domains ?? 0;
   const staleDomains = stats?.stale_domains ?? 0;
@@ -351,7 +452,9 @@ function buildSystemRiskItems(
         .replace('{stale}', formatNumber(staleDomains))
         .replace('{expiring}', formatNumber(expiringDomains + expiredDomains)),
       count: formatNumber(domainRiskCount),
-      onClick: () => onOpenPage('admin-domains')
+      onClick: access.domains
+        ? () => openTarget({ path: '/admin/domains/health', page: 'admin-domains' })
+        : undefined,
     },
     {
       key: 'quota-alerts',
@@ -360,20 +463,29 @@ function buildSystemRiskItems(
       title: text.admin.dashboard.riskQuotaTitle,
       desc: quotaAlertsError
         ? text.admin.dashboard.riskQuotaError
-        : quotaAlertsTotal > 0 ? text.admin.dashboard.riskQuotaDesc : text.admin.dashboard.riskQuotaEmpty,
+        : quotaAlertsTotal > 0
+          ? text.admin.dashboard.riskQuotaDesc
+          : text.admin.dashboard.riskQuotaEmpty,
       count: quotaAlertsError ? '—' : formatNumber(quotaAlertsTotal),
-      onClick: () => onOpenPage('admin-quota-alerts')
+      onClick: access.quotaAlerts
+        ? () => openTarget({ path: '/admin/quota-alerts', page: 'admin-quota-alerts' })
+        : undefined,
     },
     {
       key: 'config-risks',
       icon: configRiskCount > 0 ? KeyRound : ShieldCheck,
       level: configRiskCount > 0 ? 'warning' : 'ok',
       title: text.admin.dashboard.riskConfigTitle,
-      desc: configRiskCount > 0
-        ? (stats?.dev_mode ? text.admin.dashboard.riskConfigDevMode : risks.map((risk) => risk.title).join(' / '))
-        : text.admin.dashboard.riskConfigEmpty,
+      desc:
+        configRiskCount > 0
+          ? stats?.dev_mode
+            ? text.admin.dashboard.riskConfigDevMode
+            : risks.map((risk) => risk.title).join(' / ')
+          : text.admin.dashboard.riskConfigEmpty,
       count: formatNumber(configRiskCount),
-      onClick: () => onOpenPage('admin-oauth')
+      onClick: access.siteSettings
+        ? () => openTarget({ path: '/admin/settings/registration', page: 'admin-oauth' })
+        : undefined,
     },
     {
       key: 'dns-check',
@@ -385,9 +497,15 @@ function buildSystemRiskItems(
         : hasRunningCheck
           ? text.admin.dashboard.riskDnsRunning
           : text.admin.dashboard.riskDnsDesc.replace('{stale}', formatNumber(staleDomains)),
-      count: dnsCheckError ? '—' : hasRunningCheck ? text.admin.dashboard.runningTag : formatNumber(staleDomains),
-      onClick: () => onOpenPage('admin-dns')
-    }
+      count: dnsCheckError
+        ? '—'
+        : hasRunningCheck
+          ? text.admin.dashboard.runningTag
+          : formatNumber(staleDomains),
+      onClick: access.domains
+        ? () => openTarget({ path: '/admin/domains/inspections', page: 'admin-dns' })
+        : undefined,
+    },
   ] as Array<{
     key: string;
     icon: LucideIcon;
@@ -395,6 +513,6 @@ function buildSystemRiskItems(
     title: string;
     desc: string;
     count: string;
-    onClick: () => void;
+    onClick?: () => void;
   }>;
 }

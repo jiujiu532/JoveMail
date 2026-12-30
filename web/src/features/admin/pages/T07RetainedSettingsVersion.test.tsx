@@ -7,7 +7,9 @@ import { useAppStore } from '../../../store';
 import { AdminPlansPage } from './AdminPlansPage';
 import { AdminBillingRulesPage } from './AdminBillingRulesPage';
 import { AdminPaymentSettingsPage } from './AdminPaymentSettingsPage';
-import { LoginSettingsPage } from '../../../pages/LoginSettingsPage';
+import { AdminOAuthSettingsPage } from './AdminOAuthSettingsPage';
+import { AdminLoginSecurityPage } from './AdminLoginSecurityPage';
+import { AdminRegistrationSettingsPage } from './AdminRegistrationSettingsPage';
 
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() }
@@ -126,7 +128,7 @@ describe('T07 retained settings pages version passthrough & cache sync', () => {
     expect(patches.map((p) => p.expected_version)).toEqual([1, 2]);
   });
 
-  it('LoginSettingsPage sends OAuth expected_version 0 -> 1 and segmented registration/security versions', async () => {
+  it('Site settings split pages send independent expected_version to OAuth, login-security, and registration-settings endpoints', async () => {
     let provider = {
       provider: 'github',
       name: 'GitHub',
@@ -138,29 +140,35 @@ describe('T07 retained settings pages version passthrough & cache sync', () => {
       client_id: '',
       redirect_url: 'https://mail.example.test/api/oauth/github/callback'
     };
-    let login = {
-      id: 1,
-      registration_version: 2,
-      security_version: 5,
+    let registration = {
+      version: 2,
       registration_open: false,
       email_registration_enabled: false,
-      email_verification_mode: 'internal',
+      email_verification_mode: 'internal' as const,
       internal_sender_prefix: 'no-reply',
       smtp_host: '',
       smtp_port: 587,
-      smtp_security: 'starttls',
+      smtp_security: 'starttls' as const,
       smtp_username: '',
-      smtp_password: '',
+      smtp_password_set: false,
       smtp_from_name: '',
       smtp_from_email: '',
       email_delivery_ready: false,
+      email_delivery_tested_at: null,
+      email_delivery_test_recipient: '',
+      updated_at: '2026-05-01T00:00:00Z'
+    };
+    let security = {
+      version: 5,
       turnstile_enabled: false,
       turnstile_site_key: '',
-      turnstile_secret_key: '',
-      passkey_enabled: false
+      turnstile_secret_key_set: false,
+      passkey_enabled: false,
+      updated_at: '2026-05-01T00:00:00Z'
     };
     const oauthPatches: Array<Record<string, unknown>> = [];
-    const loginPatches: Array<Record<string, unknown>> = [];
+    const securityPatches: Array<Record<string, unknown>> = [];
+    const registrationPatches: Array<Record<string, unknown>> = [];
 
     vi.stubGlobal(
       'fetch',
@@ -178,41 +186,52 @@ describe('T07 retained settings pages version passthrough & cache sync', () => {
           };
           return ok(provider);
         }
-        if (path === '/api/admin/login-settings' && (!init.method || init.method === 'GET')) {
-          return ok(login);
+        if (path === '/api/admin/login-security' && (!init.method || init.method === 'GET')) {
+          return ok(security);
         }
-        if (path === '/api/admin/login-settings' && init.method === 'PATCH') {
+        if (path === '/api/admin/login-security' && init.method === 'PATCH') {
           const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-          loginPatches.push(body);
-          if ('passkey_enabled' in body) {
-            login = {
-              ...login,
-              passkey_enabled: Boolean(body.passkey_enabled),
-              security_version: login.security_version + 1
-            };
-          } else {
-            login = {
-              ...login,
-              registration_open: Boolean(body.registration_open),
-              registration_version: login.registration_version + 1
-            };
-          }
-          return ok(login);
+          securityPatches.push(body);
+          security = {
+            ...security,
+            passkey_enabled:
+              typeof body.passkey_enabled === 'boolean'
+                ? body.passkey_enabled
+                : security.passkey_enabled,
+            version: security.version + 1
+          };
+          return ok(security);
+        }
+        if (path === '/api/admin/registration-settings' && (!init.method || init.method === 'GET')) {
+          return ok(registration);
+        }
+        if (path === '/api/admin/registration-settings' && init.method === 'PATCH') {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          registrationPatches.push(body);
+          registration = {
+            ...registration,
+            registration_open:
+              typeof body.registration_open === 'boolean'
+                ? body.registration_open
+                : registration.registration_open,
+            version: registration.version + 1
+          };
+          return ok(registration);
         }
         return ok({});
       })
     );
 
+    // 1. OAuth 首存 expected_version=0，二次编辑 expected_version=1
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
-          <LoginSettingsPage initialTab="oauth" />
+          <AdminOAuthSettingsPage />
         </QueryClientProvider>
       );
     });
     await settle();
 
-    // 1. OAuth 首存 expected_version=0，二次编辑 expected_version=1
     const editOAuth = async (cid: string, secret?: string) => {
       const cfgBtn = Array.from(container.querySelectorAll('button')).find((b) =>
         /配置|编辑/.test(b.textContent ?? '')
@@ -232,44 +251,65 @@ describe('T07 retained settings pages version passthrough & cache sync', () => {
     await editOAuth('gh-id-2');
     expect(oauthPatches.map((p) => p.expected_version)).toEqual([0, 1]);
 
-    // 2. 切换安全 Tab 切换 Passkey 两次 -> 依次携带 expected_security_version 5 -> 6
-    const secTab = container.querySelector<HTMLButtonElement>(
-      '[role="tab"][data-segmented-tab-value="security"]'
-    )!;
-    await act(async () => secTab.click());
+    // 2. 登录安全页：点击 Passkey 开关不即时发请求，点击保存栏才提交 expected_version=5 -> 6
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <AdminLoginSecurityPage />
+        </QueryClientProvider>
+      );
+    });
     await settle();
 
     const passkeySwitch = () =>
-      Array.from(container.querySelectorAll<HTMLButtonElement>('[role="switch"]')).at(-1)!;
+      container.querySelector<HTMLButtonElement>('[data-settings-field="passkey_enabled"]')!;
+    const saveSecurityBtn = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+        b.textContent?.includes('保存登录安全')
+      )!;
+
     await act(async () => passkeySwitch().click());
     await settle();
-    await act(async () => passkeySwitch().click());
+    expect(securityPatches).toHaveLength(0);
+    await act(async () => saveSecurityBtn().click());
     await settle();
 
-    expect(loginPatches.map((p) => p.expected_security_version)).toEqual([5, 6]);
-    expect(loginPatches.every((p) => !('expected_registration_version' in p))).toBe(true);
+    await act(async () => passkeySwitch().click());
+    await settle();
+    expect(securityPatches).toHaveLength(1);
+    await act(async () => saveSecurityBtn().click());
+    await settle();
 
-    // 3. 切换注册 Tab 保存 -> 携带 expected_registration_version=2
-    const regTab = container.querySelector<HTMLButtonElement>(
-      '[role="tab"][data-segmented-tab-value="registration"]'
+    expect(securityPatches.map((p) => p.expected_version)).toEqual([5, 6]);
+    expect(securityPatches.every((p) => !('expected_registration_version' in p))).toBe(true);
+
+    // 3. 注册与验证页：保存携带 expected_version=2 到 /api/admin/registration-settings
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <AdminRegistrationSettingsPage />
+        </QueryClientProvider>
+      );
+    });
+    await settle();
+
+    const regSwitch = container.querySelector<HTMLButtonElement>(
+      '[data-settings-field="registration_open"]'
     )!;
-    await act(async () => regTab.click());
-    await settle();
-
-    const regSwitch = container.querySelector<HTMLButtonElement>('[role="switch"]')!;
     await act(async () => regSwitch.click());
     await settle();
-    const saveRegBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('保存')
+    const saveRegBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('保存注册与发信设置')
     )!;
     await act(async () => saveRegBtn.click());
     await settle();
 
-    expect(loginPatches[2]).toMatchObject({
-      expected_registration_version: 2,
+    expect(registrationPatches).toHaveLength(1);
+    expect(registrationPatches[0]).toMatchObject({
+      expected_version: 2,
       registration_open: true
     });
-    expect('expected_security_version' in loginPatches[2]).toBe(false);
+    expect('expected_security_version' in registrationPatches[0]).toBe(false);
   });
 
   it('AdminBillingRulesPage and AdminPaymentSettingsPage save independently with isolated versions and caches', async () => {

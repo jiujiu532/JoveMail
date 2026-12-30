@@ -1,13 +1,45 @@
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Loader2, MessageSquare, RefreshCw, Search, SearchX, X } from 'lucide-react';
+import {
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
+  CheckCircle2,
+  Loader2,
+  MessageSquare,
+  SearchX,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
-import { ConfirmModal, DataTable, DataTableViewOptions, DialogShell, IconButton, InfoTip, PaginationControls, SearchScopeNotice, SelectDropdown } from '../../../components/shared';
-import type { DataTableColumn } from '../../../components/shared';
+import {
+  ConfirmModal,
+  DEFAULT_STANDARD_PAGE_SIZE,
+  DataTable,
+  DataTableViewOptions,
+  DataWorkbenchToolbar,
+  DateTimeRangePicker,
+  DialogShell,
+  IconButton,
+  InfoTip,
+  PaginationControls,
+  STANDARD_PAGE_SIZE_OPTIONS,
+  SelectDropdown,
+} from '../../../components/shared';
+import type {
+  DataTableColumn,
+  DataTableSortState,
+  DataWorkbenchStatItem,
+} from '../../../components/shared';
 import { Button } from '../../../components/ui';
-import { closeAdminFeedbackTicket, getAdminFeedbackTicket, listAdminFeedbackTickets, replyAdminFeedbackTicket } from '../../feedback/feedbackApi';
+import {
+  closeAdminFeedbackTicket,
+  getAdminFeedbackTicket,
+  listAdminFeedbackTickets,
+  replyAdminFeedbackTicket,
+} from '../../feedback/feedbackApi';
 import type { AdminFeedbackTicket } from '../../feedback/types';
+import { useSessionUser } from '../../../hooks/useSessionUser';
 import { useTableUrlState } from '../../../hooks/useTableUrlState';
+import { useTableViewPreferences } from '../../../hooks/useTableViewPreferences';
 import { relativeTime } from '../../../lib/display';
 import { queryKeys } from '../../../lib/queryKeys';
 import { useText } from '../../../locales';
@@ -15,10 +47,13 @@ import { useAppStore } from '../../../store';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { queryErrorMessage } from '../utils/adminFormatting';
 import '../../../styles/automation.css';
+import '../../../styles/data-workspace.css';
 
-const ADMIN_FEEDBACK_PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
 const ADMIN_FEEDBACK_STATUS_OPTIONS = ['all', 'open', 'closed'] as const;
 const ADMIN_FEEDBACK_WAITING_OPTIONS = ['all', 'admin', 'user'] as const;
+const ADMIN_FEEDBACK_SORT_KEYS = ['last_message_at', 'created_at', 'status', 'id'] as const;
+
+type AdminFeedbackSortKey = (typeof ADMIN_FEEDBACK_SORT_KEYS)[number];
 
 type AdminFeedbackFilters = {
   status: (typeof ADMIN_FEEDBACK_STATUS_OPTIONS)[number];
@@ -27,8 +62,26 @@ type AdminFeedbackFilters = {
 
 const DEFAULT_ADMIN_FEEDBACK_FILTERS: AdminFeedbackFilters = {
   status: 'all',
-  waiting: 'all'
+  waiting: 'all',
 };
+
+const SORT_KEY_TO_COLUMN_KEY: Record<AdminFeedbackSortKey, string> = {
+  last_message_at: 'updated',
+  created_at: 'created',
+  status: 'status',
+  id: 'subject',
+};
+
+const COLUMN_KEY_TO_SORT_KEY: Record<string, AdminFeedbackSortKey> = {
+  updated: 'last_message_at',
+  created: 'created_at',
+  status: 'status',
+};
+
+function defaultFeedbackSortDirection(sortKey: AdminFeedbackSortKey): 'asc' | 'desc' {
+  if (sortKey === 'status') return 'asc';
+  return 'desc';
+}
 
 export function AdminFeedbackPage() {
   const text = useText();
@@ -43,244 +96,480 @@ function AdminFeedbackPanel() {
   const text = useText();
   const isZh = useAppStore((state) => state.language) === 'zh-CN';
   const queryClient = useQueryClient();
+  const sessionUser = useSessionUser();
+  const accountScope = sessionUser?.id != null ? `u${sessionUser.id}` : 'anon';
+
   const [detailId, setDetailId] = useState<number | null>(null);
   const [closeTarget, setCloseTarget] = useState<AdminFeedbackTicket | null>(null);
-  const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
+  const [resetVersion, setResetVersion] = useState(0);
+
   const urlState = useTableUrlState<AdminFeedbackFilters>({
-    defaultPageSize: 10,
+    defaultPageSize: DEFAULT_STANDARD_PAGE_SIZE,
+    pageSizeOptions: STANDARD_PAGE_SIZE_OPTIONS,
     defaultSearch: '',
+    searchParam: 'q',
     defaultFilters: DEFAULT_ADMIN_FEEDBACK_FILTERS,
-    pageParam: 'feedbackPage',
-    pageSizeParam: 'feedbackPageSize',
-    searchParam: 'feedbackSearch',
-    filterParams: { status: 'feedbackStatus', waiting: 'feedbackWaiting' },
-    filterOptions: { status: ADMIN_FEEDBACK_STATUS_OPTIONS, waiting: ADMIN_FEEDBACK_WAITING_OPTIONS },
-    pageSizeOptions: ADMIN_FEEDBACK_PAGE_SIZE_OPTIONS
+    filterOptions: {
+      status: ADMIN_FEEDBACK_STATUS_OPTIONS,
+      waiting: ADMIN_FEEDBACK_WAITING_OPTIONS,
+    },
+    createdFromParam: 'created_from',
+    createdBeforeParam: 'created_before',
+    sortParam: 'sort',
+    directionParam: 'direction',
+    defaultSort: 'last_message_at',
+    defaultDirection: 'desc',
+    sortOptions: ADMIN_FEEDBACK_SORT_KEYS,
   });
-  const { page, pageSize, search, filters, setSearch: setFeedbackSearch, setFilters: setFeedbackFilters } = urlState;
-  const hasActiveFeedbackFilters =
-    filters.status !== DEFAULT_ADMIN_FEEDBACK_FILTERS.status ||
-    filters.waiting !== DEFAULT_ADMIN_FEEDBACK_FILTERS.waiting;
-  const hasActiveFeedbackQuery = Boolean(search.trim()) || hasActiveFeedbackFilters;
-  const [pendingFilterReset, setPendingFilterReset] = useState(false);
 
-  // useTableUrlState 的 setSearch / setFilters 各自基于当前渲染闭包写回全量状态，双条件同时清空需分步提交
-  useEffect(() => {
-    if (!pendingFilterReset) return;
-    setPendingFilterReset(false);
-    setFeedbackFilters(DEFAULT_ADMIN_FEEDBACK_FILTERS, 'replace');
-  }, [pendingFilterReset, setFeedbackFilters]);
+  const { page, pageSize, search, filters } = urlState;
+  const sortKey: AdminFeedbackSortKey = ADMIN_FEEDBACK_SORT_KEYS.includes(
+    urlState.sort as AdminFeedbackSortKey
+  )
+    ? (urlState.sort as AdminFeedbackSortKey)
+    : 'last_message_at';
 
-  const resetFeedbackQuery = () => {
-    const hasSearch = Boolean(search.trim());
-    if (hasSearch && hasActiveFeedbackFilters) {
-      setFeedbackSearch('', 'replace');
-      setPendingFilterReset(true);
-    } else if (hasSearch) {
-      setFeedbackSearch('', 'replace');
-    } else if (hasActiveFeedbackFilters) {
-      setFeedbackFilters(DEFAULT_ADMIN_FEEDBACK_FILTERS, 'replace');
-    }
-  };
-  const tickets = useQuery({
-    queryKey: queryKeys.admin.feedbackTickets(page, pageSize, search, filters),
-    queryFn: () => listAdminFeedbackTickets({
-      page,
-      per_page: pageSize,
-      search,
-      status: filters.status,
-      waiting: filters.waiting
+  const tableSortState = useMemo<DataTableSortState>(
+    () => ({
+      key: SORT_KEY_TO_COLUMN_KEY[sortKey],
+      direction: urlState.direction,
     }),
-    placeholderData: keepPreviousData,
+    [sortKey, urlState.direction]
+  );
+
+  const hasActiveFeedbackQuery =
+    Boolean(search.trim()) ||
+    filters.status !== DEFAULT_ADMIN_FEEDBACK_FILTERS.status ||
+    filters.waiting !== DEFAULT_ADMIN_FEEDBACK_FILTERS.waiting ||
+    Boolean(urlState.timeRange) ||
+    urlState.missingSearchKeyword ||
+    urlState.queryScopeDegraded;
+
+  const handleResetAll = () => {
+    urlState.resetAll({ keepPageSize: true });
+    setResetVersion((v) => v + 1);
+  };
+
+  const tickets = useQuery({
+    queryKey: [
+      ...queryKeys.admin.feedbackTicketsRoot,
+      accountScope,
+      page,
+      pageSize,
+      search.trim(),
+      filters.status,
+      filters.waiting,
+      urlState.createdFrom,
+      urlState.createdBefore,
+      sortKey,
+      urlState.direction,
+    ],
+    queryFn: ({ signal }) =>
+      listAdminFeedbackTickets(
+        {
+          page,
+          per_page: pageSize,
+          q: search.trim() || undefined,
+          status: filters.status,
+          waiting: filters.waiting,
+          created_from: urlState.createdFrom || undefined,
+          created_before: urlState.createdBefore || undefined,
+          sort: sortKey,
+          direction: urlState.direction,
+        },
+        { signal }
+      ),
     retry: false,
-    staleTime: 30_000
+    staleTime: 30_000,
   });
+
+  useEffect(() => {
+    if (tickets.isFetching || tickets.isError || !tickets.data) return;
+    const lastValidPage = Math.max(1, tickets.data.total_pages || 1);
+    if (page > lastValidPage) {
+      urlState.clampPage(lastValidPage);
+    }
+  }, [page, tickets.data, tickets.isError, tickets.isFetching, urlState]);
+
   const list = tickets.data?.items || [];
-  const columns = useMemo<DataTableColumn[]>(() => [
-    { key: 'subject', header: text.admin.feedback.colSubject, minWidth: '14rem', hideable: false, mobileTitle: true },
-    { key: 'user', header: text.admin.feedback.colUser, minWidth: '13rem', mobileSubtitle: true },
-    { key: 'status', header: text.admin.feedback.colStatus, align: 'center', width: '7rem', mobileBadge: true },
-    { key: 'waiting', header: text.admin.feedback.colWaiting, width: '8rem', mobilePriority: 1 },
-    { key: 'updated', header: text.admin.feedback.colUpdated, width: '8rem', mobilePriority: 2 },
-    { key: 'actions', role: 'actions', header: text.shareLinks.actions, align: 'right', width: '7rem', hideable: false }
-  ], [text]);
-  const feedbackTotal = tickets.data?.total ?? 0;
-  const pendingCount = list.filter((item) => item.status !== 'closed').length;
-  const closedCount = list.filter((item) => item.status === 'closed').length;
+  const summary = tickets.data?.summary;
+  const statsUnavailable = tickets.isError || (tickets.isLoading && !tickets.data);
+  const isRefreshing = tickets.isFetching && !tickets.isLoading && Boolean(tickets.data);
+
+  const columns = useMemo<DataTableColumn[]>(
+    () => [
+      {
+        key: 'subject',
+        header: text.admin.feedback.colSubject,
+        minWidth: '14rem',
+        hideable: false,
+        mobileTitle: true,
+      },
+      { key: 'user', header: text.admin.feedback.colUser, minWidth: '13rem', mobileSubtitle: true },
+      {
+        key: 'status',
+        header: text.admin.feedback.colStatus,
+        align: 'center',
+        width: '7rem',
+        sortable: true,
+        mobileBadge: true,
+      },
+      { key: 'waiting', header: text.admin.feedback.colWaiting, width: '8rem', mobilePriority: 1 },
+      {
+        key: 'updated',
+        header: text.admin.feedback.colUpdated,
+        width: '8rem',
+        sortable: true,
+        mobilePriority: 2,
+      },
+      {
+        key: 'created',
+        header: text.common.createdAt,
+        width: '8rem',
+        sortable: true,
+      },
+      {
+        key: 'actions',
+        role: 'actions',
+        header: text.shareLinks.actions,
+        align: 'right',
+        width: '7rem',
+        hideable: false,
+      },
+    ],
+    [text]
+  );
+
+  const viewPrefs = useTableViewPreferences({
+    tableId: 'admin-feedback-tickets',
+    mode: 'admin',
+    userId: sessionUser?.id ?? null,
+    schemaVersion: 1,
+    columns,
+    defaultDensity: 'default',
+  });
+
+  const statItems = useMemo<DataWorkbenchStatItem[]>(
+    () => [
+      {
+        key: 'total',
+        label: isZh ? '总工单' : 'Total',
+        value: statsUnavailable ? null : (summary?.total ?? tickets.data?.total ?? null),
+        tone: 'neutral',
+      },
+      {
+        key: 'open',
+        label: text.admin.feedback.statusOpen,
+        value: statsUnavailable || !summary ? null : summary.open,
+        tone: 'primary',
+      },
+      {
+        key: 'waiting_admin',
+        label: text.admin.feedback.waitingAdmin,
+        value: statsUnavailable || !summary ? null : summary.waiting_admin,
+        tone: 'warn',
+      },
+      {
+        key: 'waiting_user',
+        label: text.admin.feedback.waitingUser,
+        value: statsUnavailable || !summary ? null : summary.waiting_user,
+        tone: 'neutral',
+      },
+      {
+        key: 'closed',
+        label: text.admin.feedback.statusClosed,
+        value: statsUnavailable || !summary ? null : summary.closed,
+        tone: 'good',
+      },
+    ],
+    [
+      isZh,
+      statsUnavailable,
+      summary,
+      text.admin.feedback.statusClosed,
+      text.admin.feedback.statusOpen,
+      text.admin.feedback.waitingAdmin,
+      text.admin.feedback.waitingUser,
+      tickets.data?.total,
+    ]
+  );
+
+  const handleSortSelect = (next: string) => {
+    const nextKey: AdminFeedbackSortKey = ADMIN_FEEDBACK_SORT_KEYS.includes(
+      next as AdminFeedbackSortKey
+    )
+      ? (next as AdminFeedbackSortKey)
+      : 'last_message_at';
+    urlState.setSort(nextKey, defaultFeedbackSortDirection(nextKey), { resetPage: true });
+  };
+
+  const handleToggleSortDirection = () => {
+    const nextDirection = urlState.direction === 'asc' ? 'desc' : 'asc';
+    urlState.setSort(sortKey, nextDirection, { resetPage: true });
+  };
+
+  const isNonDefaultSort = sortKey !== 'last_message_at' || urlState.direction !== 'desc';
+  const effectivePage = tickets.isError ? 1 : tickets.data?.page || page;
+  const effectiveTotalPages = tickets.isError ? 1 : Math.max(1, tickets.data?.total_pages || 1);
+  const effectiveTotalItems = tickets.isError ? undefined : summary?.total ?? tickets.data?.total;
 
   return (
     <>
-      <div className="admin-ledger-stack" id="admin-feedback">
-        <div className="console-list-toolbar is-quadrant" role="toolbar" aria-label={text.admin.feedback.title}>
-          {/* Row 1：左侧搜索与工单筛选 + 动态重置，列表只读右侧自然留白 */}
-          <div className="console-list-toolbar-row">
-            <div className="console-list-toolbar-left">
-              <label className="table-toolbar-search console-list-toolbar-search" aria-label={text.admin.feedback.search}>
-                <Search size={15} className="table-toolbar-search-icon" aria-hidden="true" />
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(event) => urlState.setSearch(event.target.value, 'replace')}
-                  placeholder={text.admin.feedback.searchPlaceholder}
-                />
-                {search ? (
-                  <button
-                    type="button"
-                    className="table-toolbar-search-clear"
-                    onClick={() => urlState.setSearch('', 'replace')}
-                    aria-label={text.common.clear}
-                    title={text.common.clear}
-                  >
-                    <X size={12} aria-hidden="true" />
-                  </button>
-                ) : null}
-              </label>
+      <div className="admin-ledger-stack dwb-workspace" id="admin-feedback">
+        <DataWorkbenchToolbar
+          ariaLabel={text.admin.feedback.title}
+          scopeNotice={{
+            missingSearchKeyword: urlState.missingSearchKeyword,
+            queryScopeDegraded: urlState.queryScopeDegraded,
+            onConfirmBroadenedScope: urlState.confirmBroadenedScope,
+          }}
+          timeRange={
+            <DateTimeRangePicker
+              value={urlState.timeRange}
+              onChange={(nextRange) => urlState.setTimeRange(nextRange)}
+              ariaLabel={isZh ? '按工单创建时间筛选' : 'Filter by ticket creation time'}
+            />
+          }
+          search={{
+            value: search,
+            onSubmit: (nextKeyword) => urlState.setSearch(nextKeyword),
+            resetVersion,
+            placeholder: isZh
+              ? '搜索工单主题、用户邮箱或工单 ID...'
+              : 'Search subject, user email, or ticket ID...',
+            ariaLabel: text.admin.feedback.search,
+          }}
+          filters={
+            <>
               <SelectDropdown
                 size="sm"
-                className={filters.status !== DEFAULT_ADMIN_FEEDBACK_FILTERS.status ? 'console-toolbar-select is-active' : 'console-toolbar-select'}
+                className={
+                  filters.status !== DEFAULT_ADMIN_FEEDBACK_FILTERS.status
+                    ? 'console-toolbar-select is-active'
+                    : 'console-toolbar-select'
+                }
                 value={filters.status}
                 ariaLabel={text.admin.feedback.filterStatus}
-                onChange={(value) => urlState.setFilter('status', value as AdminFeedbackFilters['status'])}
+                onChange={(value) =>
+                  urlState.setFilter('status', value as AdminFeedbackFilters['status'])
+                }
                 options={[
                   { value: 'all', label: text.admin.feedback.filterStatusAll },
                   { value: 'open', label: text.admin.feedback.statusOpen },
-                  { value: 'closed', label: text.admin.feedback.statusClosed }
+                  { value: 'closed', label: text.admin.feedback.statusClosed },
                 ]}
               />
               <SelectDropdown
                 size="sm"
-                className={filters.waiting !== DEFAULT_ADMIN_FEEDBACK_FILTERS.waiting ? 'console-toolbar-select is-active' : 'console-toolbar-select'}
+                className={
+                  filters.waiting !== DEFAULT_ADMIN_FEEDBACK_FILTERS.waiting
+                    ? 'console-toolbar-select is-active'
+                    : 'console-toolbar-select'
+                }
                 value={filters.waiting}
                 ariaLabel={text.admin.feedback.filterWaiting}
-                onChange={(value) => urlState.setFilter('waiting', value as AdminFeedbackFilters['waiting'])}
+                onChange={(value) =>
+                  urlState.setFilter('waiting', value as AdminFeedbackFilters['waiting'])
+                }
                 options={[
                   { value: 'all', label: text.admin.feedback.filterWaitingAll },
                   { value: 'admin', label: text.admin.feedback.waitingAdmin },
-                  { value: 'user', label: text.admin.feedback.waitingUser }
+                  { value: 'user', label: text.admin.feedback.waitingUser },
                 ]}
               />
-              {hasActiveFeedbackQuery ? (
-                <button type="button" className="console-toolbar-reset" onClick={resetFeedbackQuery}>
-                  {text.common.reset}
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          {/* Row 2：左侧 28px 只读彩色竖条统计胶囊 + 提示 | 右侧 28px 表格维护控件 */}
-          <div className="external-toolbar-row-secondary">
-            <div className="external-stat-pills" aria-label={isZh ? '工单统计摘要' : 'Feedback ticket summary'}>
-              <span className="external-stat-pill">
-                <span className="external-stat-bar is-neutral" aria-hidden="true" />
-                <span>{isZh ? '总工单' : 'Total'}</span>
-                <strong className="external-stat-value">{feedbackTotal}</strong>
-              </span>
-              <span className="external-stat-pill">
-                <span className="external-stat-bar is-warn" aria-hidden="true" />
-                <span>{isZh ? '待处理' : 'Pending'}</span>
-                <strong className="external-stat-value">{pendingCount}</strong>
-              </span>
-              <span className="external-stat-pill">
-                <span className="external-stat-bar is-good" aria-hidden="true" />
-                <span>{isZh ? '已关闭' : 'Closed'}</span>
-                <strong className="external-stat-value">{closedCount}</strong>
-              </span>
-              <InfoTip wide text={text.admin.feedback.desc} />
-            </div>
-            <div className="external-toolbar-maint">
-              <DataTableViewOptions
-                columns={columns}
-                hiddenColumnKeys={hiddenColumnKeys}
-                onHiddenColumnKeysChange={setHiddenColumnKeys}
-                label={text.common.view}
-                menuLabel={text.common.toggleColumns}
-                resetLabel={text.common.reset}
-                emptyLabel={text.common.noToggleColumns}
+            </>
+          }
+          hasActiveFilters={hasActiveFeedbackQuery}
+          onReset={handleResetAll}
+          resetLabel={text.common.reset}
+          stats={statItems}
+          statsAriaLabel={isZh ? '工单统计摘要' : 'Feedback ticket summary'}
+          statsUnavailable={statsUnavailable}
+          statsUnavailableLabel={isZh ? '工单统计不可用' : 'Feedback stats unavailable'}
+          statsExtra={<InfoTip wide text={text.admin.feedback.desc} />}
+          refreshing={isRefreshing}
+          sortControl={
+            <div className="inline-flex items-center gap-1">
+              <SelectDropdown
+                size="sm"
+                align="end"
+                className={`console-toolbar-select${isNonDefaultSort ? ' is-active' : ''}`}
+                value={sortKey}
+                ariaLabel={isZh ? '工单排序方式' : 'Sort feedback tickets'}
+                onChange={handleSortSelect}
+                options={[
+                  { value: 'last_message_at', label: isZh ? '按最近回复' : 'By last reply' },
+                  { value: 'created_at', label: isZh ? '按创建时间' : 'By created time' },
+                  { value: 'status', label: isZh ? '按状态' : 'By status' },
+                  { value: 'id', label: isZh ? '按工单 ID' : 'By ticket ID' },
+                ]}
               />
-              <IconButton
-                title={text.common.refresh}
-                ariaLabel={text.common.refresh}
-                onClick={() => tickets.refetch()}
-                disabled={tickets.isFetching}
-                className={tickets.isFetching ? 'is-pending' : ''}
+              <button
+                type="button"
+                data-sort-direction-toggle="true"
+                data-direction={urlState.direction}
+                className={`inline-flex h-7 w-7 items-center justify-center rounded-[0.45rem] border bg-[var(--panel)] transition-colors hover:text-[var(--foreground)] ${
+                  isNonDefaultSort
+                    ? 'border-[var(--accent)] text-[var(--accent)]'
+                    : 'border-[var(--border)] text-[var(--muted)]'
+                }`}
+                title={
+                  urlState.direction === 'asc'
+                    ? isZh
+                      ? '当前升序，点击切换为降序'
+                      : 'Ascending — switch to descending'
+                    : isZh
+                      ? '当前降序，点击切换为升序'
+                      : 'Descending — switch to ascending'
+                }
+                aria-label={
+                  urlState.direction === 'asc'
+                    ? isZh
+                      ? '切换为降序'
+                      : 'Switch sort order to descending'
+                    : isZh
+                      ? '切换为升序'
+                      : 'Switch sort order to ascending'
+                }
+                onClick={handleToggleSortDirection}
               >
-                <RefreshCw size={14} />
-              </IconButton>
+                {urlState.direction === 'asc' ? (
+                  <ArrowUpNarrowWide size={14} aria-hidden="true" />
+                ) : (
+                  <ArrowDownWideNarrow size={14} aria-hidden="true" />
+                )}
+              </button>
             </div>
-          </div>
-        </div>
-        <SearchScopeNotice
-          missingSearchKeyword={urlState.missingSearchKeyword}
-          queryScopeDegraded={urlState.queryScopeDegraded}
-          onConfirmBroadenedScope={urlState.confirmBroadenedScope}
+          }
+          viewOptions={
+            <DataTableViewOptions
+              size="sm"
+              columns={columns}
+              hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+              onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
+              columnOrder={viewPrefs.columnOrder}
+              onMoveColumn={viewPrefs.moveColumn}
+              columnWidths={viewPrefs.columnWidths}
+              onColumnWidthChange={viewPrefs.setColumnWidth}
+              density={viewPrefs.density}
+              onDensityChange={viewPrefs.setDensity}
+              isCustomized={viewPrefs.isCustomized}
+              onResetView={viewPrefs.resetView}
+              label={text.common.view}
+              menuLabel={text.common.toggleColumns}
+              emptyLabel={text.common.noToggleColumns}
+            />
+          }
+          onRefresh={() => {
+            void tickets.refetch();
+          }}
+          refreshDisabled={tickets.isLoading}
+          refreshLabel={text.common.refresh}
         />
+
         <div className="console-list-table-box">
           <DataTable
             ariaLabel={text.admin.feedback.title}
+            density={viewPrefs.density}
+            columnOrder={viewPrefs.columnOrder}
+            columnWidths={viewPrefs.columnWidths}
+            hiddenColumnKeys={viewPrefs.hiddenColumnKeys}
+            onHiddenColumnKeysChange={viewPrefs.setHiddenColumnKeys}
+            hiddenLabel={text.common.noColumnsSelected}
+            showAllColumnsLabel={text.common.showAllColumns}
+            sortState={tableSortState}
+            onSortChange={(nextSort) => {
+              const mapped = COLUMN_KEY_TO_SORT_KEY[nextSort.key];
+              if (!mapped) return;
+              const nextDirection =
+                mapped === sortKey ? nextSort.direction : defaultFeedbackSortDirection(mapped);
+              urlState.setSort(mapped, nextDirection, { resetPage: true });
+            }}
             emptyLabel={text.admin.feedback.empty}
             emptyTone={hasActiveFeedbackQuery ? 'neutral' : 'accent'}
-            emptyIcon={hasActiveFeedbackQuery ? <SearchX size={18} strokeWidth={1.65} /> : <MessageSquare size={18} strokeWidth={1.65} />}
+            emptyIcon={
+              hasActiveFeedbackQuery ? (
+                <SearchX size={18} strokeWidth={1.65} />
+              ) : (
+                <MessageSquare size={18} strokeWidth={1.65} />
+              )
+            }
             emptyDescription={
               hasActiveFeedbackQuery
-                ? (isZh ? '当前搜索或筛选条件下没有匹配的工单。' : 'No feedback tickets match the current search or filters.')
+                ? isZh
+                  ? '当前搜索、筛选或创建时间条件下没有匹配的工单。'
+                  : 'No feedback tickets match the current search, filters, or time range.'
                 : text.admin.feedback.desc
             }
             emptyAction={
               hasActiveFeedbackQuery ? (
-                <button className="btn-ghost" type="button" onClick={resetFeedbackQuery}>
+                <button className="btn-ghost" type="button" onClick={handleResetAll}>
                   {text.common.reset}
                 </button>
               ) : undefined
             }
             loading={tickets.isLoading}
+            refreshing={isRefreshing}
             loadingLabel={text.common.loading}
             error={tickets.isError}
             errorLabel={queryErrorMessage(tickets.error, text.admin.feedback.empty)}
             retryLabel={text.common.retry}
-            onRetry={() => tickets.refetch()}
+            onRetry={() => {
+              void tickets.refetch();
+            }}
             retryPending={tickets.isFetching}
             columns={columns}
-            hiddenColumnKeys={hiddenColumnKeys}
-            onHiddenColumnKeysChange={setHiddenColumnKeys}
-            hiddenLabel={text.common.noColumnsSelected}
-            showAllColumnsLabel={text.common.showAllColumns}
             rows={list.map((ticket) => ({
               key: ticket.id,
               cells: [
                 ticket.subject,
                 ticket.user_email || `#${ticket.user_id}`,
-                <span className={`status-pill ${ticket.status === 'open' ? 'status-ok' : 'status-bad'}`}>
-                  {ticket.status === 'open' ? text.admin.feedback.statusOpen : text.admin.feedback.statusClosed}
+                <span
+                  className={`status-pill ${ticket.status === 'open' ? 'status-ok' : 'status-bad'}`}
+                >
+                  {ticket.status === 'open'
+                    ? text.admin.feedback.statusOpen
+                    : text.admin.feedback.statusClosed}
                 </span>,
                 waitingLabel(ticket, text),
                 relativeTime(ticket.last_message_at || ticket.created_at),
+                relativeTime(ticket.created_at),
                 <div className="table-actions">
-                  <IconButton title={text.admin.feedback.open} ariaLabel={`${text.admin.feedback.open} ${ticket.subject}`} onClick={() => setDetailId(ticket.id)}>
+                  <IconButton
+                    title={text.admin.feedback.open}
+                    ariaLabel={`${text.admin.feedback.open} ${ticket.subject}`}
+                    onClick={() => setDetailId(ticket.id)}
+                  >
                     <MessageSquare size={14} aria-hidden="true" />
                   </IconButton>
                   <IconButton
-                    title={canCloseAdminFeedbackTicket(ticket) ? text.admin.feedback.close : text.admin.feedback.closeNeedsReply}
+                    title={
+                      canCloseAdminFeedbackTicket(ticket)
+                        ? text.admin.feedback.close
+                        : text.admin.feedback.closeNeedsReply
+                    }
                     ariaLabel={`${text.admin.feedback.close} ${ticket.subject}`}
                     onClick={() => setCloseTarget(ticket)}
                     disabled={!canCloseAdminFeedbackTicket(ticket)}
                   >
                     <CheckCircle2 size={14} aria-hidden="true" />
                   </IconButton>
-                </div>
-              ]
+                </div>,
+              ],
             }))}
           />
         </div>
         <div className="console-list-pager-bar">
           <PaginationControls
-            page={tickets.data?.page || page}
-            totalPages={tickets.data?.total_pages || 1}
-            totalItems={tickets.data?.total}
+            page={effectivePage}
+            totalPages={effectiveTotalPages}
+            totalItems={effectiveTotalItems}
             onPageChange={urlState.setPage}
             rowsPerPage={pageSize}
-            rowsPerPageOptions={[...ADMIN_FEEDBACK_PAGE_SIZE_OPTIONS]}
+            rowsPerPageOptions={[...STANDARD_PAGE_SIZE_OPTIONS]}
             onRowsPerPageChange={urlState.setPageSize}
             rowsPerPageLabel={text.common.rowsPerPage}
+            disabled={tickets.isError}
           />
         </div>
       </div>
@@ -294,7 +583,11 @@ function AdminFeedbackPanel() {
       <ConfirmModal
         open={closeTarget !== null}
         title={text.admin.feedback.close}
-        description={closeTarget ? text.admin.feedback.closeConfirm.replace('{subject}', closeTarget.subject) : ''}
+        description={
+          closeTarget
+            ? text.admin.feedback.closeConfirm.replace('{subject}', closeTarget.subject)
+            : ''
+        }
         confirmText={text.admin.feedback.close}
         cancelText={text.common.cancel}
         danger
@@ -303,7 +596,9 @@ function AdminFeedbackPanel() {
           try {
             await closeAdminFeedbackTicket(closeTarget.id);
             await queryClient.invalidateQueries({ queryKey: queryKeys.admin.feedbackTicketsRoot });
-            await queryClient.invalidateQueries({ queryKey: queryKeys.admin.feedbackTicket(closeTarget.id) });
+            await queryClient.invalidateQueries({
+              queryKey: queryKeys.admin.feedbackTicket(closeTarget.id),
+            });
             setCloseTarget(null);
             toast.success(text.admin.feedback.closedToast);
           } catch (error) {
@@ -319,7 +614,7 @@ function AdminFeedbackPanel() {
 function AdminFeedbackDetailModal({
   ticketId,
   onClose,
-  onAskClose
+  onAskClose,
 }: {
   ticketId: number;
   onClose: () => void;
@@ -331,8 +626,8 @@ function AdminFeedbackDetailModal({
   const [replyPending, setReplyPending] = useState(false);
   const detail = useQuery({
     queryKey: queryKeys.admin.feedbackTicket(ticketId),
-    queryFn: () => getAdminFeedbackTicket(ticketId),
-    retry: false
+    queryFn: ({ signal }) => getAdminFeedbackTicket(ticketId, { signal }),
+    retry: false,
   });
   const ticket = detail.data;
 
@@ -361,7 +656,11 @@ function AdminFeedbackDetailModal({
               {(ticket.messages ?? []).map((message) => (
                 <li key={message.id} className="rounded-lg border border-[var(--border)] px-3 py-2">
                   <div className="mb-1 flex items-center justify-between gap-3 text-xs text-[var(--muted)]">
-                    <span>{message.author_role === 'admin' ? text.admin.feedback.adminRole : ticket.user_email}</span>
+                    <span>
+                      {message.author_role === 'admin'
+                        ? text.admin.feedback.adminRole
+                        : ticket.user_email}
+                    </span>
                     <span>{relativeTime(message.created_at)}</span>
                   </div>
                   <p className="whitespace-pre-wrap text-sm">{message.body}</p>
@@ -379,11 +678,17 @@ function AdminFeedbackDetailModal({
                   try {
                     await replyAdminFeedbackTicket(ticket.id, { body: next });
                     setReply('');
-                    await queryClient.invalidateQueries({ queryKey: queryKeys.admin.feedbackTicketsRoot });
-                    await queryClient.invalidateQueries({ queryKey: queryKeys.admin.feedbackTicket(ticket.id) });
+                    await queryClient.invalidateQueries({
+                      queryKey: queryKeys.admin.feedbackTicketsRoot,
+                    });
+                    await queryClient.invalidateQueries({
+                      queryKey: queryKeys.admin.feedbackTicket(ticket.id),
+                    });
                     toast.success(text.admin.feedback.repliedToast);
                   } catch (error) {
-                    toast.error(error instanceof Error ? error.message : text.admin.feedback.empty);
+                    toast.error(
+                      error instanceof Error ? error.message : text.admin.feedback.empty
+                    );
                   } finally {
                     setReplyPending(false);
                   }
@@ -402,12 +707,18 @@ function AdminFeedbackDetailModal({
                     variant="secondary"
                     onClick={() => onAskClose(ticket)}
                     disabled={!canCloseAdminFeedbackTicket(ticket)}
-                    title={canCloseAdminFeedbackTicket(ticket) ? undefined : text.admin.feedback.closeNeedsReply}
+                    title={
+                      canCloseAdminFeedbackTicket(ticket)
+                        ? undefined
+                        : text.admin.feedback.closeNeedsReply
+                    }
                   >
                     {text.admin.feedback.close}
                   </Button>
                   <Button type="submit" disabled={replyPending || !reply.trim()}>
-                    {replyPending ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : null}
+                    {replyPending ? (
+                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                    ) : null}
                     {text.admin.feedback.sendReply}
                   </Button>
                 </div>
@@ -417,14 +728,21 @@ function AdminFeedbackDetailModal({
             )}
           </>
         ) : (
-          <p className="text-sm text-[var(--muted)]">{queryErrorMessage(detail.error, text.admin.feedback.empty)}</p>
+          <p className="text-sm text-[var(--muted)]">
+            {queryErrorMessage(detail.error, text.admin.feedback.empty)}
+          </p>
         )}
       </div>
     </DialogShell>
   );
 }
 
-export function canCloseAdminFeedbackTicket(ticket: Pick<AdminFeedbackTicket, 'status' | 'last_author_role' | 'waiting' | 'messages' | 'has_admin_reply'>) {
+export function canCloseAdminFeedbackTicket(
+  ticket: Pick<
+    AdminFeedbackTicket,
+    'status' | 'last_author_role' | 'waiting' | 'messages' | 'has_admin_reply'
+  >
+) {
   if (ticket.status !== 'open') return false;
   if (ticket.has_admin_reply) return true;
   if (ticket.messages?.some((message) => message.author_role === 'admin')) return true;
@@ -439,7 +757,9 @@ export function adminFeedbackCloseErrorMessage(error: unknown, text: ReturnType<
 
 function waitingLabel(ticket: AdminFeedbackTicket, text: ReturnType<typeof useText>) {
   if (ticket.status !== 'open') return '-';
-  if (ticket.waiting === 'admin' || ticket.last_author_role === 'user') return text.admin.feedback.waitingAdmin;
-  if (ticket.waiting === 'user' || ticket.last_author_role === 'admin') return text.admin.feedback.waitingUser;
+  if (ticket.waiting === 'admin' || ticket.last_author_role === 'user')
+    return text.admin.feedback.waitingAdmin;
+  if (ticket.waiting === 'user' || ticket.last_author_role === 'admin')
+    return text.admin.feedback.waitingUser;
   return '-';
 }

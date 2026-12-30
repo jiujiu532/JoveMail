@@ -39,6 +39,7 @@ func TestDNSProviderRoutesRequireAdminSession(t *testing.T) {
 		body   any
 	}{
 		{http.MethodGet, "/api/dns-providers", nil},
+		{http.MethodGet, "/api/dns-providers/1", nil},
 		{http.MethodPost, "/api/dns-providers", map[string]any{"provider": "cloudflare", "display_name": "x", "secret": "tok"}},
 		{http.MethodPost, "/api/dns-providers/1/validate", nil},
 		{http.MethodGet, "/api/dns-providers/1/zones", nil},
@@ -329,11 +330,16 @@ func TestDNSChangeSetSanitizesAdapterError(t *testing.T) {
 	if err := db.Create(&account).Error; err != nil {
 		t.Fatal(err)
 	}
+	expiresAt := time.Now().UTC().Add(10 * time.Minute)
+	confirmToken := "test-sanitize-confirm-token"
 	cs := models.DNSChangeSet{
 		ProviderAccountID: account.ID,
+		ZoneID:            "zone-sanitize-1",
 		ZoneName:          "example.com",
 		Status:            "previewed",
 		RequestedByUserID: admin.ID,
+		PreviewExpiresAt:  &expiresAt,
+		ConfirmTokenHash:  hashDNSConfirmToken(confirmToken),
 	}
 	if err := db.Create(&cs).Error; err != nil {
 		t.Fatal(err)
@@ -367,7 +373,9 @@ func TestDNSChangeSetSanitizesAdapterError(t *testing.T) {
 		t.Fatalf("createDNSChangeSet leaked unsanitized adapter error: %s", preview.Body.String())
 	}
 
-	applied := perform(router, http.MethodPost, "/api/dns-change-sets/"+uintPath(cs.ID)+"/apply", nil, headers)
+	applied := perform(router, http.MethodPost, "/api/dns-change-sets/"+uintPath(cs.ID)+"/apply", map[string]any{
+		"confirm_token": confirmToken,
+	}, headers)
 	if applied.Code != http.StatusBadRequest {
 		t.Fatalf("apply = %d %s, want 400", applied.Code, applied.Body.String())
 	}

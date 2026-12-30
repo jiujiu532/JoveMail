@@ -28,6 +28,14 @@ export type AdminFeedbackTicket = FeedbackTicket & {
   has_admin_reply?: boolean;
 };
 
+export type AdminFeedbackSummary = {
+  total: number;
+  open: number;
+  closed: number;
+  waiting_admin: number;
+  waiting_user: number;
+};
+
 export type FeedbackTicketInput = {
   subject: string;
   body: string;

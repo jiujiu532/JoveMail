@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import zhCN from '../locales/zh-CN';
 import enUS from '../locales/en-US';
-import { parseSMTPPort } from './LoginSettingsPage';
+import { parseSMTPPort } from '../features/admin/pages/AdminRegistrationSettingsPage';
 
 describe('parseSMTPPort', () => {
   it('defaults to 587 when empty and not required', () => {

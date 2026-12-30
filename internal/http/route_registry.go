@@ -383,8 +383,9 @@ var routeContracts = []RouteContract{
 	sessionRoute(http.MethodPost, "/api/billing/exchange", "billing"),
 	sessionRoute(http.MethodPost, "/api/billing/domain-quote", "billing"),
 
-	// ===== DNS 服务商管理（8 条，AdminDNS + 本人隔离） (registerDNSProviderRoutes) =====
+	// ===== DNS 服务商管理（9 条，AdminDNS + 本人隔离） (registerDNSProviderRoutes) =====
 	adminPermRoute(http.MethodGet, "/api/dns-providers", "dns_providers", models.AdminDNS),
+	adminPermRoute(http.MethodGet, "/api/dns-providers/{id}", "dns_providers", models.AdminDNS),
 	adminPermRoute(http.MethodPost, "/api/dns-providers", "dns_providers", models.AdminDNS),
 	adminPermRoute(http.MethodPost, "/api/dns-providers/{id}/validate", "dns_providers", models.AdminDNS),
 	adminPermRoute(http.MethodGet, "/api/dns-providers/{id}/zones", "dns_providers", models.AdminDNS),
@@ -428,6 +429,8 @@ var routeContracts = []RouteContract{
 	adminPermRoute(http.MethodGet, "/api/admin/donate-rewards/settings/history/{version}", "admin_domain", models.AdminDonations),
 	adminPermRoute(http.MethodGet, "/api/admin/donate-rewards/ledgers", "admin_domain", models.AdminDonations),
 	adminPermRoute(http.MethodPost, "/api/admin/donate-rewards/users/{id}/unblock", "admin_domain", models.AdminDonations),
+	adminPermRoute(http.MethodPost, "/api/admin/donate-rewards/unblock-preview", "admin_domain", models.AdminDonations),
+	adminPermRoute(http.MethodPost, "/api/admin/donate-rewards/unblock", "admin_domain", models.AdminDonations),
 
 	// ===== 管理端：商业、套餐、订单、资金流水、钱包补偿与兑换码 (registerAdminCommercialRoutes) =====
 	adminPermRoute(http.MethodGet, "/api/admin/plans", "admin_commercial", models.AdminPlans),
@@ -473,9 +476,6 @@ var routeContracts = []RouteContract{
 	adminRootRoute(http.MethodPost, "/api/admin/registration-settings/test-email", "admin_governance"),
 	adminRootRoute(http.MethodGet, "/api/admin/login-security", "admin_governance"),
 	adminRootRoute(http.MethodPatch, "/api/admin/login-security", "admin_governance"),
-	adminRootRoute(http.MethodGet, "/api/admin/login-settings", "admin_governance"),
-	adminRootRoute(http.MethodPatch, "/api/admin/login-settings", "admin_governance"),
-	adminRootRoute(http.MethodPost, "/api/admin/login-settings/test-email", "admin_governance"),
 	adminRootRoute(http.MethodGet, "/api/admin/quota-settings", "admin_governance"),
 	adminRootRoute(http.MethodPatch, "/api/admin/quota-settings", "admin_governance"),
 	adminRootRoute(http.MethodPost, "/api/admin/site-calendar/confirm", "admin_governance"),

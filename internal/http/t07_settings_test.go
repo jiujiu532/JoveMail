@@ -302,7 +302,7 @@ func TestT07ConcurrencyConflictsAndMissingVersions(t *testing.T) {
 // 1. billing-rules 与 payment-settings 独立版本并行不覆盖 + 拒绝跨页字段 + epay_key 留空不清空/显式 clear 才清空/零泄漏；
 // 2. registration-settings 与 login-security 独立版本并行不覆盖 + 拒绝跨页字段 + smtp_password/turnstile_secret_key 脱敏铁律；
 // 3. EmailDeliverySuccessCallback 回调不覆盖并发保存的 registration_rev/security_rev 或其他列；
-// 4. 过渡兼容旧端点 billing-settings / login-settings 双版本透出与限定列条件更新。
+// 4. 已退役旧端点 billing-settings 的 GET/PATCH 均返回 404。
 func TestT07IndependentSplitScopesSecretsAndHiddenWriters(t *testing.T) {
 	db := httpTestDB(t)
 	h, router, headers := t07SettingsRouter(t, db)
@@ -729,7 +729,7 @@ func TestT07WhitelistConfigHistoryRestoreAndRollback(t *testing.T) {
 // 1. 拆分四范围缺版/<=0 返 400、OAuth 负版本返 400、billing-rules/login-security 409；
 // 2. 全部密钥（smtp_password/turnstile_secret_key/client_secret）留空保留、设值+清空返 400、显式 clear_* 清空；
 // 3. mail-planes 与 plans/:id 的 restored_from_version 合法恢复与非法值（0/不存在/>expected_version）返 400；
-// 4. 旧过渡端点 billing-settings / login-settings 的分项漏传 400、no-op 过期 409 与互不覆盖；
+// 4. 已退役旧端点 billing-settings / login-settings* 均返回 404；
 // 5. DomainCheckSettings revision=0 兼容回填升级、OAuth 环境变量默认密钥无法加密时返 503。
 func TestT07BoundaryMatrixSecretsRestoreAndLegacyPartialVersions(t *testing.T) {
 	db := httpTestDB(t)
@@ -900,40 +900,24 @@ func TestT07BoundaryMatrixSecretsRestoreAndLegacyPartialVersions(t *testing.T) {
 		t.Fatalf("plan v3 restored_from_version missing: %d %s", planHistV3.Code, planHistV3.Body.String())
 	}
 
-	// 5) 已退役的 /api/admin/billing-settings 返回 404；过渡端点 login-settings 仍保持分项版本校验与单组互不覆盖。
+	// 5) 已退役的 /api/admin/billing-settings 与 3 条 /api/admin/login-settings* 过渡路由均返回 404。
 	if res := perform(router, http.MethodPatch, "/api/admin/billing-settings", map[string]any{
 		"expected_pricing_version": 2, "topup_cents": 600, "manual_claim_note": "retired",
 	}, headers); res.Code != http.StatusNotFound {
 		t.Fatalf("retired billing-settings PATCH = %d, want 404: %s", res.Code, res.Body.String())
 	}
-
-	legacyLoginGet := perform(router, http.MethodGet, "/api/admin/login-settings", nil, headers)
-	if legacyLoginGet.Code != http.StatusOK {
-		t.Fatalf("legacy login-settings GET = %d %s", legacyLoginGet.Code, legacyLoginGet.Body.String())
-	}
-	llData := decodeEnvelope(t, legacyLoginGet.Body.Bytes())
-	if llData["registration_version"] != float64(3) || llData["security_version"] != float64(3) {
-		t.Fatalf("legacy login-settings versions = %v", llData)
-	}
-	if res := perform(router, http.MethodPatch, "/api/admin/login-settings", map[string]any{
-		"expected_registration_version": 3, "registration_open": false, "passkey_enabled": false,
-	}, headers); res.Code != http.StatusBadRequest {
-		t.Fatalf("legacy login-settings partial version = %d, want 400: %s", res.Code, res.Body.String())
-	}
-	decodeConflict409(t, perform(router, http.MethodPatch, "/api/admin/login-settings", map[string]any{
-		"expected_version": 1,
-	}, headers))
-	decodeConflict409(t, perform(router, http.MethodPatch, "/api/admin/login-settings", map[string]any{
-		"expected_registration_version": 2, "registration_open": true,
-	}, headers))
-	if res := perform(router, http.MethodPatch, "/api/admin/login-settings", map[string]any{
-		"expected_registration_version": 3, "registration_open": true, "smtp_from_name": "LegacyReg",
-	}, headers); res.Code != http.StatusOK {
-		t.Fatalf("legacy login-settings single-group patch = %d %s", res.Code, res.Body.String())
-	}
-	afterLegacyLogin := decodeEnvelope(t, perform(router, http.MethodGet, "/api/admin/login-settings", nil, headers).Body.Bytes())
-	if afterLegacyLogin["registration_version"] != float64(4) || afterLegacyLogin["security_version"] != float64(3) || afterLegacyLogin["passkey_enabled"] != true {
-		t.Fatalf("legacy login-settings clobbered security group: %v", afterLegacyLogin)
+	for _, retired := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, "/api/admin/login-settings", nil},
+		{http.MethodPatch, "/api/admin/login-settings", map[string]any{"expected_registration_version": 3, "registration_open": true}},
+		{http.MethodPost, "/api/admin/login-settings/test-email", map[string]any{"recipient": "owner@example.com"}},
+	} {
+		if res := perform(router, retired.method, retired.path, retired.body, headers); res.Code != http.StatusNotFound {
+			t.Fatalf("retired %s %s = %d, want 404: %s", retired.method, retired.path, res.Code, res.Body.String())
+		}
 	}
 
 	// 6) DomainCheckSettings 异常 revision=0 行兼容 expected_version=1 推进至 2。

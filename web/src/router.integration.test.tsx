@@ -271,7 +271,14 @@ describe('TanStack Router T02.1 & T02.2 integration', () => {
         return ok({ domain_enabled: true, advanced_enabled: true });
       }
       if (url.includes('/api/admin/announcements')) {
-        return ok([]);
+        return ok({
+          items: [],
+          total: 0,
+          page: 1,
+          per_page: 50,
+          total_pages: 1,
+          summary: { total: 0, read_records: 0 },
+        });
       }
       if (url.includes('/api/admin/feedback')) {
         return ok({ items: [], total: 0, page: 1, per_page: 10 });

@@ -29,6 +29,8 @@ export type DataWorkbenchScopeAction = {
   label: string;
   /** 跨页匹配总数（为 null 或 <= 0 时自动禁用，严禁退化为全量无条件操作） */
   matchingCount: number | null;
+  /** 可选自定义计数文案（例如按人数展示「N 人」而非默认「匹配 N 条」） */
+  countBadge?: (count: number) => string;
   disabled?: boolean;
   disabledReason?: string;
   loading?: boolean;
@@ -304,7 +306,9 @@ export function DataWorkbenchToolbar({
                   <span>{scopeAction.label}</span>
                   <span className="dwb-scope-count">
                     {scopeAction.matchingCount !== null
-                      ? copy.matchingBadge(scopeAction.matchingCount)
+                      ? scopeAction.countBadge
+                        ? scopeAction.countBadge(scopeAction.matchingCount)
+                        : copy.matchingBadge(scopeAction.matchingCount)
                       : copy.statDash}
                   </span>
                 </button>

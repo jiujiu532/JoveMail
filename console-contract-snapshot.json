@@ -31,11 +31,99 @@
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "查询公告与阅读统计",
+        "summary": "分页查询公告与阅读统计",
+        "description": "返回标准分页信封与全集阅读汇总，支持按创建时间半开区间与标题/精确 ID 搜索（不搜正文）、稳定排序与分页（1..500）。",
         "operationId": "adminListAnnouncements",
         "security": [
           {
             "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "搜索关键字（仅匹配公告标题与精确 ID，不搜正文；最长 200 字符）。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": ""
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "description": "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-01T00:00:00Z"
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-02T00:00:00Z"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "reader_count",
+                "title",
+                "id"
+              ],
+              "type": "string"
+            },
+            "example": "created_at"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向（asc 或 desc，默认 desc）。",
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "desc"
           }
         ],
         "responses": {
@@ -44,7 +132,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminAnnouncementPage"
                 }
               }
             }
@@ -284,10 +372,147 @@
           "控制台管理接口"
         ],
         "summary": "查询脱敏审计日志",
+        "description": "支持按分类、严重度、动作、目标类型、创建时间半开区间与关键字（动作/操作者/目标/精确 ID，不搜 metadata 载荷）做服务端筛选、稳定排序、分页（1..500）与全集分项统计。",
         "operationId": "adminAuditLogs",
         "security": [
           {
             "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "按日志分类筛选（all/security/activity/system）。",
+            "schema": {
+              "enum": [
+                "all",
+                "security",
+                "activity",
+                "system"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "description": "按严重度筛选（all/critical/warning/info）。",
+            "schema": {
+              "enum": [
+                "all",
+                "critical",
+                "warning",
+                "info"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "description": "按精确审计动作标识筛选（空或 all 表示不筛选）。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "target_type",
+            "in": "query",
+            "description": "按目标类型筛选（空或 all 表示不筛选）。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "综合搜索关键字（仅匹配动作、操作者、目标与精确 ID，严禁搜索 metadata 载荷；最长 200 字符）。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": ""
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "description": "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-01T00:00:00Z"
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-02T00:00:00Z"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "severity",
+                "category",
+                "action",
+                "id"
+              ],
+              "type": "string"
+            },
+            "example": "created_at"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向（asc 或 desc，默认 desc）。",
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "desc"
           }
         ],
         "responses": {
@@ -296,7 +521,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminAuditLogPage"
                 }
               }
             }
@@ -2198,12 +2423,174 @@
         "x-jovemail-domain": "admin_domain"
       }
     },
+    "/api/admin/donate-rewards/unblock": {
+      "post": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "基于预览令牌执行批量去重解封",
+        "operationId": "adminExecuteDonateUnblock",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "donations",
+        "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "admin_domain"
+      }
+    },
+    "/api/admin/donate-rewards/unblock-preview": {
+      "post": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "预演批量去重解封目标人数并签发确认令牌",
+        "operationId": "adminPreviewDonateUnblock",
+        "security": [
+          {
+            "consoleContract": [],
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "donations",
+        "x-jovemail-contract-write": true,
+        "x-jovemail-domain": "admin_domain"
+      }
+    },
     "/api/admin/donate-rewards/users/{id}/unblock": {
       "post": {
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "解除用户捐域封禁",
+        "summary": "按阈值复核解除单用户捐域封禁",
         "operationId": "adminUnblockDonateUser",
         "security": [
           {
@@ -2297,10 +2684,126 @@
           "控制台管理接口"
         ],
         "summary": "查询站点工单列表",
+        "description": "支持按状态、等待方、创建时间半开区间与关键字（主题/用户邮箱/精确 ID，不搜正文）做服务端筛选、稳定排序、分页（1..500）与全集统计汇总。",
         "operationId": "adminListFeedbackTickets",
         "security": [
           {
             "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "按工单状态筛选（all/open/closed）。",
+            "schema": {
+              "enum": [
+                "all",
+                "open",
+                "closed"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "waiting",
+            "in": "query",
+            "description": "按等待回复方筛选（all/admin/user）。",
+            "schema": {
+              "enum": [
+                "all",
+                "admin",
+                "user"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "综合搜索关键字（仅匹配主题、用户邮箱与精确工单 ID，不搜正文；最长 200 字符）。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": ""
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "description": "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-01T00:00:00Z"
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-02T00:00:00Z"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段（默认 last_message_at，始终附加 id 作为平局决胜键）。",
+            "schema": {
+              "default": "last_message_at",
+              "enum": [
+                "last_message_at",
+                "created_at",
+                "status",
+                "id"
+              ],
+              "type": "string"
+            },
+            "example": "last_message_at"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向（asc 或 desc，默认 desc）。",
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "desc"
           }
         ],
         "responses": {
@@ -2309,7 +2812,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminFeedbackTicketPage"
                 }
               }
             }
@@ -2759,246 +3262,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EnvelopeAdminLoginSecurity"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求参数错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "未认证",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "同源校验失败或无权操作",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "资源不存在或管理路由权限不足时隐匿返回",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "x-jovemail-auth": "admin_session",
-        "x-jovemail-admin-scope": "root",
-        "x-jovemail-contract-write": true,
-        "x-jovemail-domain": "admin_governance"
-      }
-    },
-    "/api/admin/login-settings": {
-      "get": {
-        "tags": [
-          "控制台管理接口"
-        ],
-        "summary": "读取登录注册与发信配置（过渡兼容接口）",
-        "operationId": "adminLoginSettings",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求参数错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "未认证",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "同源校验失败或无权操作",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "资源不存在或管理路由权限不足时隐匿返回",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "x-jovemail-auth": "admin_session",
-        "x-jovemail-admin-scope": "root",
-        "x-jovemail-contract-write": false,
-        "x-jovemail-domain": "admin_governance"
-      },
-      "patch": {
-        "tags": [
-          "控制台管理接口"
-        ],
-        "summary": "更新登录注册与发信配置（过渡兼容接口）",
-        "operationId": "adminPatchLoginSettings",
-        "security": [
-          {
-            "consoleContract": [],
-            "sessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求参数错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "未认证",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "同源校验失败或无权操作",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "资源不存在或管理路由权限不足时隐匿返回",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "x-jovemail-auth": "admin_session",
-        "x-jovemail-admin-scope": "root",
-        "x-jovemail-contract-write": true,
-        "x-jovemail-domain": "admin_governance"
-      }
-    },
-    "/api/admin/login-settings/test-email": {
-      "post": {
-        "tags": [
-          "控制台管理接口"
-        ],
-        "summary": "测试验证邮件发送（过渡兼容接口）",
-        "operationId": "adminTestLoginSettingsEmail",
-        "security": [
-          {
-            "consoleContract": [],
-            "sessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
                 }
               }
             }
@@ -5101,8 +5364,8 @@
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "读取全局配额与引导设置（含只读站点业务时区）",
-        "description": "返回全局策略、并发版本号 version 及组合后的只读 business_timezone / calendar_source / calendar_confirmed_at 字段，已退役的 user_daily_public_mailbox_limit 恒为 0。",
+        "summary": "读取全局策略与导出保留设置（含只读站点业务时区）",
+        "description": "返回全局策略、后台导出成品保留小时数 export_retention_hours（默认 24，范围 1..168）、并发版本号 version 及只读 business_timezone / calendar_source / calendar_confirmed_at 字段，已退役的 user_daily_public_mailbox_limit 恒为 0。",
         "operationId": "adminQuotaSettings",
         "security": [
           {
@@ -5180,8 +5443,8 @@
         "tags": [
           "控制台管理接口"
         ],
-        "summary": "更新全局配额与引导设置（拒绝任意时区字段写入）",
-        "description": "必须携带 expected_version；拒绝非零已退役公开域日限与任意时区/未知字段（400 零写入）；版本冲突返回 409 VERSION_CONFLICT。",
+        "summary": "更新全局策略与导出保留设置（拒绝任意时区字段写入）",
+        "description": "必须携带 expected_version；export_retention_hours 仅接受 1..168；拒绝非零已退役公开域日限与任意时区/未知字段（400 零写入）；版本冲突返回 409 VERSION_CONFLICT。",
         "operationId": "adminPatchQuotaSettings",
         "security": [
           {
@@ -6558,10 +6821,128 @@
           "控制台管理接口"
         ],
         "summary": "治理视图列出分享链接",
+        "description": "支持按状态、资源类型、创建时间半开区间与关键字（前缀/所有者/目标邮箱/精确 ID，不搜备注）做服务端筛选、稳定排序、分页（1..500）与全集统计，绝不暴露提取码或明文 token。",
         "operationId": "adminListShareLinks",
         "security": [
           {
             "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "按分享状态筛选（all/active/revoked/expired）。",
+            "schema": {
+              "enum": [
+                "all",
+                "active",
+                "revoked",
+                "expired"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "resource_type",
+            "in": "query",
+            "description": "按资源类型筛选（all/mailbox/remote_connection）。",
+            "schema": {
+              "enum": [
+                "all",
+                "mailbox",
+                "remote_connection"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "综合搜索关键字（匹配前缀、所有者邮箱、目标邮箱与精确 ID，不搜备注明文；最长 200 字符）。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": ""
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "description": "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-01T00:00:00Z"
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-02T00:00:00Z"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "expires_at",
+                "access_count",
+                "last_accessed_at",
+                "id"
+              ],
+              "type": "string"
+            },
+            "example": "created_at"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向（asc 或 desc，默认 desc）。",
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "desc"
           }
         ],
         "responses": {
@@ -6570,7 +6951,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminShareLinkPage"
                 }
               }
             }
@@ -7640,10 +8021,159 @@
           "控制台管理接口"
         ],
         "summary": "分页查询用户列表",
+        "description": "支持按角色、状态、有效套餐、创建时间半开区间与关键字（邮箱/昵称/API Key 前缀/精确 ID）做服务端筛选、稳定排序、分页（1..500）与全集统计汇总。",
         "operationId": "adminListUsers",
         "security": [
           {
             "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "description": "兼容每页条数别名（1..500，与 per_page 同传时须一致）。",
+            "schema": {
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "综合搜索关键字（匹配邮箱、昵称、API Key 名称/前缀与精确正整数 ID；最长 200 字符）。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": "user@example.test"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "兼容搜索关键字别名。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": ""
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "description": "按账号角色筛选（all/admin/user）。",
+            "schema": {
+              "enum": [
+                "all",
+                "admin",
+                "user"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "按启用状态筛选（all/enabled/disabled）。",
+            "schema": {
+              "enum": [
+                "all",
+                "enabled",
+                "disabled"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "plan_id",
+            "in": "query",
+            "description": "按有效套餐筛选（all/free/none 或正整数套餐 ID）。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "description": "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-01T00:00:00Z"
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-02T00:00:00Z"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "email",
+                "used_today",
+                "total_used",
+                "last_used_at",
+                "id"
+              ],
+              "type": "string"
+            },
+            "example": "created_at"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向（asc 或 desc，默认 desc）。",
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "desc"
           }
         ],
         "responses": {
@@ -8906,10 +9436,129 @@
           "控制台管理接口"
         ],
         "summary": "治理视图列出 Webhook",
+        "description": "支持按状态、作用域、创建时间半开区间与关键字（名称/URL/所有者/域名/邮箱/精确 ID，不搜密钥与载荷）做服务端筛选、稳定排序、分页（1..500）与全集统计。",
         "operationId": "adminListWebhooks",
         "security": [
           {
             "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "按端点状态筛选（all/enabled/disabled/failing）。",
+            "schema": {
+              "enum": [
+                "all",
+                "enabled",
+                "disabled",
+                "failing"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "按监听范围筛选（any 表示不筛选；all/domain/mailbox 分别对应全站/域名/邮箱范围）。",
+            "schema": {
+              "enum": [
+                "any",
+                "all",
+                "domain",
+                "mailbox"
+              ],
+              "type": "string"
+            },
+            "example": "any"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "综合搜索关键字（匹配名称、URL、所有者邮箱、域名、邮箱与精确 ID，不搜密钥与载荷；最长 200 字符）。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": ""
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "description": "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-01T00:00:00Z"
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-02T00:00:00Z"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "failure_count",
+                "last_success_at",
+                "last_failure_at",
+                "id"
+              ],
+              "type": "string"
+            },
+            "example": "created_at"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向（asc 或 desc，默认 desc）。",
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "desc"
           }
         ],
         "responses": {
@@ -8918,7 +9567,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                  "$ref": "#/components/schemas/EnvelopeAdminWebhookPage"
                 }
               }
             }
@@ -9761,6 +10410,98 @@
         "x-jovemail-domain": "dns_providers"
       }
     },
+    "/api/dns-providers/{id}": {
+      "get": {
+        "tags": [
+          "控制台 DNS 管理"
+        ],
+        "summary": "查看本人单个 DNS 服务商安全元数据",
+        "operationId": "adminGetDNSProvider",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeConsoleGeneric"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "dns",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "dns_providers"
+      }
+    },
     "/api/dns-providers/{id}/change-sets": {
       "post": {
         "tags": [
@@ -10214,6 +10955,245 @@
   },
   "components": {
     "schemas": {
+      "AdminAnnouncementItem": {
+        "additionalProperties": false,
+        "properties": {
+          "admin_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "content": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "reader_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "content",
+          "admin_id",
+          "created_at",
+          "updated_at",
+          "reader_count"
+        ],
+        "type": "object"
+      },
+      "AdminAnnouncementPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminAnnouncementItem"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AdminAnnouncementSummary"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "AdminAnnouncementSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "read_records": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "read_records"
+        ],
+        "type": "object"
+      },
+      "AdminAuditLogItem": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "security",
+              "activity",
+              "system"
+            ],
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "metadata": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "critical",
+              "warning",
+              "info"
+            ],
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "target_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "category",
+          "severity",
+          "action",
+          "actor",
+          "target_type",
+          "target_id",
+          "target",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "AdminAuditLogPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminAuditLogItem"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AdminAuditLogSummary"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "AdminAuditLogSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "activity": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "critical": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "info": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "security": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "system": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "warning": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "security",
+          "activity",
+          "system",
+          "critical",
+          "warning",
+          "info"
+        ],
+        "type": "object"
+      },
       "AdminBillingRules": {
         "additionalProperties": false,
         "properties": {
@@ -10861,6 +11841,138 @@
         },
         "required": [
           "expected_version"
+        ],
+        "type": "object"
+      },
+      "AdminFeedbackSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "closed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "open": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "waiting_admin": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "waiting_user": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "open",
+          "closed",
+          "waiting_admin",
+          "waiting_user"
+        ],
+        "type": "object"
+      },
+      "AdminFeedbackTicketItem": {
+        "additionalProperties": false,
+        "properties": {
+          "closed_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "has_admin_reply": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "last_author_role": {
+            "type": "string"
+          },
+          "last_message_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "user_email": {
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "waiting": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "subject",
+          "status",
+          "last_author_role",
+          "created_at",
+          "user_id",
+          "user_email",
+          "has_admin_reply"
+        ],
+        "type": "object"
+      },
+      "AdminFeedbackTicketPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminFeedbackTicketItem"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AdminFeedbackSummary"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages",
+          "summary"
         ],
         "type": "object"
       },
@@ -12369,6 +13481,14 @@
           "enable_user_onboarding": {
             "type": "boolean"
           },
+          "export_retention_hours": {
+            "default": 24,
+            "description": "后台导出成品保留小时数（范围 1..168，默认 24，到期自动清理）。",
+            "format": "int32",
+            "maximum": 168,
+            "minimum": 1,
+            "type": "integer"
+          },
           "id": {
             "format": "uint64",
             "type": "integer"
@@ -12409,6 +13529,7 @@
           "require_public_domain_for_quota",
           "enable_user_onboarding",
           "storage_warn_percent",
+          "export_retention_hours",
           "business_timezone"
         ],
         "type": "object"
@@ -12421,6 +13542,12 @@
           },
           "expected_version": {
             "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "export_retention_hours": {
+            "format": "int32",
+            "maximum": 168,
             "minimum": 1,
             "type": "integer"
           },
@@ -12951,6 +14078,194 @@
           "grant_id",
           "action",
           "old_start"
+        ],
+        "type": "object"
+      },
+      "AdminShareLinkItem": {
+        "additionalProperties": false,
+        "properties": {
+          "access_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "key_set": {
+            "type": "boolean"
+          },
+          "last_accessed_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "mailbox_email": {
+            "type": "string"
+          },
+          "mailbox_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "mailbox_owner_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          },
+          "owner_email": {
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "owner_role": {
+            "type": "string"
+          },
+          "remote_connection": {
+            "$ref": "#/components/schemas/AdminShareLinkRemoteSummary",
+            "nullable": true
+          },
+          "remote_connection_address": {
+            "type": "string"
+          },
+          "remote_connection_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "resource_type": {
+            "enum": [
+              "mailbox",
+              "remote_connection"
+            ],
+            "type": "string"
+          },
+          "revoked_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "token_prefix": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "resource_type",
+          "token_prefix",
+          "key_set",
+          "access_count",
+          "created_at",
+          "updated_at",
+          "owner_id"
+        ],
+        "type": "object"
+      },
+      "AdminShareLinkPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminShareLinkItem"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AdminShareLinkSummary"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "AdminShareLinkRemoteSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "provider_kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "provider_kind"
+        ],
+        "type": "object"
+      },
+      "AdminShareLinkSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "expired": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "revoked": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "active",
+          "revoked",
+          "expired"
         ],
         "type": "object"
       },
@@ -13692,6 +15007,15 @@
             "format": "int32",
             "type": "integer"
           },
+          "plan_options": {
+            "items": {
+              "$ref": "#/components/schemas/AdminUserPlanOption"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AdminUserSummary"
+          },
           "total": {
             "format": "int64",
             "type": "integer"
@@ -13706,7 +15030,62 @@
           "page",
           "per_page",
           "total",
-          "total_pages"
+          "total_pages",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "AdminUserPlanOption": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "type": "object"
+      },
+      "AdminUserSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "admin": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "disabled": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "enabled": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "user": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "enabled",
+          "disabled",
+          "admin",
+          "user"
         ],
         "type": "object"
       },
@@ -13785,6 +15164,171 @@
         "required": [
           "due_cents",
           "reason"
+        ],
+        "type": "object"
+      },
+      "AdminWebhookItem": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "disabled_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "domain_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "domain_name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "events": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "failure_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "last_failure_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "last_success_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "mailbox_email": {
+            "type": "string"
+          },
+          "mailbox_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner_email": {
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "owner_role": {
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "all",
+              "domain",
+              "mailbox"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "owner_id",
+          "name",
+          "url",
+          "enabled",
+          "events",
+          "scope",
+          "failure_count",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "AdminWebhookPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminWebhookItem"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "per_page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AdminWebhookSummary"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pages": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "total",
+          "total_pages",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "AdminWebhookSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "disabled": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "enabled": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "failing": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "enabled",
+          "disabled",
+          "failing"
         ],
         "type": "object"
       },
@@ -14581,6 +16125,56 @@
         ],
         "type": "object"
       },
+      "EnvelopeAdminAnnouncementPage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminAnnouncementPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminAuditLogPage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminAuditLogPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeAdminBillingRules": {
         "additionalProperties": false,
         "properties": {
@@ -14715,6 +16309,31 @@
           },
           "data": {
             "$ref": "#/components/schemas/AdminDomainCheckSettings"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminFeedbackTicketPage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminFeedbackTicketPage"
           },
           "error": {
             "nullable": true,
@@ -15209,6 +16828,31 @@
         ],
         "type": "object"
       },
+      "EnvelopeAdminShareLinkPage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminShareLinkPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeAdminTransactionDetail": {
         "additionalProperties": false,
         "properties": {
@@ -15343,6 +16987,31 @@
           },
           "data": {
             "$ref": "#/components/schemas/AdminWalletOperationSettleData"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeAdminWebhookPage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminWebhookPage"
           },
           "error": {
             "nullable": true,

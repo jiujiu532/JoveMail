@@ -264,6 +264,17 @@ func TestDonateSettingsPreviewAndAccountDrawAfterWithdrawal(t *testing.T) {
 	request(&owner, "POST", "/api/donate-rewards/draws", gin.H{}, 409)
 	release := fmt.Sprintf("/api/admin/donate-rewards/users/%d/unblock", owner.ID)
 	request(&owner, "POST", release, gin.H{}, 404)
+	// 默认 exit_limit=3 时仅 1 次违规未达封禁阈值，单人解封必须拒绝并返回 409 且保留有效违规。
+	request(&manager, "POST", release, gin.H{}, 409)
+	me = request(&owner, "GET", donateMePath, nil, 200)
+	if me["donate_exit_count"] != float64(1) {
+		t.Fatalf("unreached threshold must preserve active violation: %+v", me)
+	}
+	// 将生效阈值下调至 1 后，用户达到封禁阈值，单人解封生效并清除全部有效违规。
+	latestSettings := request(&manager, "GET", donateSettingsPath, nil, 200)
+	latestSettings["expected_version"] = latestSettings["version"]
+	latestSettings["exit_limit"] = 1
+	request(&manager, "PUT", donateSettingsPath, latestSettings, 200)
 	request(&manager, "POST", release, gin.H{}, 200)
 	var violation models.DonateViolation
 	if err := db.First(&violation).Error; err != nil || violation.ReleasedBy == nil || *violation.ReleasedBy != manager.ID {

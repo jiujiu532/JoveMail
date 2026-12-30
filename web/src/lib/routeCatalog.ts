@@ -276,7 +276,10 @@ const ADMIN_LANDING_ORDER: ReadonlyArray<{
   { path: '/admin/share-links', page: 'admin-share-links', rule: { kind: 'permission', permission: 'shares' }, delivered: true },
   { path: '/admin/webhooks', page: 'admin-webhooks', rule: { kind: 'permission', permission: 'webhooks' }, delivered: true },
   { path: '/admin/audit', page: 'admin-audit', rule: { kind: 'permission', permission: 'audit' }, delivered: true },
+  { path: '/admin/settings/registration', page: 'admin-oauth', rule: { kind: 'root' }, delivered: true },
   { path: '/admin/settings/oauth', page: 'admin-oauth', rule: { kind: 'root' }, delivered: true },
+  { path: '/admin/settings/security', page: 'admin-oauth', rule: { kind: 'root' }, delivered: true },
+  { path: '/admin/settings/policies', page: 'admin-oauth', rule: { kind: 'root' }, delivered: true },
 ];
 
 /** 已交付的个人工作台主页面路径集合（不含未交付过渡页与对象子页，供 /app 跳转器与视角记忆校验）。 */
@@ -400,12 +403,17 @@ export function standardPathToPage(pathname: string): Page | null {
   // 新拆分的二级叶子映射回过渡期的父/关联页面标识，便于外壳面包屑与视角判定
   if (normalized === '/admin/domains/inspections/settings') return 'admin-dns';
   if (normalized === '/admin/domain-rewards/settings') return 'admin-domain-rewards';
-  if (normalized === '/admin/settings/registration' || normalized === '/admin/settings/security') return 'admin-oauth';
+  if (
+    normalized === '/admin/settings/registration' ||
+    normalized === '/admin/settings/security' ||
+    normalized === '/admin/settings/policies'
+  ) {
+    return 'admin-oauth';
+  }
   if (normalized === '/admin/billing/transactions' || normalized === '/admin/billing/rules' || normalized === '/admin/billing/payments') {
     return 'admin-orders';
   }
   if (normalized === '/admin/tasks') return 'admin-overview';
-  if (normalized === '/admin/settings/policies') return 'users';
   if (normalized === '/app/donations') return 'domain-management';
   if (normalized === '/app/tasks' || normalized === '/app/account') return 'dashboard';
 

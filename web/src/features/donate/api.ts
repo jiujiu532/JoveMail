@@ -1,5 +1,4 @@
 import { api, postJSON } from '../../api';
-import type { PaginatedResponse } from '../../api';
 import { requestId as generateRequestId } from '../billing/contracts';
 import {
   internalOpenapiClient,
@@ -7,14 +6,17 @@ import {
   type InternalApiSchema
 } from '../../lib/openapiClient';
 import type {
-  AdminSiteDomainItem,
+  AdminDonateLedgersResponse,
+  AdminSiteDomainsResponse,
   DonateDrawResult,
   DonateMe,
   DonateRewardHistoryDetail,
   DonateRewardHistorySummary,
   DonateRewardSettings,
   DonateRewardSettingsUpdateInput,
-  DonateLedger,
+  DonateUnblockExecuteResponse,
+  DonateUnblockPreviewRequest,
+  DonateUnblockPreviewResponse,
   DonationOffer,
 } from './types';
 
@@ -41,9 +43,10 @@ export function drawDonateReward(requestId?: string) {
   return postJSON<DonateDrawResult>('/api/donate-rewards/draws', { request_id: id });
 }
 
-export function listAdminSiteDomains(params: URLSearchParams) {
-  return api<PaginatedResponse<AdminSiteDomainItem>>(
-    `/api/admin/site-domains?${params.toString()}`
+export function listAdminSiteDomains(params: URLSearchParams, options?: { signal?: AbortSignal }) {
+  return api<AdminSiteDomainsResponse>(
+    `/api/admin/site-domains?${params.toString()}`,
+    options?.signal ? { signal: options.signal } : undefined
   );
 }
 
@@ -51,9 +54,14 @@ export function kickAdminSiteDomain(id: number) {
   return postJSON(`/api/admin/site-domains/${id}/kick`, {});
 }
 
-export async function fetchDonateRewardSettings(): Promise<DonateRewardSettings> {
+export async function fetchDonateRewardSettings(options?: {
+  signal?: AbortSignal;
+}): Promise<DonateRewardSettings> {
   return unwrapInternalApiResult<InternalApiSchema<'EnvelopeDonateRewardSettings'>>(
-    await internalOpenapiClient.GET('/api/admin/donate-rewards/settings')
+    await internalOpenapiClient.GET(
+      '/api/admin/donate-rewards/settings',
+      options?.signal ? { signal: options.signal } : undefined
+    )
   );
 }
 
@@ -67,30 +75,53 @@ export async function saveDonateRewardSettings(
   );
 }
 
-export async function listDonateRewardSettingsHistory(): Promise<{
+export async function listDonateRewardSettingsHistory(options?: {
+  signal?: AbortSignal;
+}): Promise<{
   items: DonateRewardHistorySummary[];
 }> {
   return unwrapInternalApiResult<InternalApiSchema<'EnvelopeConfigHistoryList'>>(
-    await internalOpenapiClient.GET('/api/admin/donate-rewards/settings/history')
+    await internalOpenapiClient.GET(
+      '/api/admin/donate-rewards/settings/history',
+      options?.signal ? { signal: options.signal } : undefined
+    )
   );
 }
 
 export async function getDonateRewardSettingsHistoryVersion(
-  version: number
+  version: number,
+  options?: { signal?: AbortSignal }
 ): Promise<DonateRewardHistoryDetail> {
   return unwrapInternalApiResult<InternalApiSchema<'EnvelopeDonateRewardHistoryDetail'>>(
     await internalOpenapiClient.GET('/api/admin/donate-rewards/settings/history/{version}', {
-      params: { path: { version: String(version) } }
+      params: { path: { version: String(version) } },
+      ...(options?.signal ? { signal: options.signal } : {}),
     })
   );
 }
 
-export function listAdminDonateLedgers(params: URLSearchParams) {
-  return api<PaginatedResponse<DonateLedger>>(
-    `/api/admin/donate-rewards/ledgers?${params.toString()}`
+export function listAdminDonateLedgers(params: URLSearchParams, options?: { signal?: AbortSignal }) {
+  return api<AdminDonateLedgersResponse>(
+    `/api/admin/donate-rewards/ledgers?${params.toString()}`,
+    options?.signal ? { signal: options.signal } : undefined
   );
 }
 
 export function unblockDonateUser(id: number) {
-  return postJSON(`/api/admin/donate-rewards/users/${id}/unblock`, {});
+  return postJSON<{
+    unblocked: boolean;
+    user_id: number;
+    released_violations: number;
+    exit_limit: number;
+  }>(`/api/admin/donate-rewards/users/${id}/unblock`, {});
+}
+
+export function previewAdminDonateUnblock(payload: DonateUnblockPreviewRequest) {
+  return postJSON<DonateUnblockPreviewResponse>('/api/admin/donate-rewards/unblock-preview', payload);
+}
+
+export function executeAdminDonateUnblock(previewToken: string) {
+  return postJSON<DonateUnblockExecuteResponse>('/api/admin/donate-rewards/unblock', {
+    preview_token: previewToken,
+  });
 }

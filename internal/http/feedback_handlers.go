@@ -369,17 +369,6 @@ func feedbackStatusFilter(value string) string {
 	}
 }
 
-func feedbackWaitingFilter(value string) string {
-	switch strings.TrimSpace(strings.ToLower(value)) {
-	case "admin":
-		return "admin"
-	case "user":
-		return "user"
-	default:
-		return ""
-	}
-}
-
 func feedbackWaiting(ticket models.FeedbackTicket) string {
 	if ticket.Status != models.FeedbackStatusOpen {
 		return ""

@@ -74,6 +74,34 @@ func (m MachineConfig) JSON() string {
 	return string(raw)
 }
 
+func defaultDonateRewardSettings() models.DonateRewardSettings {
+	return models.DonateRewardSettings{
+		ID:             1,
+		Revision:       1,
+		MinStayDays:    7,
+		CommitmentDays: 30,
+		RepairDays:     7,
+		ViolationDays:  90,
+		ExitLimit:      3,
+		MachineJSON:    DefaultMachineJSON(),
+	}
+}
+
+// LoadSettingsReadOnly 在只读事务或快照视图下安全读取奖励配置；
+// 若 id=1 尚未初始化则直接返回内存默认值，不执行 INSERT，避免 PostgreSQL READ ONLY 事务报错。
+func LoadSettingsReadOnly(tx *gorm.DB) (models.DonateRewardSettings, error) {
+	session := tx.Session(&gorm.Session{NewDB: true})
+	var s models.DonateRewardSettings
+	err := session.First(&s, 1).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return defaultDonateRewardSettings(), nil
+	}
+	if err == nil && s.Revision < 1 {
+		s.Revision = 1
+	}
+	return s, err
+}
+
 func LoadSettings(tx *gorm.DB) (models.DonateRewardSettings, error) {
 	session := tx.Session(&gorm.Session{NewDB: true})
 	var s models.DonateRewardSettings
@@ -84,7 +112,7 @@ func LoadSettings(tx *gorm.DB) (models.DonateRewardSettings, error) {
 		}
 		return s, err
 	}
-	s = models.DonateRewardSettings{ID: 1, Revision: 1, MinStayDays: 7, CommitmentDays: 30, RepairDays: 7, ViolationDays: 90, ExitLimit: 3, MachineJSON: DefaultMachineJSON()}
+	s = defaultDonateRewardSettings()
 	if err := tx.Session(&gorm.Session{NewDB: true}).Clauses(clause.OnConflict{DoNothing: true}).Create(&s).Error; err != nil {
 		return s, err
 	}

@@ -53,6 +53,10 @@ export type DonationOffer = Terms & {
 export type DonateLedger = Omit<DonationOffer, 'exit_limit'> & {
   id: number;
   user_id?: number;
+  user_email?: string;
+  active_violation_count?: number;
+  user_blocked?: boolean;
+  exit_limit?: number;
   domain: string;
   domain_id?: number | null;
   eligible_from: string;
@@ -71,6 +75,82 @@ export type DonateLedger = Omit<DonationOffer, 'exit_limit'> & {
     released_at?: string | null;
     released_by?: number | null;
   };
+};
+
+export type AdminDonateLedgersSummary = {
+  total: number;
+  distinct_users: number;
+  eligible_unblock_users: number;
+  in_pool: number;
+  exited: number;
+  cooling: number;
+  granted: number;
+  active_violations: number;
+};
+
+export type AdminDonateLedgersResponse = {
+  items: DonateLedger[];
+  page: number;
+  per_page: number;
+  total: number;
+  total_pages: number;
+  summary?: AdminDonateLedgersSummary;
+  eligible_counts?: {
+    unblock_users?: number;
+  };
+  exit_limit?: number;
+};
+
+export type DonateLedgerFilterPayload = {
+  status?: string;
+  violation?: string;
+  event?: string;
+  q?: string;
+  created_from?: string;
+  created_before?: string;
+};
+
+export type DonateUnblockPreviewRequest =
+  | { scope_mode: 'selected'; ledger_ids: number[] }
+  | { scope_mode: 'matching'; filters: DonateLedgerFilterPayload };
+
+export type DonateUnblockPreviewResponse = {
+  scope_mode: 'selected' | 'matching';
+  matched_ledger_count: number;
+  distinct_user_count: number;
+  eligible_user_count: number;
+  ineligible_user_count: number;
+  exit_limit: number;
+  preview_token: string;
+  expires_at: string;
+};
+
+export type DonateUnblockExecuteResponse = {
+  succeeded_users: number;
+  skipped_users: number;
+  failed_users: number;
+  released_violations: number;
+  exit_limit: number;
+};
+
+export type AdminSiteDomainsSummary = {
+  total: number;
+  in_pool: number;
+  suspended: number;
+  paused: number;
+  site_origin: number;
+  user_origin: number;
+  mx_verified: number;
+  unhealthy: number;
+};
+
+export type AdminSiteDomainsResponse = {
+  items: AdminSiteDomainItem[];
+  page: number;
+  per_page: number;
+  total: number;
+  total_pages: number;
+  summary?: AdminSiteDomainsSummary;
 };
 export type PrizeKind = 'balance' | 'api_calls' | 'plan' | 'growth_boost' | 'redraw' | 'empty';
 export type Prize = {
@@ -128,6 +208,7 @@ export type AdminSiteDomainItem = {
   owner_id?: number;
   owner_email?: string;
   donated_at?: string | null;
+  created_at?: string;
   mx_verified: boolean;
   wildcard_enabled: boolean;
   health?: string;

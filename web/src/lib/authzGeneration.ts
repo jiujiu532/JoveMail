@@ -49,12 +49,14 @@ export const ADMIN_QUERY_PERMISSION_MAP: Readonly<Record<string, AdminQueryAcces
 
   // DNS 服务商 (dns)
   'dns-providers': { kind: 'permission', permission: 'dns' },
+  'dns-provider-detail': { kind: 'permission', permission: 'dns' },
   'dns-change-sets': { kind: 'permission', permission: 'dns' },
   'dns-provider-zones': { kind: 'permission', permission: 'dns' },
   'dns-provider-records': { kind: 'permission', permission: 'dns' },
 
   // 捐域激励 (donations)
   'admin-donate-rewards-settings': { kind: 'permission', permission: 'donations' },
+  'admin-donate-rewards-settings-history': { kind: 'permission', permission: 'donations' },
   'admin-donate-rewards-ledgers': { kind: 'permission', permission: 'donations' },
 
   // 用户管理 (users；用户级 API 密钥与会员权益仅站长 Root 可读写)
@@ -86,6 +88,8 @@ export const ADMIN_QUERY_PERMISSION_MAP: Readonly<Record<string, AdminQueryAcces
 
   // 站点设置 (root)
   'admin-oauth-providers': { kind: 'root' },
+  'admin-registration-settings': { kind: 'root' },
+  'admin-login-security': { kind: 'root' },
   'admin-login-settings': { kind: 'root' },
   'admin-quota-settings': { kind: 'root' },
   'admin-global-policies': { kind: 'root' },

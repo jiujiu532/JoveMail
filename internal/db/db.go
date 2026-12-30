@@ -317,6 +317,9 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := EnsureRemoteRefreshIdempotencySchema(db); err != nil {
 		return err
 	}
+	if err := EnsureDNSChangeSetContextSchema(db); err != nil {
+		return err
+	}
 	if err := EnsureEntitlementSchema(db); err != nil {
 		return err
 	}
@@ -364,6 +367,47 @@ func EnsureRemoteRefreshIdempotencySchema(db *gorm.DB) error {
 	}
 	if err := session.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_refresh_jobs_owner_family_request_id ON remote_refresh_jobs (owner_id, family, request_id) WHERE request_id <> ''`).Error; err != nil {
 		return fmt.Errorf("ensure remote_refresh_jobs idempotency index: %w", err)
+	}
+	return nil
+}
+
+// EnsureDNSChangeSetContextSchema 在 AutoMigrate 之后幂等确保 T12 所需的 DNS 变更集、
+// 捐域奖励账本及域名巡检任务查询索引存在，兼容 SQLite 与 PostgreSQL 双库。
+func EnsureDNSChangeSetContextSchema(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	session := db.Session(&gorm.Session{NewDB: true})
+	if session.Migrator().HasTable(&models.DNSChangeSet{}) {
+		for _, stmt := range []string{
+			`CREATE INDEX IF NOT EXISTS idx_dns_change_sets_zone_id ON dns_change_sets (zone_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_dns_change_sets_user_created_id ON dns_change_sets (requested_by_user_id, created_at DESC, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_dns_change_sets_user_provider_zone_status ON dns_change_sets (requested_by_user_id, provider_account_id, zone_id, status)`,
+		} {
+			if err := session.Exec(stmt).Error; err != nil {
+				return fmt.Errorf("ensure dns_change_sets query index: %w", err)
+			}
+		}
+	}
+	if session.Migrator().HasTable(&models.DonateDomainLedger{}) {
+		for _, stmt := range []string{
+			`CREATE INDEX IF NOT EXISTS idx_donate_domain_ledgers_created_id ON donate_domain_ledgers (created_at DESC, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_donate_domain_ledgers_status_created_id ON donate_domain_ledgers (status, created_at DESC, id DESC)`,
+		} {
+			if err := session.Exec(stmt).Error; err != nil {
+				return fmt.Errorf("ensure donate_domain_ledgers query index: %w", err)
+			}
+		}
+	}
+	if session.Migrator().HasTable(&models.DomainCheckRun{}) {
+		for _, stmt := range []string{
+			`CREATE INDEX IF NOT EXISTS idx_domain_check_runs_started_id ON domain_check_runs (started_at DESC, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_domain_check_runs_status_started_id ON domain_check_runs (status, started_at DESC, id DESC)`,
+		} {
+			if err := session.Exec(stmt).Error; err != nil {
+				return fmt.Errorf("ensure domain_check_runs query index: %w", err)
+			}
+		}
 	}
 	return nil
 }
@@ -1015,30 +1059,41 @@ func EnsureSystemQuotaSettings(db *gorm.DB) (*models.SystemQuotaSettings, error)
 	var settings models.SystemQuotaSettings
 	err := db.First(&settings).Error
 	if err == nil {
-		if settings.Revision < 1 {
-			settings.Revision = 1
-		}
-		return &settings, nil
+		return normalizeSystemQuotaSettings(db, &settings)
 	}
 	if err != gorm.ErrRecordNotFound {
 		return nil, err
 	}
 	settings = models.SystemQuotaSettings{
-		ID:                 1,
-		StorageWarnPercent: 80,
-		Revision:           1,
+		ID:                   1,
+		StorageWarnPercent:   80,
+		ExportRetentionHours: 24,
+		Revision:             1,
 	}
 	if err := db.Create(&settings).Error; err != nil {
 		// race: another request may have created it
 		if err2 := db.First(&settings).Error; err2 != nil {
 			return nil, err
 		}
-		if settings.Revision < 1 {
-			settings.Revision = 1
-		}
-		return &settings, nil
+		return normalizeSystemQuotaSettings(db, &settings)
 	}
-	return &settings, nil
+	return normalizeSystemQuotaSettings(db, &settings)
+}
+
+// normalizeSystemQuotaSettings 归正并发版本号与后台导出成品保留小时数（有效范围 1..168，默认 24）。
+func normalizeSystemQuotaSettings(db *gorm.DB, settings *models.SystemQuotaSettings) (*models.SystemQuotaSettings, error) {
+	if settings.Revision < 1 {
+		settings.Revision = 1
+	}
+	if settings.ExportRetentionHours < 1 || settings.ExportRetentionHours > 168 {
+		settings.ExportRetentionHours = 24
+		if err := db.Model(&models.SystemQuotaSettings{}).
+			Where("id = ? AND (export_retention_hours IS NULL OR export_retention_hours < 1 OR export_retention_hours > 168)", settings.ID).
+			Update("export_retention_hours", 24).Error; err != nil {
+			return nil, err
+		}
+	}
+	return settings, nil
 }
 
 func EnsureSystemMailPlaneSettings(db *gorm.DB) (*models.SystemMailPlaneSettings, error) {

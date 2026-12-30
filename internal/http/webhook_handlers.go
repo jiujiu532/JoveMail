@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -325,31 +326,223 @@ func (h *Handler) listWebhookDeliveries(c *gin.Context) {
 	h.writeWebhookDeliveries(c, endpoint.ID, false)
 }
 
+type adminWebhooksSummaryDTO struct {
+	Total    int64 `gorm:"column:total" json:"total"`
+	Enabled  int64 `gorm:"column:enabled_count" json:"enabled"`
+	Disabled int64 `gorm:"column:disabled_count" json:"disabled"`
+	Failing  int64 `gorm:"column:failing_count" json:"failing"`
+}
+
+type adminWebhooksListResponse struct {
+	Items      []AdminWebhookEndpointDTO `json:"items"`
+	Page       int                       `json:"page"`
+	PerPage    int                       `json:"per_page"`
+	Total      int64                     `json:"total"`
+	TotalPages int                       `json:"total_pages"`
+	Summary    adminWebhooksSummaryDTO   `json:"summary"`
+}
+
+type adminWebhooksFilter struct {
+	Status        string
+	Scope         string
+	CreatedFrom   *time.Time
+	CreatedBefore *time.Time
+	Q             string
+	Sort          string
+	Direction     string
+}
+
+func parseAdminWebhooksQuery(c *gin.Context) (int, int, adminWebhooksFilter, error) {
+	spec := adminWebhooksDatasetSpec
+	page, err := parseConsolePage(c.Query("page"))
+	if err != nil {
+		return 0, 0, adminWebhooksFilter{}, err
+	}
+	perPage, err := parseConsolePerPage(c.Query("per_page"), spec)
+	if err != nil {
+		return 0, 0, adminWebhooksFilter{}, err
+	}
+	status, err := parseConsoleEnumFilter("status", c.Query("status"), spec)
+	if err != nil {
+		return 0, 0, adminWebhooksFilter{}, err
+	}
+	// Webhook 的 scope 值 "all" 表示「全站范围」，未筛选应传空或 "any"。
+	scopeRaw := strings.ToLower(strings.TrimSpace(c.Query("scope")))
+	scope := ""
+	switch scopeRaw {
+	case "", "any":
+	case models.WebhookScopeAll, models.WebhookScopeDomain, models.WebhookScopeMailbox:
+		scope = scopeRaw
+	default:
+		return 0, 0, adminWebhooksFilter{}, errors.New("invalid scope filter")
+	}
+	fromTime, beforeTime, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), spec)
+	if err != nil {
+		return 0, 0, adminWebhooksFilter{}, err
+	}
+	q, err := parseConsoleSearch(c.Query("q"))
+	if err != nil {
+		return 0, 0, adminWebhooksFilter{}, err
+	}
+	sortKey, direction, err := parseConsoleSort(c.Query("sort"), c.Query("direction"), spec)
+	if err != nil {
+		return 0, 0, adminWebhooksFilter{}, err
+	}
+	return page, perPage, adminWebhooksFilter{
+		Status:        status,
+		Scope:         scope,
+		CreatedFrom:   fromTime,
+		CreatedBefore: beforeTime,
+		Q:             q,
+		Sort:          sortKey,
+		Direction:     direction,
+	}, nil
+}
+
+// webhookPublicURLExpr 返回跨 SQLite / PostgreSQL 的脱敏 URL（小写 scheme://host[:port]）SQL 表达式，
+// 彻底剥离 userinfo@、/path、?query 与 #fragment，阻断通过 q 搜索盲注回调路径/Token 的侧信道；
+// 缺少合法 scheme:// 或主机为空的异常值返回空串（不回落原始 URL）。
+func webhookPublicURLExpr(tx *gorm.DB, column string) string {
+	trimmed := fmt.Sprintf("TRIM(COALESCE(%s, ''))", column)
+	if isPostgresDialector(tx) {
+		afterScheme := fmt.Sprintf("SUBSTRING(%s FROM POSITION('://' IN %s) + 3)", trimmed, trimmed)
+		// 使用 CHR(63) 代替字面 '?'，防止 GORM Where() 将单引号内的 '?' 误识别为位置参数占位符。
+		authority := fmt.Sprintf("SPLIT_PART(SPLIT_PART(SPLIT_PART(%s, '/', 1), CHR(63), 1), '#', 1)", afterScheme)
+		host := fmt.Sprintf("REGEXP_REPLACE(%s, '^.*@', '')", authority)
+		scheme := fmt.Sprintf("SUBSTRING(%s FROM 1 FOR POSITION('://' IN %s) + 2)", trimmed, trimmed)
+		return fmt.Sprintf(
+			"(CASE WHEN POSITION('://' IN %s) > 1 AND %s <> '' THEN LOWER(%s || %s) ELSE '' END)",
+			trimmed, host, scheme, host,
+		)
+	}
+	// SQLite：利用标量 MIN + NULLIF 定位首个 /、CHAR(63)('?')、# 截断 authority，再剥离 userinfo@；
+	// 同样使用 CHAR(63) 避免 GORM Where() 误将 '?' 替换为绑定参数；若 authority 出现多重未转义 @ 则 fail-closed 返回空串。
+	scheme := fmt.Sprintf("SUBSTR(%s, 1, INSTR(%s, '://') + 2)", trimmed, trimmed)
+	rest := fmt.Sprintf("SUBSTR(%s, INSTR(%s, '://') + 3)", trimmed, trimmed)
+	maxPos := fmt.Sprintf("LENGTH(%s) + 1", trimmed)
+	authLen := fmt.Sprintf(
+		"MIN(COALESCE(NULLIF(INSTR(%s, '/'), 0), %s), COALESCE(NULLIF(INSTR(%s, CHAR(63)), 0), %s), COALESCE(NULLIF(INSTR(%s, '#'), 0), %s)) - 1",
+		rest, maxPos, rest, maxPos, rest, maxPos,
+	)
+	authority := fmt.Sprintf("SUBSTR(%s, 1, %s)", rest, authLen)
+	afterAt := fmt.Sprintf("SUBSTR(%s, INSTR(%s, '@') + 1)", authority, authority)
+	host := fmt.Sprintf(
+		"(CASE WHEN INSTR(%s, '@') > 0 THEN (CASE WHEN INSTR(%s, '@') > 0 THEN '' ELSE %s END) ELSE %s END)",
+		authority, afterAt, afterAt, authority,
+	)
+	return fmt.Sprintf(
+		"(CASE WHEN INSTR(%s, '://') > 1 AND %s <> '' THEN LOWER(%s || %s) ELSE '' END)",
+		trimmed, host, scheme, host,
+	)
+}
+
+func buildAdminWebhooksQuery(tx *gorm.DB, filter adminWebhooksFilter) *gorm.DB {
+	query := tx.Model(&models.WebhookEndpoint{}).
+		Joins("LEFT JOIN users ON users.id = webhook_endpoints.owner_id").
+		Joins("LEFT JOIN domains ON domains.id = webhook_endpoints.domain_id").
+		Joins("LEFT JOIN mailboxes ON mailboxes.id = webhook_endpoints.mailbox_id")
+
+	// Q7 隐私边界：仅搜索名称、脱敏 URL（协议+主机，剥离 userinfo/path/query/fragment）、所有者、域名、邮箱与精确 ID，绝不搜索路径 Token、密钥与载荷。
+	if filter.Q != "" {
+		like := likeContainsLiteral(strings.ToLower(filter.Q))
+		publicURLExpr := webhookPublicURLExpr(tx, "webhook_endpoints.url")
+		cond := "(LOWER(webhook_endpoints.name) LIKE ?" + likeEscapeClause +
+			" OR " + publicURLExpr + " LIKE ?" + likeEscapeClause +
+			" OR LOWER(users.email) LIKE ?" + likeEscapeClause +
+			" OR LOWER(domains.domain) LIKE ?" + likeEscapeClause +
+			" OR LOWER(mailboxes.email) LIKE ?" + likeEscapeClause
+		args := []any{like, like, like, like, like}
+		if idVal, okID := parseConsolePositiveInt64(filter.Q); okID {
+			cond += " OR webhook_endpoints.id = ?"
+			args = append(args, idVal)
+		}
+		cond += ")"
+		query = query.Where(cond, args...)
+	}
+	switch filter.Status {
+	case "enabled":
+		query = query.Where("webhook_endpoints.enabled = ?", true)
+	case "disabled":
+		query = query.Where("webhook_endpoints.enabled = ?", false)
+	case "failing":
+		query = query.Where("webhook_endpoints.failure_count > 0")
+	}
+	if filter.Scope != "" {
+		query = query.Where("webhook_endpoints.scope = ?", filter.Scope)
+	}
+	return applyConsoleTimeRange(query, "webhook_endpoints.created_at", filter.CreatedFrom, filter.CreatedBefore)
+}
+
+func applyAdminWebhooksOrder(tx *gorm.DB, sortKey, direction string) *gorm.DB {
+	dir := "DESC"
+	if direction == "asc" {
+		dir = "ASC"
+	}
+	switch sortKey {
+	case "failure_count":
+		return tx.Order("webhook_endpoints.failure_count " + dir + ", webhook_endpoints.id " + dir)
+	case "last_success_at":
+		return tx.Order("CASE WHEN webhook_endpoints.last_success_at IS NULL THEN 1 ELSE 0 END ASC, " + consoleTimestampOrderExpr(tx, "webhook_endpoints.last_success_at") + " " + dir + ", webhook_endpoints.id " + dir)
+	case "last_failure_at":
+		return tx.Order("CASE WHEN webhook_endpoints.last_failure_at IS NULL THEN 1 ELSE 0 END ASC, " + consoleTimestampOrderExpr(tx, "webhook_endpoints.last_failure_at") + " " + dir + ", webhook_endpoints.id " + dir)
+	case "id":
+		return tx.Order("webhook_endpoints.id " + dir)
+	default:
+		return tx.Order(consoleTimestampOrderExpr(tx, "webhook_endpoints.created_at") + " " + dir + ", webhook_endpoints.id " + dir)
+	}
+}
+
 func (h *Handler) listAdminWebhooks(c *gin.Context) {
 	if _, ok := h.requireAdminSession(c); !ok {
 		return
 	}
-	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 10, 100)
-	query := h.adminWebhooksQuery(c)
-	var total int64
-	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	page, perPage, filter, err := parseAdminWebhooksQuery(c)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	totalPages := pageCount(total, perPage)
-	if page > totalPages {
-		page = totalPages
-	}
-	var endpoints []models.WebhookEndpoint
-	if err := query.Session(&gorm.Session{}).
-		Preload("Owner").
-		Preload("Domain").
-		Preload("Mailbox").
-		Order("webhook_endpoints.created_at desc").
-		Limit(perPage).
-		Offset((page - 1) * perPage).
-		Find(&endpoints).Error; err != nil {
+	var (
+		total      int64
+		totalPages int
+		summary    adminWebhooksSummaryDTO
+		endpoints  []models.WebhookEndpoint
+	)
+	if err := withReadView(h.DB, func(tx *gorm.DB) error {
+		base := buildAdminWebhooksQuery(tx, filter)
+		if err := base.Session(&gorm.Session{}).
+			Select(
+				"COUNT(*) AS total, "+
+					"COALESCE(SUM(CASE WHEN webhook_endpoints.enabled = ? THEN 1 ELSE 0 END), 0) AS enabled_count, "+
+					"COALESCE(SUM(CASE WHEN webhook_endpoints.enabled = ? THEN 1 ELSE 0 END), 0) AS disabled_count, "+
+					"COALESCE(SUM(CASE WHEN webhook_endpoints.failure_count > 0 THEN 1 ELSE 0 END), 0) AS failing_count",
+				true,
+				false,
+			).
+			Scan(&summary).Error; err != nil {
+			return err
+		}
+		total = summary.Total
+		totalPages = pageCount(total, perPage)
+		if page > totalPages {
+			page = totalPages
+		}
+		if total == 0 {
+			endpoints = []models.WebhookEndpoint{}
+			return nil
+		}
+		return applyAdminWebhooksOrder(
+			base.Session(&gorm.Session{}).
+				Select("webhook_endpoints.*").
+				Preload("Owner").
+				Preload("Domain").
+				Preload("Mailbox"),
+			filter.Sort,
+			filter.Direction,
+		).
+			Limit(perPage).
+			Offset((page - 1) * perPage).
+			Find(&endpoints).Error
+	}); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -357,12 +550,13 @@ func (h *Handler) listAdminWebhooks(c *gin.Context) {
 	for _, endpoint := range endpoints {
 		items = append(items, adminWebhookEndpointDTO(endpoint))
 	}
-	webOK(c, paginatedResponse[AdminWebhookEndpointDTO]{
+	webOK(c, adminWebhooksListResponse{
 		Items:      items,
 		Page:       page,
 		PerPage:    perPage,
 		Total:      total,
 		TotalPages: totalPages,
+		Summary:    summary,
 	})
 }
 
@@ -476,32 +670,6 @@ func (h *Handler) findWebhookEndpointForUser(c *gin.Context, user *models.User) 
 	}
 	fail(c, http.StatusInternalServerError, err.Error())
 	return nil, false
-}
-
-func (h *Handler) adminWebhooksQuery(c *gin.Context) *gorm.DB {
-	query := h.DB.Model(&models.WebhookEndpoint{}).
-		Joins("LEFT JOIN users ON users.id = webhook_endpoints.owner_id").
-		Joins("LEFT JOIN domains ON domains.id = webhook_endpoints.domain_id").
-		Joins("LEFT JOIN mailboxes ON mailboxes.id = webhook_endpoints.mailbox_id")
-
-	if search := strings.TrimSpace(strings.ToLower(c.Query("q"))); search != "" {
-		like := likeContainsLiteral(search)
-		query = query.Where(
-			"LOWER(webhook_endpoints.name) LIKE ?"+likeEscapeClause+" OR LOWER(webhook_endpoints.url) LIKE ?"+likeEscapeClause+" OR LOWER(users.email) LIKE ?"+likeEscapeClause+" OR LOWER(domains.domain) LIKE ?"+likeEscapeClause+" OR LOWER(mailboxes.email) LIKE ?"+likeEscapeClause,
-			like, like, like, like, like,
-		)
-	}
-	switch strings.TrimSpace(c.Query("status")) {
-	case "enabled":
-		query = query.Where("webhook_endpoints.enabled = ?", true)
-	case "disabled":
-		query = query.Where("webhook_endpoints.enabled = ?", false)
-	}
-	switch scope := strings.TrimSpace(c.Query("scope")); scope {
-	case models.WebhookScopeAll, models.WebhookScopeDomain, models.WebhookScopeMailbox:
-		query = query.Where("webhook_endpoints.scope = ?", scope)
-	}
-	return query
 }
 
 func (h *Handler) findAdminWebhookEndpoint(c *gin.Context) (*models.WebhookEndpoint, bool) {

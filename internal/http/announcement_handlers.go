@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"jovemail/internal/auth"
@@ -12,6 +13,7 @@ import (
 	"jovemail/internal/models"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -102,23 +104,167 @@ func (h *Handler) markAnnouncementRead(c *gin.Context) {
 	ok(c, gin.H{"read": true})
 }
 
+type adminAnnouncementItem struct {
+	ID          uint      `gorm:"column:id" json:"id"`
+	Title       string    `gorm:"column:title" json:"title"`
+	Content     string    `gorm:"column:content" json:"content"`
+	AdminID     uint      `gorm:"column:admin_id" json:"admin_id"`
+	CreatedAt   time.Time `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt   time.Time `gorm:"column:updated_at" json:"updated_at"`
+	ReaderCount int64     `gorm:"column:reader_count" json:"reader_count"`
+}
+
+type adminAnnouncementSummaryDTO struct {
+	Total       int64 `json:"total"`
+	ReadRecords int64 `json:"read_records"`
+}
+
+type adminAnnouncementListResponse struct {
+	Items      []adminAnnouncementItem     `json:"items"`
+	Page       int                         `json:"page"`
+	PerPage    int                         `json:"per_page"`
+	Total      int64                       `json:"total"`
+	TotalPages int                         `json:"total_pages"`
+	Summary    adminAnnouncementSummaryDTO `json:"summary"`
+}
+
+type adminAnnouncementsFilter struct {
+	CreatedFrom   *time.Time
+	CreatedBefore *time.Time
+	Q             string
+	Sort          string
+	Direction     string
+}
+
+func parseAdminAnnouncementsQuery(c *gin.Context) (int, int, adminAnnouncementsFilter, error) {
+	spec := adminAnnouncementsDatasetSpec
+	page, err := parseConsolePage(c.Query("page"))
+	if err != nil {
+		return 0, 0, adminAnnouncementsFilter{}, err
+	}
+	perPage, err := parseConsolePerPage(c.Query("per_page"), spec)
+	if err != nil {
+		return 0, 0, adminAnnouncementsFilter{}, err
+	}
+	fromTime, beforeTime, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), spec)
+	if err != nil {
+		return 0, 0, adminAnnouncementsFilter{}, err
+	}
+	q, err := parseConsoleSearch(c.Query("q"))
+	if err != nil {
+		return 0, 0, adminAnnouncementsFilter{}, err
+	}
+	sortKey, direction, err := parseConsoleSort(c.Query("sort"), c.Query("direction"), spec)
+	if err != nil {
+		return 0, 0, adminAnnouncementsFilter{}, err
+	}
+	return page, perPage, adminAnnouncementsFilter{
+		CreatedFrom:   fromTime,
+		CreatedBefore: beforeTime,
+		Q:             q,
+		Sort:          sortKey,
+		Direction:     direction,
+	}, nil
+}
+
+func buildAdminAnnouncementsQuery(tx *gorm.DB, filter adminAnnouncementsFilter) *gorm.DB {
+	query := tx.Model(&models.Announcement{})
+	query = applyConsoleTimeRange(query, "announcements.created_at", filter.CreatedFrom, filter.CreatedBefore)
+	// Q7 隐私边界：仅搜索标题与精确公告 ID，不搜索正文内容。
+	if filter.Q != "" {
+		like := likeContainsLiteral(strings.ToLower(filter.Q))
+		cond := "(LOWER(announcements.title) LIKE ?" + likeEscapeClause
+		args := []any{like}
+		if idVal, okID := parseConsolePositiveInt64(filter.Q); okID {
+			cond += " OR announcements.id = ?"
+			args = append(args, idVal)
+		}
+		cond += ")"
+		query = query.Where(cond, args...)
+	}
+	return query
+}
+
+func applyAdminAnnouncementsOrder(tx *gorm.DB, sortKey, direction string) *gorm.DB {
+	dir := "DESC"
+	if direction == "asc" {
+		dir = "ASC"
+	}
+	switch sortKey {
+	case "reader_count":
+		return tx.Order("(SELECT COUNT(*) FROM announcement_reads WHERE announcement_reads.announcement_id = announcements.id) " + dir + ", announcements.id " + dir)
+	case "title":
+		return tx.Order("LOWER(announcements.title) " + dir + ", announcements.id " + dir)
+	case "id":
+		return tx.Order("announcements.id " + dir)
+	default:
+		return tx.Order(consoleTimestampOrderExpr(tx, "announcements.created_at") + " " + dir + ", announcements.id " + dir)
+	}
+}
+
 func (h *Handler) adminListAnnouncements(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
 	}
-	type announcementWithCount struct {
-		models.Announcement
-		ReaderCount int64 `json:"reader_count"`
+	page, perPage, filter, err := parseAdminAnnouncementsQuery(c)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
 	}
-	var announcements []announcementWithCount
-	if err := h.DB.Model(&models.Announcement{}).
-		Select("announcements.*, (SELECT COUNT(*) FROM announcement_reads WHERE announcement_reads.announcement_id = announcements.id) as reader_count").
-		Order("created_at desc").
-		Find(&announcements).Error; err != nil {
+
+	var (
+		total      int64
+		totalPages int
+		summary    adminAnnouncementSummaryDTO
+		items      []adminAnnouncementItem
+	)
+	if err := withReadView(h.DB, func(tx *gorm.DB) error {
+		base := buildAdminAnnouncementsQuery(tx, filter)
+		if err := base.Session(&gorm.Session{}).Count(&summary.Total).Error; err != nil {
+			return err
+		}
+		total = summary.Total
+		totalPages = pageCount(total, perPage)
+		if page > totalPages {
+			page = totalPages
+		}
+		if total == 0 {
+			items = []adminAnnouncementItem{}
+			return nil
+		}
+		if err := tx.Model(&models.AnnouncementRead{}).
+			Where("announcement_id IN (?)", base.Session(&gorm.Session{}).Select("announcements.id")).
+			Count(&summary.ReadRecords).Error; err != nil {
+			return err
+		}
+		return applyAdminAnnouncementsOrder(
+			base.Session(&gorm.Session{}).Select(
+				"announcements.id, announcements.title, announcements.content, announcements.admin_id, "+
+					"announcements.created_at, announcements.updated_at, "+
+					"(SELECT COUNT(*) FROM announcement_reads WHERE announcement_reads.announcement_id = announcements.id) AS reader_count",
+			),
+			filter.Sort,
+			filter.Direction,
+		).
+			Limit(perPage).
+			Offset((page - 1) * perPage).
+			Find(&items).Error
+	}); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ok(c, announcements)
+	if items == nil {
+		items = []adminAnnouncementItem{}
+	}
+
+	ok(c, adminAnnouncementListResponse{
+		Items:      items,
+		Page:       page,
+		PerPage:    perPage,
+		Total:      total,
+		TotalPages: totalPages,
+		Summary:    summary,
+	})
 }
 
 func (h *Handler) adminCreateAnnouncement(c *gin.Context) {

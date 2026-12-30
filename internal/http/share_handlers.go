@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"jovemail/internal/auth"
+	appdb "jovemail/internal/db"
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 
@@ -1119,31 +1120,184 @@ func (h *Handler) listShareLinkAccessLogs(c *gin.Context) {
 	h.writeShareLinkAccessLogs(c, link.ID)
 }
 
+type adminShareLinksSummaryDTO struct {
+	Total   int64 `gorm:"column:total" json:"total"`
+	Active  int64 `gorm:"column:active_count" json:"active"`
+	Revoked int64 `gorm:"column:revoked_count" json:"revoked"`
+	Expired int64 `gorm:"column:expired_count" json:"expired"`
+}
+
+type adminShareLinksListResponse struct {
+	Items      []adminShareLinkResponseDTO `json:"items"`
+	Page       int                         `json:"page"`
+	PerPage    int                         `json:"per_page"`
+	Total      int64                       `json:"total"`
+	TotalPages int                         `json:"total_pages"`
+	Summary    adminShareLinksSummaryDTO   `json:"summary"`
+}
+
+type adminShareLinksFilter struct {
+	Status        string
+	ResourceType  string
+	CreatedFrom   *time.Time
+	CreatedBefore *time.Time
+	Q             string
+	Sort          string
+	Direction     string
+}
+
+func parseAdminShareLinksQuery(c *gin.Context) (int, int, adminShareLinksFilter, error) {
+	spec := adminShareLinksDatasetSpec
+	page, err := parseConsolePage(c.Query("page"))
+	if err != nil {
+		return 0, 0, adminShareLinksFilter{}, err
+	}
+	perPage, err := parseConsolePerPage(c.Query("per_page"), spec)
+	if err != nil {
+		return 0, 0, adminShareLinksFilter{}, err
+	}
+	status, err := parseConsoleEnumFilter("status", c.Query("status"), spec)
+	if err != nil {
+		return 0, 0, adminShareLinksFilter{}, err
+	}
+	resourceType, err := parseConsoleEnumFilter("resource_type", c.Query("resource_type"), spec)
+	if err != nil {
+		return 0, 0, adminShareLinksFilter{}, err
+	}
+	fromTime, beforeTime, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), spec)
+	if err != nil {
+		return 0, 0, adminShareLinksFilter{}, err
+	}
+	q, err := parseConsoleSearch(c.Query("q"))
+	if err != nil {
+		return 0, 0, adminShareLinksFilter{}, err
+	}
+	sortKey, direction, err := parseConsoleSort(c.Query("sort"), c.Query("direction"), spec)
+	if err != nil {
+		return 0, 0, adminShareLinksFilter{}, err
+	}
+	return page, perPage, adminShareLinksFilter{
+		Status:        status,
+		ResourceType:  resourceType,
+		CreatedFrom:   fromTime,
+		CreatedBefore: beforeTime,
+		Q:             q,
+		Sort:          sortKey,
+		Direction:     direction,
+	}, nil
+}
+
+func buildAdminShareLinksQuery(tx *gorm.DB, filter adminShareLinksFilter, now time.Time) *gorm.DB {
+	query := tx.Model(&models.ShareLink{}).
+		Joins("LEFT JOIN users ON users.id = share_links.owner_id").
+		Joins("LEFT JOIN mailboxes ON mailboxes.id = share_links.mailbox_id").
+		Joins("LEFT JOIN remote_connections ON remote_connections.id = share_links.remote_connection_id")
+
+	if filter.ResourceType != "" {
+		query = query.Where("share_links.resource_type = ?", filter.ResourceType)
+	}
+	expExpr := appdb.TimestampColumnExpr(tx, "share_links.expires_at")
+	nowArg := appdb.TimestampArg(tx, now)
+	switch filter.Status {
+	case "active":
+		query = query.Where("share_links.revoked_at IS NULL AND (share_links.expires_at IS NULL OR "+expExpr+" > ?)", nowArg)
+	case "revoked":
+		query = query.Where("share_links.revoked_at IS NOT NULL")
+	case "expired":
+		query = query.Where("share_links.revoked_at IS NULL AND share_links.expires_at IS NOT NULL AND "+expExpr+" <= ?", nowArg)
+	}
+	query = applyConsoleTimeRange(query, "share_links.created_at", filter.CreatedFrom, filter.CreatedBefore)
+	// Q7 隐私边界：仅搜索标识、前缀、所有者与目标邮箱，绝不搜索敏感备注明文。
+	if filter.Q != "" {
+		like := likeContainsLiteral(strings.ToLower(filter.Q))
+		cond := "(LOWER(users.email) LIKE ?" + likeEscapeClause +
+			" OR LOWER(mailboxes.email) LIKE ?" + likeEscapeClause +
+			" OR LOWER(remote_connections.address) LIKE ?" + likeEscapeClause +
+			" OR LOWER(share_links.token_prefix) LIKE ?" + likeEscapeClause
+		args := []any{like, like, like, like}
+		if idVal, okID := parseConsolePositiveInt64(filter.Q); okID {
+			cond += " OR share_links.id = ?"
+			args = append(args, idVal)
+		}
+		cond += ")"
+		query = query.Where(cond, args...)
+	}
+	return query
+}
+
+func applyAdminShareLinksOrder(tx *gorm.DB, sortKey, direction string) *gorm.DB {
+	dir := "DESC"
+	if direction == "asc" {
+		dir = "ASC"
+	}
+	switch sortKey {
+	case "expires_at":
+		return tx.Order("CASE WHEN share_links.expires_at IS NULL THEN 1 ELSE 0 END ASC, " + consoleTimestampOrderExpr(tx, "share_links.expires_at") + " " + dir + ", share_links.id " + dir)
+	case "access_count":
+		return tx.Order("share_links.access_count " + dir + ", share_links.id " + dir)
+	case "last_accessed_at":
+		return tx.Order("CASE WHEN share_links.last_accessed_at IS NULL THEN 1 ELSE 0 END ASC, " + consoleTimestampOrderExpr(tx, "share_links.last_accessed_at") + " " + dir + ", share_links.id " + dir)
+	case "id":
+		return tx.Order("share_links.id " + dir)
+	default:
+		return tx.Order(consoleTimestampOrderExpr(tx, "share_links.created_at") + " " + dir + ", share_links.id " + dir)
+	}
+}
+
 func (h *Handler) listAdminShareLinks(c *gin.Context) {
 	if _, ok := h.requireAdminSession(c); !ok {
 		return
 	}
-	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 10, 100)
-	query := h.adminShareLinksQuery(c)
-	var total int64
-	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	page, perPage, filter, err := parseAdminShareLinksQuery(c)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	totalPages := pageCount(total, perPage)
-	if page > totalPages {
-		page = totalPages
-	}
-	var links []models.ShareLink
-	if err := query.Session(&gorm.Session{}).
-		Preload("Owner").
-		Preload("Mailbox").
-		Preload("RemoteConnection").
-		Order("share_links.created_at desc").
-		Limit(perPage).
-		Offset((page - 1) * perPage).
-		Find(&links).Error; err != nil {
+	now := h.now().UTC()
+	var (
+		total      int64
+		totalPages int
+		summary    adminShareLinksSummaryDTO
+		links      []models.ShareLink
+	)
+	if err := withReadView(h.DB, func(tx *gorm.DB) error {
+		base := buildAdminShareLinksQuery(tx, filter, now)
+		expExpr := appdb.TimestampColumnExpr(tx, "share_links.expires_at")
+		nowArg := appdb.TimestampArg(tx, now)
+		if err := base.Session(&gorm.Session{}).
+			Select(
+				"COUNT(*) AS total, "+
+					"COALESCE(SUM(CASE WHEN share_links.revoked_at IS NULL AND (share_links.expires_at IS NULL OR "+expExpr+" > ?) THEN 1 ELSE 0 END), 0) AS active_count, "+
+					"COALESCE(SUM(CASE WHEN share_links.revoked_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS revoked_count, "+
+					"COALESCE(SUM(CASE WHEN share_links.revoked_at IS NULL AND share_links.expires_at IS NOT NULL AND "+expExpr+" <= ? THEN 1 ELSE 0 END), 0) AS expired_count",
+				nowArg,
+				nowArg,
+			).
+			Scan(&summary).Error; err != nil {
+			return err
+		}
+		total = summary.Total
+		totalPages = pageCount(total, perPage)
+		if page > totalPages {
+			page = totalPages
+		}
+		if total == 0 {
+			links = []models.ShareLink{}
+			return nil
+		}
+		return applyAdminShareLinksOrder(
+			base.Session(&gorm.Session{}).
+				Select("share_links.*").
+				Preload("Owner").
+				Preload("Mailbox").
+				Preload("RemoteConnection"),
+			filter.Sort,
+			filter.Direction,
+		).
+			Limit(perPage).
+			Offset((page - 1) * perPage).
+			Find(&links).Error
+	}); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1151,12 +1305,13 @@ func (h *Handler) listAdminShareLinks(c *gin.Context) {
 	for _, link := range links {
 		items = append(items, h.adminShareLinkDTO(c, link))
 	}
-	webOK(c, paginatedResponse[adminShareLinkResponseDTO]{
+	webOK(c, adminShareLinksListResponse{
 		Items:      items,
 		Page:       page,
 		PerPage:    perPage,
 		Total:      total,
 		TotalPages: totalPages,
+		Summary:    summary,
 	})
 }
 
@@ -1430,37 +1585,6 @@ func (h *Handler) findOwnShareLinkForUser(c *gin.Context, user *models.User) (*m
 	}
 	fail(c, http.StatusInternalServerError, err.Error())
 	return nil, false
-}
-
-func (h *Handler) adminShareLinksQuery(c *gin.Context) *gorm.DB {
-	query := h.DB.Model(&models.ShareLink{}).
-		Joins("LEFT JOIN users ON users.id = share_links.owner_id").
-		Joins("LEFT JOIN mailboxes ON mailboxes.id = share_links.mailbox_id").
-		Joins("LEFT JOIN remote_connections ON remote_connections.id = share_links.remote_connection_id")
-
-	if search := strings.TrimSpace(strings.ToLower(c.Query("q"))); search != "" {
-		like := likeContainsLiteral(search)
-		query = query.Where(
-			"LOWER(users.email) LIKE ?"+likeEscapeClause+
-				" OR LOWER(mailboxes.email) LIKE ?"+likeEscapeClause+
-				" OR LOWER(remote_connections.address) LIKE ?"+likeEscapeClause+
-				" OR LOWER(share_links.token_prefix) LIKE ?"+likeEscapeClause+
-				" OR LOWER(share_links.note) LIKE ?"+likeEscapeClause,
-			like, like, like, like, like,
-		)
-	}
-
-	now := time.Now()
-	switch strings.TrimSpace(c.Query("status")) {
-	case "active":
-		query = query.Where("share_links.revoked_at IS NULL AND (share_links.expires_at IS NULL OR share_links.expires_at > ?)", now)
-	case "revoked":
-		query = query.Where("share_links.revoked_at IS NOT NULL")
-	case "expired":
-		query = query.Where("share_links.revoked_at IS NULL AND share_links.expires_at IS NOT NULL AND share_links.expires_at <= ?", now)
-	}
-
-	return query
 }
 
 func (h *Handler) findAdminShareLink(c *gin.Context) (*models.ShareLink, bool) {

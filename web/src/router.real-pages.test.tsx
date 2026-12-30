@@ -359,16 +359,26 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
         return ok({ items: [], total: 0, page: 1, per_page: 20, total_pages: 1 });
       }
       if (url.includes('/api/admin/oauth/providers')) return ok([]);
-      if (url.includes('/api/admin/login-settings')) {
+      if (url.includes('/api/admin/login-security')) {
         return ok({
+          version: 1,
+          turnstile_enabled: false,
+          turnstile_site_key: '',
+          turnstile_secret_key_set: false,
+          passkey_enabled: false,
+          updated_at: '2026-05-01T00:00:00Z',
+        });
+      }
+      if (url.includes('/api/admin/registration-settings')) {
+        return ok({
+          version: 1,
           registration_open: true,
           email_registration_enabled: true,
           email_verification_mode: 'internal',
           internal_sender_prefix: 'noreply',
           smtp_port: 587,
           smtp_security: 'starttls',
-          turnstile_enabled: false,
-          passkey_enabled: false,
+          email_delivery_ready: true,
         });
       }
       return ok({});
@@ -392,14 +402,16 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
     );
     expect(selectedRewardTab.textContent).toMatch(/账本|Ledger/i);
 
-    // /admin/settings/security 默认选中安全页签
+    // T13：/admin/settings/security 渲染独立登录安全页（无嵌套 segmented-tabs，顶栏选中安全页签）
     act(() => root.unmount());
     root = createRoot(container);
     await mountAt('/admin/settings/security');
-    const selectedSecurityTab = await waitFor(() =>
-      container.querySelector('.segmented-tabs-surface [role="tab"][aria-selected="true"]')
+    const selectedSecurityHubTab = await waitFor(() =>
+      container.querySelector('[role="tab"][data-hub-path="/admin/settings/security"][aria-selected="true"]')
     );
-    expect(selectedSecurityTab.textContent).toMatch(/安全|验证|Security|Turnstile/i);
+    expect(selectedSecurityHubTab.textContent).toMatch(/登录安全|Login Security/i);
+    await waitFor(() => container.querySelector('[data-settings-field="passkey_enabled"]'));
+    expect(container.querySelector('.segmented-tabs-surface')).toBeNull();
   });
 
   it('H6/C3-R2 (Q7): real AdminDomainsPage & UsersPage render SearchScopeNotice and pause bulk actions on missing keyword until confirmed or re-entered', async () => {
@@ -437,7 +449,15 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
         });
       }
       if (url.includes('/api/admin/users')) {
-        return ok({ items: [], total: 0, page: 1, page_size: 20, total_pages: 1 });
+        return ok({
+          items: [],
+          total: 0,
+          page: 1,
+          per_page: 50,
+          total_pages: 1,
+          plan_options: [],
+          summary: { total: 0, enabled: 0, disabled: 0, admin: 0, user: 0 },
+        });
       }
       if (url.includes('/api/admin/plans')) return ok({ plans: [] });
       if (url.includes('/api/admin/quota-settings')) {
@@ -480,6 +500,9 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
       setter.call(searchInput, 'alpha');
       searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     });
     await waitFor(() => (container.querySelector('[data-search-scope-notice="true"]') === null ? true : null));
     expect(selectAllAgain.disabled).toBe(false);
@@ -788,7 +811,14 @@ describe('Real-component T02 regressions (Sidebar 403, Install restart_required,
         return ok({ items: [], total: 0, page: 1, per_page: 20, total_pages: 1 });
       }
       if (url.includes('/api/admin/announcements')) {
-        return ok([]);
+        return ok({
+          items: [],
+          total: 0,
+          page: 1,
+          per_page: 50,
+          total_pages: 1,
+          summary: { total: 0, read_records: 0 },
+        });
       }
       return ok({});
     });

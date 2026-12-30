@@ -22,68 +22,203 @@ type adminFeedbackTicketView struct {
 	HasAdminReply bool   `json:"has_admin_reply"`
 }
 
-func (h *Handler) listAdminFeedbackTickets(c *gin.Context) {
-	if _, allowed := h.requireAdminSession(c); !allowed {
-		return
+type adminFeedbackSummaryDTO struct {
+	Total        int64 `gorm:"column:total" json:"total"`
+	Open         int64 `gorm:"column:open_count" json:"open"`
+	Closed       int64 `gorm:"column:closed_count" json:"closed"`
+	WaitingAdmin int64 `gorm:"column:waiting_admin" json:"waiting_admin"`
+	WaitingUser  int64 `gorm:"column:waiting_user" json:"waiting_user"`
+}
+
+type adminFeedbackTicketListResponse struct {
+	Items      []adminFeedbackTicketView `json:"items"`
+	Page       int                       `json:"page"`
+	PerPage    int                       `json:"per_page"`
+	Total      int64                     `json:"total"`
+	TotalPages int                       `json:"total_pages"`
+	Summary    adminFeedbackSummaryDTO   `json:"summary"`
+}
+
+type adminFeedbackTicketsFilter struct {
+	Status        string
+	Waiting       string
+	CreatedFrom   *time.Time
+	CreatedBefore *time.Time
+	Q             string
+	Sort          string
+	Direction     string
+}
+
+func parseAdminFeedbackTicketsQuery(c *gin.Context) (int, int, adminFeedbackTicketsFilter, error) {
+	spec := adminFeedbackTicketsDatasetSpec
+	page, err := parseConsolePage(c.Query("page"))
+	if err != nil {
+		return 0, 0, adminFeedbackTicketsFilter{}, err
 	}
-	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 10, 100)
-	query := h.DB.Model(&models.FeedbackTicket{}).Joins("LEFT JOIN users ON users.id = feedback_tickets.user_id")
-	if status := feedbackStatusFilter(c.Query("status")); status != "" {
-		query = query.Where("feedback_tickets.status = ?", status)
+	perPage, err := parseConsolePerPage(c.Query("per_page"), spec)
+	if err != nil {
+		return 0, 0, adminFeedbackTicketsFilter{}, err
 	}
-	switch waiting := feedbackWaitingFilter(c.Query("waiting")); waiting {
+	status, err := parseConsoleEnumFilter("status", c.Query("status"), spec)
+	if err != nil {
+		return 0, 0, adminFeedbackTicketsFilter{}, err
+	}
+	waiting, err := parseConsoleEnumFilter("waiting", c.Query("waiting"), spec)
+	if err != nil {
+		return 0, 0, adminFeedbackTicketsFilter{}, err
+	}
+	fromTime, beforeTime, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), spec)
+	if err != nil {
+		return 0, 0, adminFeedbackTicketsFilter{}, err
+	}
+	q, err := parseConsoleSearch(c.Query("q"))
+	if err != nil {
+		return 0, 0, adminFeedbackTicketsFilter{}, err
+	}
+	sortKey, direction, err := parseConsoleSort(c.Query("sort"), c.Query("direction"), spec)
+	if err != nil {
+		return 0, 0, adminFeedbackTicketsFilter{}, err
+	}
+	return page, perPage, adminFeedbackTicketsFilter{
+		Status:        status,
+		Waiting:       waiting,
+		CreatedFrom:   fromTime,
+		CreatedBefore: beforeTime,
+		Q:             q,
+		Sort:          sortKey,
+		Direction:     direction,
+	}, nil
+}
+
+func buildAdminFeedbackTicketsQuery(tx *gorm.DB, filter adminFeedbackTicketsFilter) *gorm.DB {
+	query := tx.Model(&models.FeedbackTicket{}).Joins("LEFT JOIN users ON users.id = feedback_tickets.user_id")
+	if filter.Status != "" {
+		query = query.Where("feedback_tickets.status = ?", filter.Status)
+	}
+	switch filter.Waiting {
 	case "admin":
 		query = query.Where("feedback_tickets.status = ? AND feedback_tickets.last_author_role = ?", models.FeedbackStatusOpen, models.FeedbackAuthorUser)
 	case "user":
 		query = query.Where("feedback_tickets.status = ? AND feedback_tickets.last_author_role = ?", models.FeedbackStatusOpen, models.FeedbackAuthorAdmin)
 	}
-	if q := strings.TrimSpace(c.Query("q")); q != "" {
-		like := likeContainsLiteral(q)
-		query = query.Where(
-			"(feedback_tickets.subject LIKE ?"+likeEscapeClause+" OR users.email LIKE ?"+likeEscapeClause+")",
-			like, like,
-		)
+	query = applyConsoleTimeRange(query, "feedback_tickets.created_at", filter.CreatedFrom, filter.CreatedBefore)
+	// Q7 隐私边界：仅搜索主题、用户邮箱与精确工单 ID，不搜索消息正文。
+	if filter.Q != "" {
+		like := likeContainsLiteral(strings.ToLower(filter.Q))
+		cond := "(LOWER(feedback_tickets.subject) LIKE ?" + likeEscapeClause +
+			" OR LOWER(users.email) LIKE ?" + likeEscapeClause
+		args := []any{like, like}
+		if idVal, okID := parseConsolePositiveInt64(filter.Q); okID {
+			cond += " OR feedback_tickets.id = ?"
+			args = append(args, idVal)
+		}
+		cond += ")"
+		query = query.Where(cond, args...)
 	}
-	var total int64
-	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	return query
+}
+
+func applyAdminFeedbackTicketsOrder(tx *gorm.DB, sortKey, direction string) *gorm.DB {
+	dir := "DESC"
+	if direction == "asc" {
+		dir = "ASC"
+	}
+	switch sortKey {
+	case "created_at":
+		return tx.Order(consoleTimestampOrderExpr(tx, "feedback_tickets.created_at") + " " + dir + ", feedback_tickets.id " + dir)
+	case "status":
+		return tx.Order("feedback_tickets.status " + dir + ", feedback_tickets.id " + dir)
+	case "id":
+		return tx.Order("feedback_tickets.id " + dir)
+	default:
+		return tx.Order("CASE WHEN feedback_tickets.last_message_at IS NULL THEN 1 ELSE 0 END ASC, " + consoleTimestampOrderExpr(tx, "feedback_tickets.last_message_at") + " " + dir + ", feedback_tickets.id " + dir)
+	}
+}
+
+func (h *Handler) listAdminFeedbackTickets(c *gin.Context) {
+	if _, allowed := h.requireAdminSession(c); !allowed {
 		return
 	}
-	totalPages := pageCount(total, perPage)
-	if page > totalPages {
-		page = totalPages
-	}
-	var tickets []models.FeedbackTicket
-	if err := query.Session(&gorm.Session{}).
-		Select("feedback_tickets.*").
-		Preload("User").
-		Order("feedback_tickets.last_message_at desc, feedback_tickets.id desc").
-		Limit(perPage).
-		Offset((page - 1) * perPage).
-		Find(&tickets).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	ids := make([]uint, 0, len(tickets))
-	for _, ticket := range tickets {
-		ids = append(ids, ticket.ID)
-	}
-	replied, err := h.feedbackTicketAdminReplySet(ids)
+	page, perPage, filter, err := parseAdminFeedbackTicketsQuery(c)
 	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var (
+		total      int64
+		totalPages int
+		summary    adminFeedbackSummaryDTO
+		items      []adminFeedbackTicketView
+	)
+	if err := withReadView(h.DB, func(tx *gorm.DB) error {
+		base := buildAdminFeedbackTicketsQuery(tx, filter)
+		if err := base.Session(&gorm.Session{}).
+			Select(
+				"COUNT(*) AS total, "+
+					"COALESCE(SUM(CASE WHEN feedback_tickets.status = ? THEN 1 ELSE 0 END), 0) AS open_count, "+
+					"COALESCE(SUM(CASE WHEN feedback_tickets.status = ? THEN 1 ELSE 0 END), 0) AS closed_count, "+
+					"COALESCE(SUM(CASE WHEN feedback_tickets.status = ? AND feedback_tickets.last_author_role = ? THEN 1 ELSE 0 END), 0) AS waiting_admin, "+
+					"COALESCE(SUM(CASE WHEN feedback_tickets.status = ? AND feedback_tickets.last_author_role = ? THEN 1 ELSE 0 END), 0) AS waiting_user",
+				models.FeedbackStatusOpen,
+				models.FeedbackStatusClosed,
+				models.FeedbackStatusOpen,
+				models.FeedbackAuthorUser,
+				models.FeedbackStatusOpen,
+				models.FeedbackAuthorAdmin,
+			).
+			Scan(&summary).Error; err != nil {
+			return err
+		}
+		total = summary.Total
+		totalPages = pageCount(total, perPage)
+		if page > totalPages {
+			page = totalPages
+		}
+		if total == 0 {
+			items = []adminFeedbackTicketView{}
+			return nil
+		}
+
+		var tickets []models.FeedbackTicket
+		if err := applyAdminFeedbackTicketsOrder(
+			base.Session(&gorm.Session{}).Select("feedback_tickets.*").Preload("User"),
+			filter.Sort,
+			filter.Direction,
+		).
+			Limit(perPage).
+			Offset((page - 1) * perPage).
+			Find(&tickets).Error; err != nil {
+			return err
+		}
+		ids := make([]uint, 0, len(tickets))
+		for _, ticket := range tickets {
+			ids = append(ids, ticket.ID)
+		}
+		replied, err := feedbackTicketAdminReplySetTx(tx, ids)
+		if err != nil {
+			return err
+		}
+		items = make([]adminFeedbackTicketView, 0, len(tickets))
+		for _, ticket := range tickets {
+			items = append(items, adminFeedbackTicketToView(ticket, nil, replied[ticket.ID]))
+		}
+		return nil
+	}); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	items := make([]adminFeedbackTicketView, 0, len(tickets))
-	for _, ticket := range tickets {
-		items = append(items, adminFeedbackTicketToView(ticket, nil, replied[ticket.ID]))
+	if items == nil {
+		items = []adminFeedbackTicketView{}
 	}
-	ok(c, paginatedResponse[adminFeedbackTicketView]{
+
+	ok(c, adminFeedbackTicketListResponse{
 		Items:      items,
 		Page:       page,
 		PerPage:    perPage,
 		Total:      total,
 		TotalPages: totalPages,
+		Summary:    summary,
 	})
 }
 
@@ -197,13 +332,13 @@ func (h *Handler) closeAdminFeedbackTicket(c *gin.Context) {
 	ok(c, adminFeedbackTicketToView(*ticket, nil, true))
 }
 
-func (h *Handler) feedbackTicketAdminReplySet(ids []uint) (map[uint]bool, error) {
+func feedbackTicketAdminReplySetTx(tx *gorm.DB, ids []uint) (map[uint]bool, error) {
 	out := make(map[uint]bool, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
 	var replied []uint
-	err := h.DB.Model(&models.FeedbackMessage{}).
+	err := tx.Model(&models.FeedbackMessage{}).
 		Where("ticket_id IN ? AND author_role = ?", ids, models.FeedbackAuthorAdmin).
 		Distinct("ticket_id").
 		Pluck("ticket_id", &replied).Error

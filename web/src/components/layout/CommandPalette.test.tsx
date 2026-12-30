@@ -121,7 +121,7 @@ describe('CommandPalette', () => {
     const { onClose } = await renderPalette({ open: true, user: adminUser });
     const input = document.body.querySelector<HTMLInputElement>('.cmdk-input')!;
     await act(async () => setInputValue(input, 'Domains & DNS'));
-    expect(document.body.querySelectorAll('[role="option"]')).toHaveLength(4);
+    expect(document.body.querySelectorAll('[role="option"]')).toHaveLength(5);
     await act(async () => setInputValue(input, 'DNS 管理'));
     const target = document.getElementById('cmdk-item-page:dns-providers')!;
     expect(target.textContent).toContain('域名与 DNS');

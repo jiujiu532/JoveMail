@@ -50,100 +50,155 @@ func oauthNickname(name, email string) string {
 	return ""
 }
 
+type adminUsersSummaryDTO struct {
+	Total    int64 `gorm:"column:total" json:"total"`
+	Enabled  int64 `gorm:"column:enabled" json:"enabled"`
+	Disabled int64 `gorm:"column:disabled" json:"disabled"`
+	Admin    int64 `gorm:"column:admin" json:"admin"`
+	// 使用 regular_users 列别名避开 PostgreSQL 保留关键字 user。
+	User int64 `gorm:"column:regular_users" json:"user"`
+}
+
+type adminUsersFilter struct {
+	Q             string
+	Role          string
+	Status        string
+	PlanFilter    string
+	PlanID        uint
+	CreatedFrom   *time.Time
+	CreatedBefore *time.Time
+	Sort          string
+	Direction     string
+}
+
+func parseAdminUsersQuery(c *gin.Context) (int, int, adminUsersFilter, error) {
+	spec := adminUsersDatasetSpec
+	page, err := parseConsolePage(c.Query("page"))
+	if err != nil {
+		return 0, 0, adminUsersFilter{}, err
+	}
+	perPage, err := parseConsolePerPageCompat(c, spec)
+	if err != nil {
+		return 0, 0, adminUsersFilter{}, err
+	}
+	q, err := parseConsoleSearchCompat(c)
+	if err != nil {
+		return 0, 0, adminUsersFilter{}, err
+	}
+	role, err := parseConsoleEnumFilter("role", c.Query("role"), spec)
+	if err != nil {
+		return 0, 0, adminUsersFilter{}, err
+	}
+	status, err := parseConsoleEnumFilter("status", c.Query("status"), spec)
+	if err != nil {
+		return 0, 0, adminUsersFilter{}, err
+	}
+	fromTime, beforeTime, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), spec)
+	if err != nil {
+		return 0, 0, adminUsersFilter{}, err
+	}
+	sortKey, direction, err := parseConsoleSort(c.Query("sort"), c.Query("direction"), spec)
+	if err != nil {
+		return 0, 0, adminUsersFilter{}, err
+	}
+
+	planRaw := strings.ToLower(strings.TrimSpace(c.Query("plan_id")))
+	planFilter := ""
+	var planID uint
+	switch planRaw {
+	case "", "all":
+	case "none", "free":
+		planFilter = planRaw
+	default:
+		parsedID, parseErr := auth.ParseUintID(planRaw)
+		if parseErr != nil || parsedID == 0 {
+			return 0, 0, adminUsersFilter{}, errors.New("plan_id must be 'all', 'free', 'none', or a numeric id")
+		}
+		planFilter = "id"
+		planID = parsedID
+	}
+
+	return page, perPage, adminUsersFilter{
+		Q:             q,
+		Role:          role,
+		Status:        status,
+		PlanFilter:    planFilter,
+		PlanID:        planID,
+		CreatedFrom:   fromTime,
+		CreatedBefore: beforeTime,
+		Sort:          sortKey,
+		Direction:     direction,
+	}, nil
+}
+
+func buildAdminUsersQuery(tx *gorm.DB, manager *models.User, plans quota.MembershipCatalog, now time.Time, filter adminUsersFilter) *gorm.DB {
+	query := tx.Model(&models.User{})
+	if !manager.IsSiteRoot() {
+		query = query.Where("users.role = ? AND users.is_root = ?", models.UserRoleUser, false)
+	}
+	if filter.Q != "" {
+		like := likeContainsLiteral(strings.ToLower(filter.Q))
+		cond := "(LOWER(users.email) LIKE ?" + likeEscapeClause +
+			" OR LOWER(users.nickname) LIKE ?" + likeEscapeClause +
+			" OR EXISTS (SELECT 1 FROM api_keys WHERE api_keys.owner_id = users.id AND (LOWER(api_keys.name) LIKE ?" + likeEscapeClause + " OR LOWER(api_keys.key_prefix) LIKE ?" + likeEscapeClause + "))"
+		args := []any{like, like, like, like}
+		if idVal, okID := parseConsolePositiveInt64(filter.Q); okID {
+			cond += " OR users.id = ?"
+			args = append(args, idVal)
+		}
+		cond += ")"
+		query = query.Where(cond, args...)
+	}
+	if filter.Role != "" {
+		query = query.Where("users.role = ?", filter.Role)
+	}
+	switch filter.Status {
+	case "enabled":
+		query = query.Where("users.enabled = ?", true)
+	case "disabled":
+		query = query.Where("users.enabled = ?", false)
+	}
+	switch filter.PlanFilter {
+	case "none":
+		query = quota.FilterUsersWithoutManualAt(query, now)
+	case "free":
+		query = plans.FilterUsersAt(query, 0, now)
+	case "id":
+		query = plans.FilterUsersAt(query, filter.PlanID, now)
+	}
+	return applyConsoleTimeRange(query, "users.created_at", filter.CreatedFrom, filter.CreatedBefore)
+}
+
+func applyAdminUsersOrder(tx *gorm.DB, sortKey, direction string) *gorm.DB {
+	dir := "DESC"
+	if direction == "asc" {
+		dir = "ASC"
+	}
+	switch sortKey {
+	case "email":
+		return tx.Order("LOWER(users.email) " + dir + ", users.id " + dir)
+	case "used_today":
+		return tx.Order("users.used_today " + dir + ", users.id " + dir)
+	case "total_used":
+		return tx.Order("users.total_used " + dir + ", users.id " + dir)
+	case "last_used_at":
+		return tx.Order("CASE WHEN users.last_used_at IS NULL THEN 1 ELSE 0 END ASC, " + consoleTimestampOrderExpr(tx, "users.last_used_at") + " " + dir + ", users.id " + dir)
+	case "id":
+		return tx.Order("users.id " + dir)
+	default:
+		return tx.Order(consoleTimestampOrderExpr(tx, "users.created_at") + " " + dir + ", users.id " + dir)
+	}
+}
+
 func (h *Handler) listUsers(c *gin.Context) {
 	manager, allowed := h.requireAdminSession(c)
 	if !allowed {
 		return
 	}
-	page := parsePage(c.Query("page"))
-	pageSize := parseLimit(c.Query("page_size"), 20, 100)
-	search := strings.TrimSpace(c.Query("search"))
-	role := strings.TrimSpace(c.Query("role"))
-	status := strings.TrimSpace(c.Query("status"))
-
-	db := h.DB.Model(&models.User{})
-	if !manager.IsSiteRoot() {
-		db = db.Where("role = ? AND is_root = ?", models.UserRoleUser, false)
-	}
-	if search != "" {
-		like := likeContainsLiteral(strings.ToLower(search))
-		db = db.Where(
-			"LOWER(email) LIKE ?"+likeEscapeClause+" OR LOWER(nickname) LIKE ?"+likeEscapeClause+" OR EXISTS (SELECT 1 FROM api_keys WHERE api_keys.owner_id = users.id AND (LOWER(api_keys.name) LIKE ?"+likeEscapeClause+" OR LOWER(api_keys.key_prefix) LIKE ?"+likeEscapeClause+"))",
-			like, like, like, like,
-		)
-	}
-	if role == models.UserRoleAdmin || role == models.UserRoleUser {
-		db = db.Where("role = ?", role)
-	}
-	switch status {
-	case "enabled":
-		db = db.Where("enabled = ?", true)
-	case "disabled":
-		db = db.Where("enabled = ?", false)
-	}
-	now := h.now()
-	plans, err := quota.LoadMembershipCatalog(h.DB)
+	page, perPage, filter, err := parseAdminUsersQuery(c)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, "failed to load membership plans")
+		fail(c, http.StatusBadRequest, err.Error())
 		return
-	}
-	if filter := strings.TrimSpace(c.Query("plan_id")); filter != "" {
-		switch filter {
-		case "none": // 当前无生效人工授予，可持有其他来源的有效会员。
-			db = quota.FilterUsersWithoutManualAt(db, now)
-		case "free":
-			db = plans.FilterUsersAt(db, 0, now)
-		default:
-			id, err := auth.ParseUintID(filter)
-			if err != nil || id == 0 {
-				fail(c, http.StatusBadRequest, "plan_id must be 'free', 'none', or a numeric id")
-				return
-			}
-			db = plans.FilterUsersAt(db, id, now)
-		}
-	}
-
-	var total int64
-	if err := db.Count(&total).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	totalPages := pageCount(total, pageSize)
-	if page > totalPages {
-		page = totalPages
-	}
-
-	var users []models.User
-	if err := db.Order("created_at desc, id desc").Offset((page - 1) * pageSize).Limit(pageSize).Find(&users).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	views, err := plans.ViewsAt(h.DB, users, now)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, "failed to load memberships")
-		return
-	}
-	items := userDTOsWithCalendar(users, h.calendar(), now)
-	// 同页用户的会员与个人覆盖均批量回填。
-	userIDs := make([]uint, 0, len(users))
-	for _, item := range users {
-		userIDs = append(userIDs, item.ID)
-	}
-	if len(userIDs) > 0 {
-		var overrides []models.UserQuotaOverride
-		if err := h.DB.Where("user_id IN ?", userIDs).Order("user_id ASC, dimension ASC").Find(&overrides).Error; err != nil {
-			fail(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-		grouped := map[uint][]models.UserQuotaOverride{}
-		for _, override := range overrides {
-			grouped[override.UserID] = append(grouped[override.UserID], override)
-		}
-		for i := range items {
-			items[i].applyMembership(views[items[i].ID])
-			items[i] = items[i].WithQuotaOverrides(grouped[items[i].ID])
-		}
 	}
 
 	// 筛选也覆盖已下架但仍有效的档位，只返回标识和展示名。
@@ -152,15 +207,102 @@ func (h *Handler) listUsers(c *gin.Context) {
 		Code string `json:"code"`
 		Name string `json:"name"`
 	}
-	options := make([]planOption, 0, len(plans))
-	for _, p := range plans {
-		options = append(options, planOption{ID: p.ID, Code: p.Code, Name: p.Name})
+
+	now := h.now()
+	cal := h.calendar()
+	var (
+		total      int64
+		totalPages int
+		summary    adminUsersSummaryDTO
+		items      []UserDTO
+		options    []planOption
+	)
+	if err := withReadView(h.DB, func(tx *gorm.DB) error {
+		plans, loadErr := quota.LoadMembershipCatalog(tx)
+		if loadErr != nil {
+			return loadErr
+		}
+		options = make([]planOption, 0, len(plans))
+		for _, p := range plans {
+			options = append(options, planOption{ID: p.ID, Code: p.Code, Name: p.Name})
+		}
+
+		base := buildAdminUsersQuery(tx, manager, plans, now, filter)
+		if err := base.Session(&gorm.Session{}).
+			Select(
+				"COUNT(*) AS total, "+
+					"COALESCE(SUM(CASE WHEN users.enabled = ? THEN 1 ELSE 0 END), 0) AS enabled, "+
+					"COALESCE(SUM(CASE WHEN users.enabled = ? THEN 1 ELSE 0 END), 0) AS disabled, "+
+					"COALESCE(SUM(CASE WHEN users.role = ? THEN 1 ELSE 0 END), 0) AS admin, "+
+					"COALESCE(SUM(CASE WHEN users.role = ? THEN 1 ELSE 0 END), 0) AS regular_users",
+				true,
+				false,
+				models.UserRoleAdmin,
+				models.UserRoleUser,
+			).
+			Scan(&summary).Error; err != nil {
+			return err
+		}
+
+		total = summary.Total
+		totalPages = pageCount(total, perPage)
+		if page > totalPages {
+			page = totalPages
+		}
+		if total == 0 {
+			items = []UserDTO{}
+			return nil
+		}
+
+		var users []models.User
+		if err := applyAdminUsersOrder(base.Session(&gorm.Session{}), filter.Sort, filter.Direction).
+			Offset((page - 1) * perPage).
+			Limit(perPage).
+			Find(&users).Error; err != nil {
+			return err
+		}
+		views, err := plans.ViewsAt(tx, users, now)
+		if err != nil {
+			return err
+		}
+		items = userDTOsWithCalendar(users, cal, now)
+		userIDs := make([]uint, 0, len(users))
+		for _, item := range users {
+			userIDs = append(userIDs, item.ID)
+		}
+		if len(userIDs) > 0 {
+			var overrides []models.UserQuotaOverride
+			if err := tx.Where("user_id IN ?", userIDs).Order("user_id ASC, dimension ASC").Find(&overrides).Error; err != nil {
+				return err
+			}
+			grouped := map[uint][]models.UserQuotaOverride{}
+			for _, override := range overrides {
+				grouped[override.UserID] = append(grouped[override.UserID], override)
+			}
+			for i := range items {
+				items[i].applyMembership(views[items[i].ID])
+				items[i] = items[i].WithQuotaOverrides(grouped[items[i].ID])
+			}
+		}
+		return nil
+	}); err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
 	}
+	if items == nil {
+		items = []UserDTO{}
+	}
+	if options == nil {
+		options = []planOption{}
+	}
+
 	ok(c, struct {
 		paginatedResponse[UserDTO]
-		PlanOptions []planOption `json:"plan_options"`
+		Summary     adminUsersSummaryDTO `json:"summary"`
+		PlanOptions []planOption         `json:"plan_options"`
 	}{
-		paginatedResponse: paginatedResponse[UserDTO]{Items: items, Page: page, PerPage: pageSize, Total: total, TotalPages: totalPages},
+		paginatedResponse: paginatedResponse[UserDTO]{Items: items, Page: page, PerPage: perPage, Total: total, TotalPages: totalPages},
+		Summary:           summary,
 		PlanOptions:       options,
 	})
 }

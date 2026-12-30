@@ -97,11 +97,12 @@ func TestDNSChangeSetTTL(t *testing.T) {
 			}
 			var response struct {
 				Data struct {
-					ChangeSet models.DNSChangeSet  `json:"change_set"`
-					Changes   []dnsprovider.Change `json:"changes"`
+					ChangeSet    models.DNSChangeSet  `json:"change_set"`
+					Changes      []dnsprovider.Change `json:"changes"`
+					ConfirmToken string               `json:"confirm_token"`
 				} `json:"data"`
 			}
-			if preview.Code != http.StatusCreated || json.Unmarshal(preview.Body.Bytes(), &response) != nil || response.Data.ChangeSet.ID == 0 {
+			if preview.Code != http.StatusCreated || json.Unmarshal(preview.Body.Bytes(), &response) != nil || response.Data.ChangeSet.ID == 0 || response.Data.ConfirmToken == "" {
 				t.Fatalf("preview = %d %s", preview.Code, preview.Body.String())
 			}
 			changes := response.Data.Changes
@@ -115,11 +116,20 @@ func TestDNSChangeSetTTL(t *testing.T) {
 				t.Fatalf("unexpected preset changes: %s", preview.Body.String())
 			}
 			applyPath := "/api/dns-change-sets/" + uintPath(response.Data.ChangeSet.ID) + "/apply"
-			for range 2 {
-				applied := perform(router, http.MethodPost, applyPath, nil, headers)
-				if applied.Code != http.StatusOK || writes != wantWrites {
-					t.Fatalf("apply = %d %s, writes=%d, want %d", applied.Code, applied.Body.String(), writes, wantWrites)
-				}
+			applyBody := map[string]any{
+				"confirm_token":       response.Data.ConfirmToken,
+				"provider_account_id": tc.providerID,
+				"zone_id":             zoneID,
+				"zone_name":           "example.test",
+			}
+			applied := perform(router, http.MethodPost, applyPath, applyBody, headers)
+			if applied.Code != http.StatusOK || writes != wantWrites {
+				t.Fatalf("apply = %d %s, writes=%d, want %d", applied.Code, applied.Body.String(), writes, wantWrites)
+			}
+			// 已应用的历史记录禁止重复应用或静默返回 200，必须返回 409 且不产生额外上游写。
+			replayed := perform(router, http.MethodPost, applyPath, applyBody, headers)
+			if replayed.Code != http.StatusConflict || writes != wantWrites {
+				t.Fatalf("replay apply = %d %s, writes=%d, want 409 and %d writes", replayed.Code, replayed.Body.String(), writes, wantWrites)
 			}
 		})
 	}

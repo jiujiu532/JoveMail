@@ -36,7 +36,11 @@ const ApiKeysFeature = lazy(() => import('../../features/api-keys').then(m => ({
 const WebhooksFeature = lazy(() => import('../../features/webhooks').then(m => ({ default: m.WebhooksFeature })));
 const APIDocsPage = lazy(() => import('../../pages/APIDocsPage').then(m => ({ default: m.APIDocsPage })));
 const UsersPage = lazy(() => import('../../pages/UsersPage').then(m => ({ default: m.UsersPage })));
-const LoginSettingsPage = lazy(() => import('../../pages/LoginSettingsPage').then(m => ({ default: m.LoginSettingsPage })));
+const AdminOAuthSettingsPage = lazy(() =>
+  import('../../features/admin/pages/AdminOAuthSettingsPage').then(m => ({
+    default: m.AdminOAuthSettingsPage,
+  }))
+);
 const AnnouncementsPage = lazy(() => import('../../pages/AnnouncementsPage').then(m => ({ default: m.AnnouncementsPage })));
 const ExtractorRulesPage = lazy(() => import('../../pages/ExtractorRulesPage').then(m => ({ default: m.ExtractorRulesPage })));
 const AdvancedMailboxesPage = lazy(() => import('../../pages/AdvancedMailboxesPage').then(m => ({ default: m.AdvancedMailboxesPage })));
@@ -264,7 +268,7 @@ export function Console({
           {visiblePage === 'redeem' && <RedeemPage />}
           {visiblePage === 'api-docs' && <APIDocsPage />}
           {visiblePage === 'users' && <UsersPage currentUser={user} />}
-          {visiblePage === 'admin-oauth' && <LoginSettingsPage />}
+          {visiblePage === 'admin-oauth' && <AdminOAuthSettingsPage />}
           {getAdminPageElement(visiblePage)}
           {visiblePage === 'announcements' && <AnnouncementsPage />}
         </PageTransition>

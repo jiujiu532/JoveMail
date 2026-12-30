@@ -11,7 +11,7 @@ import { currentText, useText } from '../../locales';
 import { AnnouncementsPage } from '../../pages/AnnouncementsPage';
 import { BillingPage } from '../../pages/BillingPage';
 import { DNSProvidersPage } from '../../pages/DNSProvidersPage';
-import { LoginSettingsPage } from '../../pages/LoginSettingsPage';
+import { AdminOAuthSettingsPage } from '../../features/admin/pages/AdminOAuthSettingsPage';
 import { PricingPage } from '../../pages/PricingPage';
 import { RedeemPage } from '../../pages/RedeemPage';
 import { UsersPage } from '../../pages/UsersPage';
@@ -120,7 +120,7 @@ describe('ConsoleHubHeader', () => {
     expect(heading().querySelector('svg')).toBeNull();
     expect(heading().textContent).toBe(pageTitle('admin-dns', text));
     expect(list.getAttribute('aria-label')).toBe(text.navHubs.adminDomainsDns);
-    expect(list.querySelectorAll('[role="tab"]')).toHaveLength(4);
+    expect(list.querySelectorAll('[role="tab"]')).toHaveLength(5);
     expect(tab('admin-dns').getAttribute('aria-selected')).toBe('true');
     act(() => tab('dns-providers').click());
     expect(window.location.pathname).toBe('/admin/dns-providers');
@@ -241,18 +241,27 @@ describe('ConsoleHubHeader', () => {
     expect(container.querySelector('[role="tablist"]')).toBeNull();
     expect(container.querySelector('[role="tab"]')).toBeNull();
 
-    // Root 在站点设置（仅 A26 已交付）同样只显示标题栏，不显示多余空页签
-    const siteSettingsHub = findHubByPage('admin-oauth', text, admin)!;
-    expect(siteSettingsHub.tabs).toHaveLength(1);
+    // T13：站点设置中心 A25/A26/A27/A28 全部独立交付，展示 4 个独立页签且默认落 A25
+    const siteSettingsHub = findHubByPath('/admin/settings/registration', text, admin)!;
+    expect(siteSettingsHub.tabs.map((item) => item.path)).toEqual([
+      '/admin/settings/registration',
+      '/admin/settings/oauth',
+      '/admin/settings/security',
+      '/admin/settings/policies',
+    ]);
     act(() =>
       root.render(
         <QueryClientProvider client={client}>
-          <ConsoleHubHeader hub={siteSettingsHub} activePage="admin-oauth" activePath="/admin/settings/oauth" />
+          <ConsoleHubHeader
+            hub={siteSettingsHub}
+            activePage="admin-oauth"
+            activePath="/admin/settings/registration"
+          />
         </QueryClientProvider>
       )
     );
-    expect(container.querySelector('.console-hub-header h1')?.textContent).toBe('第三方登录');
-    expect(container.querySelector('[role="tablist"]')).toBeNull();
+    expect(container.querySelector('.console-hub-header h1')?.textContent).toBe('注册与验证');
+    expect(container.querySelectorAll('[role="tab"]')).toHaveLength(4);
 
     // T10：仅 transactions 权限访问 A16 时不外包冗余 ConsoleHubHeader（页面自身保留唯一 h1）
     const txOnly: User = {
@@ -310,7 +319,7 @@ describe('ConsoleHubHeader', () => {
   it.each([
     ['users', <UsersPage currentUser={admin} />, text.users.createTitle],
     ['dns-providers', <DNSProvidersPage />, text.dns.addAccount],
-    ['admin-oauth', <LoginSettingsPage />, text.loginSettings.registrationTitle],
+    ['admin-oauth', <AdminOAuthSettingsPage />, text.oauth.empty],
     ['announcements', <AnnouncementsPage />, text.announcements.createAnnouncement],
   ] as const)(
     'renders a single heading without dropping %s controls or section titles',
@@ -319,7 +328,7 @@ describe('ConsoleHubHeader', () => {
       expect(container.querySelectorAll('h1')).toHaveLength(1);
       expect(panel().textContent).toContain(label);
       if (page === 'admin-oauth')
-        expect(panel().querySelectorAll('.segmented-tabs-surface [role="tab"]')).toHaveLength(3);
+        expect(panel().querySelectorAll('.segmented-tabs-surface [role="tab"]')).toHaveLength(0);
       if (page === 'dns-providers')
         expect(panel().querySelector('.title-with-help .info-tip')).not.toBeNull();
     }

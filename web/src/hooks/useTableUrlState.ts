@@ -39,6 +39,7 @@ const HASH_SEARCH_CHANGE_EVENT = 'jovemail:hash-search-change';
 const EMPTY_FILTER_VALUES = {} as TableFilterValues;
 const EMPTY_FILTER_PARAMS = {} as Partial<Record<string, string>>;
 const EMPTY_FILTER_OPTIONS = {} as Partial<Record<string, readonly string[]>>;
+const EMPTY_FILTER_VALIDATORS = {} as Partial<Record<string, (value: string) => boolean>>;
 const SORT_DIRECTIONS: readonly SortDirection[] = ['asc', 'desc'];
 
 export type UseTableUrlStateOptions<TFilters extends TableFilterValues = Record<string, never>> = {
@@ -60,6 +61,8 @@ export type UseTableUrlStateOptions<TFilters extends TableFilterValues = Record<
   createdBeforeParam?: string;
   filterParams?: Partial<Record<keyof TFilters, string>>;
   filterOptions?: Partial<{ [K in keyof TFilters]: readonly TFilters[K][] }>;
+  /** 可选动态筛选值校验器（适用于动态正整数 ID 等无法穷举枚举的筛选字段，满足校验即视为合法并可解除该项降级态） */
+  filterValidators?: Partial<{ [K in keyof TFilters]: (value: string) => boolean }>;
   pageSizeOptions?: readonly number[];
   historyMode?: HistoryMode;
 };
@@ -181,6 +184,19 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
   const createdBeforeParam = options.createdBeforeParam;
   const filterParams = (options.filterParams ?? EMPTY_FILTER_PARAMS) as Partial<Record<keyof TFilters, string>>;
   const filterOptions = (options.filterOptions ?? EMPTY_FILTER_OPTIONS) as Partial<{ [K in keyof TFilters]: readonly TFilters[K][] }>;
+  const filterValidators = (options.filterValidators ?? EMPTY_FILTER_VALIDATORS) as Partial<{
+    [K in keyof TFilters]: (value: string) => boolean;
+  }>;
+  const isAllowedFilterValue = useCallback(
+    <K extends keyof TFilters>(key: K, value: TFilters[K]): boolean => {
+      const validator = filterValidators[key];
+      if (validator) return validator(value);
+      const allowedValues = filterOptions[key];
+      if (allowedValues) return allowedValues.includes(value);
+      return true;
+    },
+    [filterOptions, filterValidators]
+  );
   const pageSizeOptions = options.pageSizeOptions;
   // Q2/Q3：查询、排序、翻页、重置默认 replace 当前历史项，不污染后退栈
   const historyMode = options.historyMode ?? 'replace';
@@ -232,13 +248,12 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
       const param = filterParams[key] || filterKey;
       const raw = params.get(param);
       const defaultValue = defaultFilters[key];
-      const allowedValues = filterOptions[key];
       if (raw === null) {
         result[key] = defaultValue;
         return result;
       }
       const value = raw as TFilters[typeof key];
-      if (allowedValues && !allowedValues.includes(value)) {
+      if (!isAllowedFilterValue(key, value)) {
         invalidFilterKeys.add(key);
         result[key] = defaultValue;
         return result;
@@ -347,8 +362,8 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
     defaultSort,
     directionParam,
     entryKey,
-    filterOptions,
     filterParams,
+    isAllowedFilterValue,
     pageParam,
     pageSizeOptions,
     pageSizeParam,
@@ -590,9 +605,8 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
     (filters: Updater<TFilters>, mode?: HistoryMode) => {
       const nextFilters = resolveUpdater(filters, state.filters);
       const changedFilterKeys = (Object.keys(defaultFilters) as Array<keyof TFilters>).filter((key) => {
-        if (nextFilters[key] === state.filters[key]) return false;
-        const allowedValues = filterOptions[key];
-        return !allowedValues || allowedValues.includes(nextFilters[key]);
+        if (nextFilters[key] === state.filters[key] && !state.invalidFilterKeys.has(key)) return false;
+        return isAllowedFilterValue(key, nextFilters[key]);
       });
       writeState(
         { ...state, page: defaultPage, filters: nextFilters },
@@ -600,14 +614,13 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
         changedFilterKeys.length > 0 ? { filters: changedFilterKeys } : undefined
       );
     },
-    [defaultFilters, defaultPage, filterOptions, state, writeState]
+    [defaultFilters, defaultPage, isAllowedFilterValue, state, writeState]
   );
 
   const setFilter = useCallback(
     <K extends keyof TFilters>(key: K, value: Updater<TFilters[K]>, mode?: HistoryMode) => {
       const nextValue = resolveUpdater(value, state.filters[key]);
-      const allowedValues = filterOptions[key];
-      const validNext = !allowedValues || allowedValues.includes(nextValue);
+      const validNext = isAllowedFilterValue(key, nextValue);
       writeState(
         {
           ...state,
@@ -621,7 +634,7 @@ export function useTableUrlState<TFilters extends TableFilterValues = Record<str
         validNext ? { filters: [key] } : undefined
       );
     },
-    [defaultPage, filterOptions, state, writeState]
+    [defaultPage, isAllowedFilterValue, state, writeState]
   );
 
   const setSort = useCallback(

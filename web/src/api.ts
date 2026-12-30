@@ -758,6 +758,9 @@ export type SystemQuotaSettings = {
   user_daily_public_mailbox_limit: number;
   require_public_domain_for_quota: boolean;
   enable_user_onboarding: boolean;
+  storage_warn_percent?: number;
+  storage_warn_message?: string;
+  export_retention_hours?: number;
   business_timezone?: string;
   calendar_source?: string;
   calendar_confirmed_at?: string | null;
@@ -899,7 +902,45 @@ export type Announcement = {
 
 export type AdminAnnouncement = Announcement & {
   reader_count: number;
-  deleted_at?: string;
+};
+
+export type AdminUsersSummary = {
+  total: number;
+  enabled: number;
+  disabled: number;
+  admin: number;
+  user: number;
+};
+
+export type AdminAnnouncementSummary = {
+  total: number;
+  read_records: number;
+};
+
+export type AdminAnnouncementPage = PaginatedResponse<AdminAnnouncement> & {
+  summary?: AdminAnnouncementSummary;
+};
+
+export type AdminShareLinksSummary = {
+  total: number;
+  active: number;
+  revoked: number;
+  expired: number;
+};
+
+export type AdminShareLinksPage = PaginatedResponse<AdminShareLinkDTO> & {
+  summary?: AdminShareLinksSummary;
+};
+
+export type AdminWebhooksSummary = {
+  total: number;
+  enabled: number;
+  disabled: number;
+  failing: number;
+};
+
+export type AdminWebhooksPage = PaginatedResponse<AdminWebhookEndpointDTO> & {
+  summary?: AdminWebhooksSummary;
 };
 
 export type InstallDNSProbe = {

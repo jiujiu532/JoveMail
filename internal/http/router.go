@@ -95,6 +95,11 @@ type Handler struct {
 	publicStatsMu       sync.Mutex
 	publicStatsCached   gin.H
 	publicStatsCachedAt time.Time
+
+	donateUnblockKeyMu   sync.Mutex
+	donateUnblockRandKey []byte
+	donateUnblockUsedMu  sync.Mutex
+	donateUnblockUsed    map[string]time.Time
 }
 
 func NewRouter(h *Handler) *gin.Engine {
@@ -387,6 +392,7 @@ func (h *Handler) registerBillingRoutes(api *gin.RouterGroup) *gin.RouterGroup {
 func (h *Handler) registerDNSProviderRoutes(api *gin.RouterGroup) {
 	dnsGroup := api.Group("", h.perAPIRateLimit(0.5, 5), h.requireAdminSessionMiddleware())
 	dnsGroup.GET("/dns-providers", h.listDNSProviders)
+	dnsGroup.GET("/dns-providers/:id", h.getDNSProvider)
 	dnsGroup.POST("/dns-providers", h.createDNSProvider)
 	dnsGroup.POST("/dns-providers/:id/validate", h.validateDNSProvider)
 	dnsGroup.GET("/dns-providers/:id/zones", h.listDNSProviderZones)
@@ -432,6 +438,8 @@ func (h *Handler) registerAdminDomainRoutes(adminGroup *gin.RouterGroup) {
 	adminGroup.GET("/admin/donate-rewards/settings/history/:version", h.getAdminDonateRewardSettingsHistoryVersion)
 	adminGroup.GET("/admin/donate-rewards/ledgers", h.listAdminDonateLedgers)
 	adminGroup.POST("/admin/donate-rewards/users/:id/unblock", h.unblockDonateUser)
+	adminGroup.POST("/admin/donate-rewards/unblock-preview", h.previewAdminDonateUnblock)
+	adminGroup.POST("/admin/donate-rewards/unblock", h.executeAdminDonateUnblock)
 }
 
 // registerAdminCommercialRoutes 注册后台套餐目录、订单审核、资金流水、计费与支付配置及兑换码路由。
@@ -478,10 +486,7 @@ func (h *Handler) registerAdminGovernanceRoutes(adminGroup *gin.RouterGroup) {
 	adminGroup.POST("/admin/registration-settings/test-email", h.adminTestRegistrationSettingsEmail)
 	adminGroup.GET("/admin/login-security", h.adminLoginSecurity)
 	adminGroup.PATCH("/admin/login-security", h.adminPatchLoginSecurity)
-	adminGroup.GET("/admin/login-settings", h.adminLoginSettings)
-	adminGroup.PATCH("/admin/login-settings", h.patchAdminLoginSettings)
 	adminGroup.POST("/admin/site-calendar/confirm", h.confirmAdminSiteCalendar)
-	adminGroup.POST("/admin/login-settings/test-email", h.testAdminLoginSettingsEmail)
 	adminGroup.GET("/admin/quota-settings", h.adminQuotaSettings)
 	adminGroup.PATCH("/admin/quota-settings", h.patchAdminQuotaSettings)
 	adminGroup.GET("/admin/share-links", h.listAdminShareLinks)

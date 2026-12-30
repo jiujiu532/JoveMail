@@ -11,7 +11,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 查询公告与阅读统计 */
+        /**
+         * 分页查询公告与阅读统计
+         * @description 返回标准分页信封与全集阅读汇总，支持按创建时间半开区间与标题/精确 ID 搜索（不搜正文）、稳定排序与分页（1..500）。
+         */
         get: operations["adminListAnnouncements"];
         put?: never;
         /** 发布公告 */
@@ -46,7 +49,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 查询脱敏审计日志 */
+        /**
+         * 查询脱敏审计日志
+         * @description 支持按分类、严重度、动作、目标类型、创建时间半开区间与关键字（动作/操作者/目标/精确 ID，不搜 metadata 载荷）做服务端筛选、稳定排序、分页（1..500）与全集分项统计。
+         */
         get: operations["adminAuditLogs"];
         put?: never;
         post?: never;
@@ -336,6 +342,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/donate-rewards/unblock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 基于预览令牌执行批量去重解封 */
+        post: operations["adminExecuteDonateUnblock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/donate-rewards/unblock-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 预演批量去重解封目标人数并签发确认令牌 */
+        post: operations["adminPreviewDonateUnblock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/donate-rewards/users/{id}/unblock": {
         parameters: {
             query?: never;
@@ -345,7 +385,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 解除用户捐域封禁 */
+        /** 按阈值复核解除单用户捐域封禁 */
         post: operations["adminUnblockDonateUser"];
         delete?: never;
         options?: never;
@@ -360,7 +400,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 查询站点工单列表 */
+        /**
+         * 查询站点工单列表
+         * @description 支持按状态、等待方、创建时间半开区间与关键字（主题/用户邮箱/精确 ID，不搜正文）做服务端筛选、稳定排序、分页（1..500）与全集统计汇总。
+         */
         get: operations["adminListFeedbackTickets"];
         put?: never;
         post?: never;
@@ -443,41 +486,6 @@ export interface paths {
          * @description 必须携带 expected_version；仅更新 Turnstile 与 Passkey 列，不触碰注册发信列或 registration_rev；turnstile_secret_key 留空不隐式清空。
          */
         patch: operations["adminPatchLoginSecurity"];
-        trace?: never;
-    };
-    "/api/admin/login-settings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 读取登录注册与发信配置（过渡兼容接口） */
-        get: operations["adminLoginSettings"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** 更新登录注册与发信配置（过渡兼容接口） */
-        patch: operations["adminPatchLoginSettings"];
-        trace?: never;
-    };
-    "/api/admin/login-settings/test-email": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 测试验证邮件发送（过渡兼容接口） */
-        post: operations["adminTestLoginSettingsEmail"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/admin/mail-planes": {
@@ -818,8 +826,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 读取全局配额与引导设置（含只读站点业务时区）
-         * @description 返回全局策略、并发版本号 version 及组合后的只读 business_timezone / calendar_source / calendar_confirmed_at 字段，已退役的 user_daily_public_mailbox_limit 恒为 0。
+         * 读取全局策略与导出保留设置（含只读站点业务时区）
+         * @description 返回全局策略、后台导出成品保留小时数 export_retention_hours（默认 24，范围 1..168）、并发版本号 version 及只读 business_timezone / calendar_source / calendar_confirmed_at 字段，已退役的 user_daily_public_mailbox_limit 恒为 0。
          */
         get: operations["adminQuotaSettings"];
         put?: never;
@@ -828,8 +836,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 更新全局配额与引导设置（拒绝任意时区字段写入）
-         * @description 必须携带 expected_version；拒绝非零已退役公开域日限与任意时区/未知字段（400 零写入）；版本冲突返回 409 VERSION_CONFLICT。
+         * 更新全局策略与导出保留设置（拒绝任意时区字段写入）
+         * @description 必须携带 expected_version；export_retention_hours 仅接受 1..168；拒绝非零已退役公开域日限与任意时区/未知字段（400 零写入）；版本冲突返回 409 VERSION_CONFLICT。
          */
         patch: operations["adminPatchQuotaSettings"];
         trace?: never;
@@ -1026,7 +1034,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 治理视图列出分享链接 */
+        /**
+         * 治理视图列出分享链接
+         * @description 支持按状态、资源类型、创建时间半开区间与关键字（前缀/所有者/目标邮箱/精确 ID，不搜备注）做服务端筛选、稳定排序、分页（1..500）与全集统计，绝不暴露提取码或明文 token。
+         */
         get: operations["adminListShareLinks"];
         put?: never;
         post?: never;
@@ -1222,7 +1233,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 分页查询用户列表 */
+        /**
+         * 分页查询用户列表
+         * @description 支持按角色、状态、有效套餐、创建时间半开区间与关键字（邮箱/昵称/API Key 前缀/精确 ID）做服务端筛选、稳定排序、分页（1..500）与全集统计汇总。
+         */
         get: operations["adminListUsers"];
         put?: never;
         /** 创建普通用户 */
@@ -1435,7 +1449,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 治理视图列出 Webhook */
+        /**
+         * 治理视图列出 Webhook
+         * @description 支持按状态、作用域、创建时间半开区间与关键字（名称/URL/所有者/域名/邮箱/精确 ID，不搜密钥与载荷）做服务端筛选、稳定排序、分页（1..500）与全集统计。
+         */
         get: operations["adminListWebhooks"];
         put?: never;
         post?: never;
@@ -1588,6 +1605,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/dns-providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看本人单个 DNS 服务商安全元数据 */
+        get: operations["adminGetDNSProvider"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/dns-providers/{id}/change-sets": {
         parameters: {
             query?: never;
@@ -1677,6 +1711,82 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AdminAnnouncementItem: {
+            /** Format: uint64 */
+            admin_id: number;
+            content: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uint64 */
+            id: number;
+            /** Format: int64 */
+            reader_count: number;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AdminAnnouncementPage: {
+            items: components["schemas"]["AdminAnnouncementItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["AdminAnnouncementSummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        AdminAnnouncementSummary: {
+            /** Format: int64 */
+            read_records: number;
+            /** Format: int64 */
+            total: number;
+        };
+        AdminAuditLogItem: {
+            action: string;
+            actor: string;
+            /** @enum {string} */
+            category: "security" | "activity" | "system";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uint64 */
+            id: number;
+            metadata?: string;
+            /** @enum {string} */
+            severity: "critical" | "warning" | "info";
+            target: string;
+            target_id: string;
+            target_type: string;
+        };
+        AdminAuditLogPage: {
+            items: components["schemas"]["AdminAuditLogItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["AdminAuditLogSummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        AdminAuditLogSummary: {
+            /** Format: int64 */
+            activity: number;
+            /** Format: int64 */
+            critical: number;
+            /** Format: int64 */
+            info: number;
+            /** Format: int64 */
+            security: number;
+            /** Format: int64 */
+            system: number;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            warning: number;
+        };
         AdminBillingRules: {
             /** Format: int64 */
             api_pack_calls: number;
@@ -1897,6 +2007,49 @@ export interface components {
             resolvers?: string[];
             /** Format: int32 */
             timeout_ms?: number;
+        };
+        AdminFeedbackSummary: {
+            /** Format: int64 */
+            closed: number;
+            /** Format: int64 */
+            open: number;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            waiting_admin: number;
+            /** Format: int64 */
+            waiting_user: number;
+        };
+        AdminFeedbackTicketItem: {
+            /** Format: date-time */
+            closed_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            has_admin_reply: boolean;
+            /** Format: uint64 */
+            id: number;
+            last_author_role: string;
+            /** Format: date-time */
+            last_message_at?: string | null;
+            /** @enum {string} */
+            status: "open" | "closed";
+            subject: string;
+            user_email: string;
+            /** Format: uint64 */
+            user_id: number;
+            waiting?: string;
+        };
+        AdminFeedbackTicketPage: {
+            items: components["schemas"]["AdminFeedbackTicketItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["AdminFeedbackSummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
         };
         AdminLoginSecurity: {
             passkey_enabled: boolean;
@@ -2395,6 +2548,12 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             enable_user_onboarding: boolean;
+            /**
+             * Format: int32
+             * @description 后台导出成品保留小时数（范围 1..168，默认 24，到期自动清理）。
+             * @default 24
+             */
+            export_retention_hours: number;
             /** Format: uint64 */
             id: number;
             /** Format: int64 */
@@ -2414,6 +2573,8 @@ export interface components {
             enable_user_onboarding?: boolean;
             /** Format: int64 */
             expected_version: number;
+            /** Format: int32 */
+            export_retention_hours?: number;
             /** Format: int64 */
             public_domain_mailbox_limit?: number;
             require_public_domain_for_quota?: boolean;
@@ -2585,6 +2746,69 @@ export interface components {
             old_end?: string | null;
             /** Format: date-time */
             old_start: string;
+        };
+        AdminShareLinkItem: {
+            /** Format: int64 */
+            access_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** Format: uint64 */
+            id: number;
+            key_set: boolean;
+            /** Format: date-time */
+            last_accessed_at?: string | null;
+            mailbox_email?: string;
+            /** Format: uint64 */
+            mailbox_id?: number | null;
+            /** Format: uint64 */
+            mailbox_owner_id?: number;
+            note?: string;
+            owner_email?: string;
+            /** Format: uint64 */
+            owner_id: number;
+            owner_role?: string;
+            remote_connection?: components["schemas"]["AdminShareLinkRemoteSummary"];
+            remote_connection_address?: string;
+            /** Format: uint64 */
+            remote_connection_id?: number | null;
+            /** @enum {string} */
+            resource_type: "mailbox" | "remote_connection";
+            /** Format: date-time */
+            revoked_at?: string | null;
+            token_prefix: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AdminShareLinkPage: {
+            items: components["schemas"]["AdminShareLinkItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["AdminShareLinkSummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        AdminShareLinkRemoteSummary: {
+            address: string;
+            display_name?: string;
+            /** Format: uint64 */
+            id: number;
+            provider_kind: string;
+        };
+        AdminShareLinkSummary: {
+            /** Format: int64 */
+            active: number;
+            /** Format: int64 */
+            expired: number;
+            /** Format: int64 */
+            revoked: number;
+            /** Format: int64 */
+            total: number;
         };
         AdminTransactionDetail: {
             can_verify: boolean;
@@ -2834,10 +3058,30 @@ export interface components {
             page: number;
             /** Format: int32 */
             per_page: number;
+            plan_options?: components["schemas"]["AdminUserPlanOption"][];
+            summary: components["schemas"]["AdminUserSummary"];
             /** Format: int64 */
             total: number;
             /** Format: int32 */
             total_pages: number;
+        };
+        AdminUserPlanOption: {
+            code: string;
+            /** Format: uint64 */
+            id: number;
+            name: string;
+        };
+        AdminUserSummary: {
+            /** Format: int64 */
+            admin: number;
+            /** Format: int64 */
+            disabled: number;
+            /** Format: int64 */
+            enabled: number;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            user: number;
         };
         AdminWalletOperationSettleData: {
             /** Format: int64 */
@@ -2864,6 +3108,60 @@ export interface components {
             reason: string;
             /** Format: uint64 */
             user_id?: number;
+        };
+        AdminWebhookItem: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            disabled_at?: string | null;
+            /** Format: uint64 */
+            domain_id?: number | null;
+            domain_name?: string;
+            enabled: boolean;
+            events: string[];
+            /** Format: int32 */
+            failure_count: number;
+            /** Format: uint64 */
+            id: number;
+            /** Format: date-time */
+            last_failure_at?: string | null;
+            /** Format: date-time */
+            last_success_at?: string | null;
+            mailbox_email?: string;
+            /** Format: uint64 */
+            mailbox_id?: number | null;
+            name: string;
+            owner_email?: string;
+            /** Format: uint64 */
+            owner_id: number;
+            owner_role?: string;
+            /** @enum {string} */
+            scope: "all" | "domain" | "mailbox";
+            /** Format: date-time */
+            updated_at: string;
+            url: string;
+        };
+        AdminWebhookPage: {
+            items: components["schemas"]["AdminWebhookItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            per_page: number;
+            summary: components["schemas"]["AdminWebhookSummary"];
+            /** Format: int64 */
+            total: number;
+            /** Format: int32 */
+            total_pages: number;
+        };
+        AdminWebhookSummary: {
+            /** Format: int64 */
+            disabled: number;
+            /** Format: int64 */
+            enabled: number;
+            /** Format: int64 */
+            failing: number;
+            /** Format: int64 */
+            total: number;
         };
         AuthMeData: {
             business_timezone?: string;
@@ -3128,6 +3426,20 @@ export interface components {
             /** Format: int32 */
             violation_days: number;
         };
+        EnvelopeAdminAnnouncementPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminAnnouncementPage"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminAuditLogPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminAuditLogPage"];
+            error: string | null;
+            success: boolean;
+        };
         EnvelopeAdminBillingRules: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -3167,6 +3479,13 @@ export interface components {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
             data: components["schemas"]["AdminDomainCheckSettings"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminFeedbackTicketPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminFeedbackTicketPage"];
             error: string | null;
             success: boolean;
         };
@@ -3303,6 +3622,13 @@ export interface components {
             error: string | null;
             success: boolean;
         };
+        EnvelopeAdminShareLinkPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminShareLinkPage"];
+            error: string | null;
+            success: boolean;
+        };
         EnvelopeAdminTransactionDetail: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -3342,6 +3668,13 @@ export interface components {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
             data: components["schemas"]["AdminWalletOperationSettleData"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeAdminWebhookPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["AdminWebhookPage"];
             error: string | null;
             success: boolean;
         };
@@ -3600,7 +3933,43 @@ export type $defs = Record<string, never>;
 export interface operations {
     adminListAnnouncements: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 搜索关键字（仅匹配公告标题与精确 ID，不搜正文；最长 200 字符）。
+                 * @example
+                 */
+                q?: string;
+                /**
+                 * @description 创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。
+                 * @example 2026-05-01T00:00:00Z
+                 */
+                created_from?: string;
+                /**
+                 * @description 创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。
+                 * @example 2026-05-02T00:00:00Z
+                 */
+                created_before?: string;
+                /**
+                 * @description 排序字段（默认 created_at，始终附加 id 作为平局决胜键）。
+                 * @example created_at
+                 */
+                sort?: "created_at" | "reader_count" | "title" | "id";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3613,7 +3982,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminAnnouncementPage"];
                 };
             };
             /** @description 请求参数错误 */
@@ -3801,7 +4170,63 @@ export interface operations {
     };
     adminAuditLogs: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 按日志分类筛选（all/security/activity/system）。
+                 * @example all
+                 */
+                category?: "all" | "security" | "activity" | "system";
+                /**
+                 * @description 按严重度筛选（all/critical/warning/info）。
+                 * @example all
+                 */
+                severity?: "all" | "critical" | "warning" | "info";
+                /**
+                 * @description 按精确审计动作标识筛选（空或 all 表示不筛选）。
+                 * @example all
+                 */
+                action?: string;
+                /**
+                 * @description 按目标类型筛选（空或 all 表示不筛选）。
+                 * @example all
+                 */
+                target_type?: string;
+                /**
+                 * @description 综合搜索关键字（仅匹配动作、操作者、目标与精确 ID，严禁搜索 metadata 载荷；最长 200 字符）。
+                 * @example
+                 */
+                q?: string;
+                /**
+                 * @description 创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。
+                 * @example 2026-05-01T00:00:00Z
+                 */
+                created_from?: string;
+                /**
+                 * @description 创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。
+                 * @example 2026-05-02T00:00:00Z
+                 */
+                created_before?: string;
+                /**
+                 * @description 排序字段（默认 created_at，始终附加 id 作为平局决胜键）。
+                 * @example created_at
+                 */
+                sort?: "created_at" | "severity" | "category" | "action" | "id";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3814,7 +4239,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminAuditLogPage"];
                 };
             };
             /** @description 请求参数错误 */
@@ -5262,6 +5687,136 @@ export interface operations {
             };
         };
     };
+    adminExecuteDonateUnblock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminPreviewDonateUnblock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
     adminUnblockDonateUser: {
         parameters: {
             query?: never;
@@ -5335,7 +5890,53 @@ export interface operations {
     };
     adminListFeedbackTickets: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 按工单状态筛选（all/open/closed）。
+                 * @example all
+                 */
+                status?: "all" | "open" | "closed";
+                /**
+                 * @description 按等待回复方筛选（all/admin/user）。
+                 * @example all
+                 */
+                waiting?: "all" | "admin" | "user";
+                /**
+                 * @description 综合搜索关键字（仅匹配主题、用户邮箱与精确工单 ID，不搜正文；最长 200 字符）。
+                 * @example
+                 */
+                q?: string;
+                /**
+                 * @description 创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。
+                 * @example 2026-05-01T00:00:00Z
+                 */
+                created_from?: string;
+                /**
+                 * @description 创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。
+                 * @example 2026-05-02T00:00:00Z
+                 */
+                created_before?: string;
+                /**
+                 * @description 排序字段（默认 last_message_at，始终附加 id 作为平局决胜键）。
+                 * @example last_message_at
+                 */
+                sort?: "last_message_at" | "created_at" | "status" | "id";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -5348,7 +5949,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminFeedbackTicketPage"];
                 };
             };
             /** @description 请求参数错误 */
@@ -5696,201 +6297,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeAdminLoginSecurity"];
-                };
-            };
-            /** @description 请求参数错误 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 未认证 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 同源校验失败或无权操作 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminLoginSettings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 成功 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
-                };
-            };
-            /** @description 请求参数错误 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 未认证 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 同源校验失败或无权操作 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminPatchLoginSettings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 成功 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
-                };
-            };
-            /** @description 请求参数错误 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 未认证 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 同源校验失败或无权操作 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
-                };
-            };
-        };
-    };
-    adminTestLoginSettingsEmail: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 成功 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
                 };
             };
             /** @description 请求参数错误 */
@@ -8502,7 +8908,53 @@ export interface operations {
     };
     adminListShareLinks: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 按分享状态筛选（all/active/revoked/expired）。
+                 * @example all
+                 */
+                status?: "all" | "active" | "revoked" | "expired";
+                /**
+                 * @description 按资源类型筛选（all/mailbox/remote_connection）。
+                 * @example all
+                 */
+                resource_type?: "all" | "mailbox" | "remote_connection";
+                /**
+                 * @description 综合搜索关键字（匹配前缀、所有者邮箱、目标邮箱与精确 ID，不搜备注明文；最长 200 字符）。
+                 * @example
+                 */
+                q?: string;
+                /**
+                 * @description 创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。
+                 * @example 2026-05-01T00:00:00Z
+                 */
+                created_from?: string;
+                /**
+                 * @description 创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。
+                 * @example 2026-05-02T00:00:00Z
+                 */
+                created_before?: string;
+                /**
+                 * @description 排序字段（默认 created_at，始终附加 id 作为平局决胜键）。
+                 * @example created_at
+                 */
+                sort?: "created_at" | "expires_at" | "access_count" | "last_accessed_at" | "id";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -8515,7 +8967,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminShareLinkPage"];
                 };
             };
             /** @description 请求参数错误 */
@@ -9297,7 +9749,68 @@ export interface operations {
     };
     adminListUsers: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 兼容每页条数别名（1..500，与 per_page 同传时须一致）。
+                 * @example 50
+                 */
+                page_size?: number;
+                /**
+                 * @description 综合搜索关键字（匹配邮箱、昵称、API Key 名称/前缀与精确正整数 ID；最长 200 字符）。
+                 * @example user@example.test
+                 */
+                q?: string;
+                /**
+                 * @description 兼容搜索关键字别名。
+                 * @example
+                 */
+                search?: string;
+                /**
+                 * @description 按账号角色筛选（all/admin/user）。
+                 * @example all
+                 */
+                role?: "all" | "admin" | "user";
+                /**
+                 * @description 按启用状态筛选（all/enabled/disabled）。
+                 * @example all
+                 */
+                status?: "all" | "enabled" | "disabled";
+                /**
+                 * @description 按有效套餐筛选（all/free/none 或正整数套餐 ID）。
+                 * @example all
+                 */
+                plan_id?: string;
+                /**
+                 * @description 创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。
+                 * @example 2026-05-01T00:00:00Z
+                 */
+                created_from?: string;
+                /**
+                 * @description 创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。
+                 * @example 2026-05-02T00:00:00Z
+                 */
+                created_before?: string;
+                /**
+                 * @description 排序字段（默认 created_at，始终附加 id 作为平局决胜键）。
+                 * @example created_at
+                 */
+                sort?: "created_at" | "email" | "used_today" | "total_used" | "last_used_at" | "id";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10243,7 +10756,53 @@ export interface operations {
     };
     adminListWebhooks: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 按端点状态筛选（all/enabled/disabled/failing）。
+                 * @example all
+                 */
+                status?: "all" | "enabled" | "disabled" | "failing";
+                /**
+                 * @description 按监听范围筛选（any 表示不筛选；all/domain/mailbox 分别对应全站/域名/邮箱范围）。
+                 * @example any
+                 */
+                scope?: "any" | "all" | "domain" | "mailbox";
+                /**
+                 * @description 综合搜索关键字（匹配名称、URL、所有者邮箱、域名、邮箱与精确 ID，不搜密钥与载荷；最长 200 字符）。
+                 * @example
+                 */
+                q?: string;
+                /**
+                 * @description 创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。
+                 * @example 2026-05-01T00:00:00Z
+                 */
+                created_from?: string;
+                /**
+                 * @description 创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。
+                 * @example 2026-05-02T00:00:00Z
+                 */
+                created_before?: string;
+                /**
+                 * @description 排序字段（默认 created_at，始终附加 id 作为平局决胜键）。
+                 * @example created_at
+                 */
+                sort?: "created_at" | "failure_count" | "last_success_at" | "last_failure_at" | "id";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10256,7 +10815,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                    "application/json": components["schemas"]["EnvelopeAdminWebhookPage"];
                 };
             };
             /** @description 请求参数错误 */
@@ -10859,6 +11418,77 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConsoleGeneric"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetDNSProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;

@@ -14,9 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"jovemail/internal/config"
 	"jovemail/internal/db"
-	"jovemail/internal/emaildelivery"
 	"jovemail/internal/jobs"
 	"jovemail/internal/localday"
 	"jovemail/internal/models"
@@ -51,12 +49,23 @@ type adminQuotaAlert struct {
 	Reason     string     `json:"reason"`
 }
 
+type auditLogSummaryDTO struct {
+	Total    int64 `json:"total"`
+	Security int64 `json:"security"`
+	Activity int64 `json:"activity"`
+	System   int64 `json:"system"`
+	Critical int64 `json:"critical"`
+	Warning  int64 `json:"warning"`
+	Info     int64 `json:"info"`
+}
+
 type auditLogListResponse struct {
-	Items      []models.AuditLog `json:"items"`
-	Total      int64             `json:"total"`
-	Page       int               `json:"page"`
-	PerPage    int               `json:"per_page"`
-	TotalPages int               `json:"total_pages"`
+	Items      []models.AuditLog  `json:"items"`
+	Total      int64              `json:"total"`
+	Page       int                `json:"page"`
+	PerPage    int                `json:"per_page"`
+	TotalPages int                `json:"total_pages"`
+	Summary    auditLogSummaryDTO `json:"summary"`
 }
 
 type domainHealthListResponse struct {
@@ -65,86 +74,134 @@ type domainHealthListResponse struct {
 	Page       int                     `json:"page"`
 	PerPage    int                     `json:"per_page"`
 	TotalPages int                     `json:"total_pages"`
+	Summary    map[string]int64        `json:"summary"`
 }
 
-type adminLoginSettingsInput struct {
-	ExpectedVersion             *int64  `json:"expected_version"`
-	ExpectedRegistrationVersion *int64  `json:"expected_registration_version"`
-	ExpectedSecurityVersion     *int64  `json:"expected_security_version"`
-	TurnstileEnabled            *bool   `json:"turnstile_enabled"`
-	TurnstileSiteKey            *string `json:"turnstile_site_key"`
-	TurnstileSecretKey          *string `json:"turnstile_secret_key"`
-	ClearTurnstileSecretKey     *bool   `json:"clear_turnstile_secret_key"`
-	PasskeyEnabled              *bool   `json:"passkey_enabled"`
-	RegistrationOpen            *bool   `json:"registration_open"`
-	EmailRegistrationEnabled    *bool   `json:"email_registration_enabled"`
-	EmailVerificationMode       *string `json:"email_verification_mode"`
-	InternalSenderPrefix        *string `json:"internal_sender_prefix"`
-	SMTPHost                    *string `json:"smtp_host"`
-	SMTPPort                    *int    `json:"smtp_port"`
-	SMTPSecurity                *string `json:"smtp_security"`
-	SMTPUsername                *string `json:"smtp_username"`
-	SMTPPassword                *string `json:"smtp_password"`
-	ClearSMTPPassword           *bool   `json:"clear_smtp_password"`
-	SMTPFromName                *string `json:"smtp_from_name"`
-	SMTPFromEmail               *string `json:"smtp_from_email"`
+type adminDomainHealthQueryFilter struct {
+	Page      int
+	PerPage   int
+	Mode      string
+	Status    string
+	MX        string
+	Severity  string
+	Query     string
+	Sort      string
+	Direction string
 }
 
+func parseAdminDomainHealthQuery(c *gin.Context) (adminDomainHealthQueryFilter, error) {
+	if _, _, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), adminDomainHealthDatasetSpec); err != nil {
+		return adminDomainHealthQueryFilter{}, err
+	}
+	page, err := parseConsolePage(c.Query("page"))
+	if err != nil {
+		return adminDomainHealthQueryFilter{}, err
+	}
+	perPage, err := parseConsolePerPage(c.Query("per_page"), adminDomainHealthDatasetSpec)
+	if err != nil {
+		return adminDomainHealthQueryFilter{}, err
+	}
+	mode, err := parseConsoleEnumFilter("mode", c.Query("mode"), adminDomainHealthDatasetSpec)
+	if err != nil {
+		return adminDomainHealthQueryFilter{}, err
+	}
+	status, err := parseConsoleEnumFilter("status", c.Query("status"), adminDomainHealthDatasetSpec)
+	if err != nil {
+		return adminDomainHealthQueryFilter{}, err
+	}
+	mx, err := parseConsoleEnumFilter("mx", c.Query("mx"), adminDomainHealthDatasetSpec)
+	if err != nil {
+		return adminDomainHealthQueryFilter{}, err
+	}
+	severity, err := parseConsoleEnumFilter("severity", c.Query("severity"), adminDomainHealthDatasetSpec)
+	if err != nil {
+		return adminDomainHealthQueryFilter{}, err
+	}
+	q, err := parseConsoleSearch(c.Query("q"))
+	if err != nil {
+		return adminDomainHealthQueryFilter{}, err
+	}
+	sortKey, direction, err := parseConsoleSort(c.Query("sort"), c.Query("direction"), adminDomainHealthDatasetSpec)
+	if err != nil {
+		return adminDomainHealthQueryFilter{}, err
+	}
+	return adminDomainHealthQueryFilter{
+		Page:      page,
+		PerPage:   perPage,
+		Mode:      mode,
+		Status:    status,
+		MX:        mx,
+		Severity:  severity,
+		Query:     q,
+		Sort:      sortKey,
+		Direction: direction,
+	}, nil
+}
 func (h *Handler) adminDomainHealth(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
 	}
-	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 10, 100)
-	now := time.Now()
-
-	query := applyAdminDomainHealthFilters(h.DB.Model(&models.Domain{}), c, now)
-	var total int64
-	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	totalPages := pageCount(total, perPage)
-	if page > totalPages {
-		page = totalPages
-	}
-
-	var domains []models.Domain
-	if err := query.Session(&gorm.Session{}).
-		Order(domainHealthOrder(h.DB, now)).
-		Offset((page - 1) * perPage).
-		Limit(perPage).
-		Find(&domains).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	messageCounts := messageCountsByDomain(h.DB, domains)
-	mailboxCounts := mailboxCountsByDomainID(h.DB, domains)
-	ownerEmails, err := domainOwnerEmails(h.DB, domains)
+	filter, err := parseAdminDomainHealthQuery(c)
 	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	now := h.now()
+	var resp domainHealthListResponse
+	if err := withReadView(h.DB, func(tx *gorm.DB) error {
+		base := applyAdminDomainHealthQueryFilter(tx.Model(&models.Domain{}), filter, now)
+		var total int64
+		if err := base.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+			return err
+		}
+		summary, err := computeAdminDomainHealthSummary(base.Session(&gorm.Session{}), now)
+		if err != nil {
+			return err
+		}
+		totalPages := pageCount(total, filter.PerPage)
+		page := filter.Page
+		if page > totalPages {
+			page = totalPages
+		}
+
+		var domains []models.Domain
+		ordered := applyAdminDomainHealthOrder(base.Session(&gorm.Session{}), tx, filter.Sort, filter.Direction, now)
+		if err := ordered.Offset((page - 1) * filter.PerPage).Limit(filter.PerPage).Find(&domains).Error; err != nil {
+			return err
+		}
+		messageCounts := messageCountsByDomain(tx, domains)
+		mailboxCounts := mailboxCountsByDomainID(tx, domains)
+		ownerEmails, err := domainOwnerEmails(tx, domains)
+		if err != nil {
+			return err
+		}
+		items := make([]adminDomainHealthItem, 0, len(domains))
+		for _, d := range domains {
+			severity, issue := classifyDomainHealth(d, now)
+			items = append(items, adminDomainHealthItem{
+				Domain:       d,
+				MessageCount: messageCounts[d.Domain],
+				MailboxCount: mailboxCounts[d.ID],
+				Severity:     severity,
+				Issue:        issue,
+				OwnerEmail:   ownerEmails[domainOwnerID(d.OwnerID)],
+			})
+		}
+		resp = domainHealthListResponse{
+			Items:      items,
+			Total:      total,
+			Page:       page,
+			PerPage:    filter.PerPage,
+			TotalPages: totalPages,
+			Summary:    summary,
+		}
+		return nil
+	}); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	items := make([]adminDomainHealthItem, 0, len(domains))
-	for _, d := range domains {
-		severity, issue := classifyDomainHealth(d, now)
-		items = append(items, adminDomainHealthItem{
-			Domain:       d,
-			MessageCount: messageCounts[d.Domain],
-			MailboxCount: mailboxCounts[d.ID],
-			Severity:     severity,
-			Issue:        issue,
-			OwnerEmail:   ownerEmails[domainOwnerID(d.OwnerID)],
-		})
-	}
 
-	ok(c, domainHealthListResponse{
-		Items:      items,
-		Total:      total,
-		Page:       page,
-		PerPage:    perPage,
-		TotalPages: totalPages,
-	})
+	ok(c, resp)
 }
 
 func (h *Handler) adminCheckDomainMX(c *gin.Context) {
@@ -218,19 +275,26 @@ func (h *Handler) adminDomainByID(c *gin.Context) (models.Domain, bool) {
 	return d, true
 }
 
-func applyAdminDomainHealthFilters(query *gorm.DB, c *gin.Context, now time.Time) *gorm.DB {
-	if search := strings.TrimSpace(strings.ToLower(c.Query("q"))); search != "" {
-		like := likeContainsLiteral(search)
-		query = query.Joins("LEFT JOIN users ON users.id = domains.owner_id").
-			Where("(LOWER(domains.domain) LIKE ?"+likeEscapeClause+" OR LOWER(users.email) LIKE ?"+likeEscapeClause+")", like, like)
+func applyAdminDomainHealthQueryFilter(query *gorm.DB, filter adminDomainHealthQueryFilter, now time.Time) *gorm.DB {
+	if filter.Query != "" {
+		like := likeContainsLiteral(strings.ToLower(filter.Query))
+		cond := "(LOWER(domains.domain) LIKE ?" + likeEscapeClause +
+			" OR EXISTS (SELECT 1 FROM users WHERE users.id = domains.owner_id AND LOWER(users.email) LIKE ?" + likeEscapeClause + ")"
+		args := []any{like, like}
+		if exactID, ok := parseConsolePositiveInt64(filter.Query); ok {
+			cond += " OR domains.owner_id = ? OR domains.id = ?"
+			args = append(args, exactID, exactID)
+		}
+		cond += ")"
+		query = query.Where(cond, args...)
 	}
 
-	switch mode := strings.TrimSpace(c.Query("mode")); mode {
+	switch filter.Mode {
 	case models.DomainModePublic, models.DomainModePrivate:
-		query = query.Where("domains.mode = ?", mode)
+		query = query.Where("domains.mode = ?", filter.Mode)
 	}
 
-	switch strings.TrimSpace(c.Query("status")) {
+	switch filter.Status {
 	case "active":
 		query = query.Where("domains.active = ?", true)
 	case "inactive":
@@ -241,7 +305,7 @@ func applyAdminDomainHealthFilters(query *gorm.DB, c *gin.Context, now time.Time
 	staleBeforeCond, staleBeforeArg := db.TimestampBeforeExpr(query, "domains.last_mx_check_at", staleCutoff)
 	staleAtOrAfterCond, staleAtOrAfterArg := db.TimestampAtOrAfterExpr(query, "domains.last_mx_check_at", staleCutoff)
 
-	switch strings.TrimSpace(c.Query("mx")) {
+	switch filter.MX {
 	case "verified":
 		query = query.Where("domains.mx_verified = ?", true)
 	case "failed":
@@ -257,18 +321,20 @@ func applyAdminDomainHealthFilters(query *gorm.DB, c *gin.Context, now time.Time
 	const domainExpiryWarningWindow = 30 * 24 * time.Hour
 	expiryHorizon := now.UTC().Add(domainExpiryWarningWindow)
 	expiredCond, expiredArg := db.TimestampBeforeExpr(query, "domains.domain_expires_at", now.UTC())
+	notExpiredCond, notExpiredArg := db.TimestampAtOrAfterExpr(query, "domains.domain_expires_at", now.UTC())
 	expiringCond, expiringArgs := db.TimestampRangeExpr(query, "domains.domain_expires_at", now.UTC(), expiryHorizon)
 	safeExpiryCond, safeExpiryArg := db.TimestampAtOrAfterExpr(query, "domains.domain_expires_at", expiryHorizon)
-	switch strings.TrimSpace(c.Query("severity")) {
+	switch filter.Severity {
 	case "critical":
 		query = query.Where("domains.active = ? AND (domains.mx_verified = ? OR (domains.domain_expires_at IS NOT NULL AND "+expiredCond+"))", true, false, expiredArg)
 	case "warning":
-		args := []any{false, true, true}
+		args := []any{false, true, true, notExpiredArg}
 		args = append(args, expiringArgs...)
 		args = append(args, staleBeforeArg)
 		query = query.Where(`(domains.active = ? OR (
 			domains.active = ?
 			AND domains.mx_verified = ?
+			AND (domains.domain_expires_at IS NULL OR `+notExpiredCond+`)
 			AND (
 				(domains.domain_expires_at IS NOT NULL AND `+expiringCond+`)
 				OR domains.last_mx_check_at IS NULL
@@ -286,7 +352,71 @@ func applyAdminDomainHealthFilters(query *gorm.DB, c *gin.Context, now time.Time
 	return query
 }
 
+func computeAdminDomainHealthSummary(base *gorm.DB, now time.Time) (map[string]int64, error) {
+	summary := map[string]int64{
+		"total":       0,
+		"critical":    0,
+		"warning":     0,
+		"ok":          0,
+		"active":      0,
+		"inactive":    0,
+		"mx_verified": 0,
+	}
+	var rows []models.Domain
+	if err := base.Select("id", "active", "mx_verified", "domain_expires_at", "last_mx_check_at").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	summary["total"] = int64(len(rows))
+	for _, d := range rows {
+		if d.Active {
+			summary["active"]++
+		} else {
+			summary["inactive"]++
+		}
+		if d.MXVerified {
+			summary["mx_verified"]++
+		}
+		sev, _ := classifyDomainHealth(d, now)
+		switch sev {
+		case "critical":
+			summary["critical"]++
+		case "warning":
+			summary["warning"]++
+		default:
+			summary["ok"]++
+		}
+	}
+	return summary, nil
+}
+
+func applyAdminDomainHealthOrder(query, database *gorm.DB, sortKey, direction string, now time.Time) *gorm.DB {
+	dirSQL := "DESC"
+	if direction == "asc" {
+		dirSQL = "ASC"
+	}
+	switch sortKey {
+	case "domain":
+		return query.Order("LOWER(domains.domain) " + dirSQL + ", domains.id " + dirSQL)
+	case "last_check":
+		col := consoleTimestampOrderExpr(database, "domains.last_mx_check_at")
+		return query.Order("CASE WHEN domains.last_mx_check_at IS NULL THEN 1 ELSE 0 END ASC, " + col + " " + dirSQL + ", domains.id " + dirSQL)
+	case "mailbox_count":
+		return query.Order("(SELECT COUNT(*) FROM mailboxes WHERE mailboxes.domain_id = domains.id) " + dirSQL + ", domains.id " + dirSQL)
+	case "expires_at":
+		col := consoleTimestampOrderExpr(database, "domains.domain_expires_at")
+		return query.Order("CASE WHEN domains.domain_expires_at IS NULL THEN 1 ELSE 0 END ASC, " + col + " " + dirSQL + ", domains.id " + dirSQL)
+	case "id":
+		return query.Order("domains.id " + dirSQL)
+	default:
+		return query.Order(domainHealthOrderWithDirection(database, now, dirSQL))
+	}
+}
+
 func domainHealthOrder(database *gorm.DB, now time.Time) clause.OrderBy {
+	return domainHealthOrderWithDirection(database, now, "DESC")
+}
+
+func domainHealthOrderWithDirection(database *gorm.DB, now time.Time, dirSQL string) clause.OrderBy {
 	nowUTC := now.UTC()
 	expCol := db.TimestampColumnExpr(database, "domains.domain_expires_at")
 	mxCol := db.TimestampColumnExpr(database, "domains.last_mx_check_at")
@@ -300,7 +430,7 @@ func domainHealthOrder(database *gorm.DB, now time.Time) clause.OrderBy {
 				WHEN domains.last_mx_check_at IS NULL THEN CAST(? AS integer)
 				WHEN ` + mxCol + ` < ? THEN CAST(? AS integer)
 				ELSE CAST(? AS integer)
-			END DESC, domains.domain ASC`,
+			END ` + dirSQL + `, domains.domain ASC, domains.id ` + dirSQL,
 			Vars: []interface{}{
 				false, severityRank("warning"),
 				false, severityRank("critical"),
@@ -485,32 +615,194 @@ func (h *Handler) createAdminDomainCheckRun(c *gin.Context) {
 	created(c, gin.H{"run": run, "reused": false})
 }
 
+type adminDomainCheckRunsQueryFilter struct {
+	Page          int
+	PerPage       int
+	Status        string
+	Trigger       string
+	CreatedFrom   *time.Time
+	CreatedBefore *time.Time
+	Sort          string
+	Direction     string
+}
+
+func parseAdminDomainCheckRunsQuery(c *gin.Context) (adminDomainCheckRunsQueryFilter, error) {
+	page, err := parseConsolePage(c.Query("page"))
+	if err != nil {
+		return adminDomainCheckRunsQueryFilter{}, err
+	}
+	perPage, err := parseConsolePerPage(c.Query("per_page"), adminDomainCheckRunsDatasetSpec)
+	if err != nil {
+		return adminDomainCheckRunsQueryFilter{}, err
+	}
+	fromTime, beforeTime, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), adminDomainCheckRunsDatasetSpec)
+	if err != nil {
+		return adminDomainCheckRunsQueryFilter{}, err
+	}
+	status, err := parseConsoleEnumFilter("status", c.Query("status"), adminDomainCheckRunsDatasetSpec)
+	if err != nil {
+		return adminDomainCheckRunsQueryFilter{}, err
+	}
+	if status == "completed" {
+		status = jobs.DomainCheckStatusSuccess
+	}
+	trigger, err := parseConsoleEnumFilter("trigger", c.Query("trigger"), adminDomainCheckRunsDatasetSpec)
+	if err != nil {
+		return adminDomainCheckRunsQueryFilter{}, err
+	}
+	if trigger == "scheduled" {
+		trigger = jobs.DomainCheckTriggerSchedule
+	}
+	sortKey, direction, err := parseConsoleSort(c.Query("sort"), c.Query("direction"), adminDomainCheckRunsDatasetSpec)
+	if err != nil {
+		return adminDomainCheckRunsQueryFilter{}, err
+	}
+	return adminDomainCheckRunsQueryFilter{
+		Page:          page,
+		PerPage:       perPage,
+		Status:        status,
+		Trigger:       trigger,
+		CreatedFrom:   fromTime,
+		CreatedBefore: beforeTime,
+		Sort:          sortKey,
+		Direction:     direction,
+	}, nil
+}
+
 func (h *Handler) listAdminDomainCheckRuns(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
 	}
-	page := 1
-	if p := c.Query("page"); p != "" {
-		if parsed, err := strconv.Atoi(p); err == nil && parsed > 0 {
-			page = parsed
+	filter, err := parseAdminDomainCheckRunsQuery(c)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var (
+		runs       []models.DomainCheckRun
+		total      int64
+		page       int
+		totalPages int
+		summary    map[string]int64
+	)
+	if err := withReadView(h.DB, func(tx *gorm.DB) error {
+		base := tx.Model(&models.DomainCheckRun{})
+		if filter.Status != "" {
+			if filter.Status == "interrupted" {
+				// 兼容匹配显式取消（canceled）与服务重启恢复中断落库（failed + 固定中断原因）的巡检记录。
+				base = base.Where(
+					"(status = ? OR (status = ? AND error_message = ?))",
+					jobs.DomainCheckStatusCanceled,
+					jobs.DomainCheckStatusFailed,
+					"domain check interrupted by service restart",
+				)
+			} else {
+				base = base.Where("status = ?", filter.Status)
+			}
 		}
-	}
-	perPage := parseLimit(c.Query("per_page"), 10, 100)
+		if filter.Trigger != "" {
+			base = base.Where("trigger = ?", filter.Trigger)
+		}
+		base = applyConsoleTimeRange(base, "started_at", filter.CreatedFrom, filter.CreatedBefore)
 
-	var total int64
-	if err := h.DB.Model(&models.DomainCheckRun{}).Count(&total).Error; err != nil {
+		if err := base.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+			return err
+		}
+
+		summary = map[string]int64{
+			"total":    total,
+			"running":  0,
+			"success":  0,
+			"failed":   0,
+			"canceled": 0,
+			"manual":   0,
+			"schedule": 0,
+		}
+		type statusRow struct {
+			Status string
+			Total  int64
+		}
+		var statusRows []statusRow
+		if err := base.Session(&gorm.Session{}).Select("status, COUNT(*) AS total").Group("status").Scan(&statusRows).Error; err != nil {
+			return err
+		}
+		for _, r := range statusRows {
+			switch r.Status {
+			case jobs.DomainCheckStatusRunning:
+				summary["running"] += r.Total
+			case jobs.DomainCheckStatusSuccess:
+				summary["success"] += r.Total
+			case jobs.DomainCheckStatusFailed:
+				summary["failed"] += r.Total
+			case jobs.DomainCheckStatusCanceled:
+				summary["canceled"] += r.Total
+			}
+		}
+		type triggerRow struct {
+			Trigger string
+			Total   int64
+		}
+		var triggerRows []triggerRow
+		if err := base.Session(&gorm.Session{}).Select("trigger, COUNT(*) AS total").Group("trigger").Scan(&triggerRows).Error; err != nil {
+			return err
+		}
+		for _, r := range triggerRows {
+			switch r.Trigger {
+			case jobs.DomainCheckTriggerManual:
+				summary["manual"] += r.Total
+			case jobs.DomainCheckTriggerSchedule:
+				summary["schedule"] += r.Total
+			}
+		}
+
+		totalPages = pageCount(total, filter.PerPage)
+		page = filter.Page
+		if page > totalPages {
+			page = totalPages
+		}
+
+		dirSQL := "DESC"
+		if filter.Direction == "asc" {
+			dirSQL = "ASC"
+		}
+		var orderSQL string
+		switch filter.Sort {
+		case "finished_at":
+			col := consoleTimestampOrderExpr(tx, "finished_at")
+			orderSQL = "CASE WHEN finished_at IS NULL THEN 1 ELSE 0 END ASC, " + col + " " + dirSQL + ", id " + dirSQL
+		case "failed":
+			orderSQL = "failed " + dirSQL + ", id " + dirSQL
+		case "total":
+			orderSQL = "total " + dirSQL + ", id " + dirSQL
+		case "id":
+			orderSQL = "id " + dirSQL
+		default:
+			orderSQL = consoleTimestampOrderExpr(tx, "started_at") + " " + dirSQL + ", id " + dirSQL
+		}
+
+		offset := (page - 1) * filter.PerPage
+		if err := base.Session(&gorm.Session{}).Order(orderSQL).Offset(offset).Limit(filter.PerPage).Find(&runs).Error; err != nil {
+			return err
+		}
+		if runs == nil {
+			runs = []models.DomainCheckRun{}
+		}
+		return nil
+	}); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	var runs []models.DomainCheckRun
-	offset := (page - 1) * perPage
-	if err := h.DB.Order("started_at desc").Offset(offset).Limit(perPage).Find(&runs).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	totalPages := int((total + int64(perPage) - 1) / int64(perPage))
-	ok(c, gin.H{"runs": runs, "total": total, "page": page, "per_page": perPage, "total_pages": totalPages})
+	ok(c, gin.H{
+		"runs":        runs,
+		"items":       runs,
+		"total":       total,
+		"page":        page,
+		"per_page":    filter.PerPage,
+		"total_pages": totalPages,
+		"summary":     summary,
+	})
 }
 
 func (h *Handler) getAdminDomainCheckRun(c *gin.Context) {
@@ -1006,27 +1298,253 @@ func domainOwnerID(ownerID *uint) uint {
 	return *ownerID
 }
 
+type adminAuditLogsFilter struct {
+	Category               string
+	Severity               string
+	Action                 string
+	Actor                  string
+	TargetType             string
+	Target                 string
+	CreatedFrom            *time.Time
+	CreatedBefore          *time.Time
+	CreatedBeforeInclusive bool
+	Q                      string
+	Sort                   string
+	Direction              string
+}
+
+func parseAdminAuditLogsQuery(c *gin.Context, cal *localday.Calendar) (int, int, adminAuditLogsFilter, error) {
+	spec := adminAuditLogsDatasetSpec
+	page, err := parseConsolePage(c.Query("page"))
+	if err != nil {
+		return 0, 0, adminAuditLogsFilter{}, err
+	}
+	perPage, err := parseConsolePerPage(c.Query("per_page"), spec)
+	if err != nil {
+		return 0, 0, adminAuditLogsFilter{}, err
+	}
+	category, err := parseConsoleEnumFilter("category", c.Query("category"), spec)
+	if err != nil {
+		return 0, 0, adminAuditLogsFilter{}, err
+	}
+	severity, err := parseConsoleEnumFilter("severity", c.Query("severity"), spec)
+	if err != nil {
+		return 0, 0, adminAuditLogsFilter{}, err
+	}
+	action, err := parseConsoleIdentifierFilter("action", c.Query("action"), 120)
+	if err != nil {
+		return 0, 0, adminAuditLogsFilter{}, err
+	}
+	targetType, err := parseConsoleIdentifierFilter("target_type", c.Query("target_type"), 60)
+	if err != nil {
+		return 0, 0, adminAuditLogsFilter{}, err
+	}
+	actorFilter, err := parseConsoleNamedSearch("actor", c.Query("actor"))
+	if err != nil {
+		return 0, 0, adminAuditLogsFilter{}, err
+	}
+	targetFilter, err := parseConsoleNamedSearch("target", c.Query("target"))
+	if err != nil {
+		return 0, 0, adminAuditLogsFilter{}, err
+	}
+	q, err := parseConsoleSearch(c.Query("q"))
+	if err != nil {
+		return 0, 0, adminAuditLogsFilter{}, err
+	}
+	sortKey, direction, err := parseConsoleSort(c.Query("sort"), c.Query("direction"), spec)
+	if err != nil {
+		return 0, 0, adminAuditLogsFilter{}, err
+	}
+
+	// 优先采用标准 T06 created_from / created_before；仅当标准参数未提供时兼容解析过渡期 from / to。
+	fromTime, beforeTime, err := parseConsoleTimeRange(c.Query("created_from"), c.Query("created_before"), spec)
+	if err != nil {
+		return 0, 0, adminAuditLogsFilter{}, err
+	}
+	var createdBeforeInclusive bool
+	if fromTime == nil && beforeTime == nil {
+		legacyFrom := strings.TrimSpace(c.Query("from"))
+		legacyTo := strings.TrimSpace(c.Query("to"))
+		if legacyFrom != "" {
+			parsed, _, okTime := parseAuditTime(legacyFrom, cal)
+			if !okTime {
+				return 0, 0, adminAuditLogsFilter{}, errors.New("from must be a valid RFC 3339 timestamp or YYYY-MM-DD date")
+			}
+			fromTime = &parsed
+		}
+		if legacyTo != "" {
+			parsed, isDateOnly, okTime := parseAuditTime(legacyTo, cal)
+			if !okTime {
+				return 0, 0, adminAuditLogsFilter{}, errors.New("to must be a valid RFC 3339 timestamp or YYYY-MM-DD date")
+			}
+			if isDateOnly {
+				if cal == nil {
+					cal = localday.SystemLocal()
+				}
+				_, nextDayStart := cal.DayBounds(parsed)
+				endUTC := nextDayStart.UTC()
+				beforeTime = &endUTC
+			} else {
+				// 过渡期非纯日期 to 含端点：保留原始 UTC 时间并走闭区间 <=，避免 +1ns 在 PG 微秒精度下截断漏计。
+				endUTC := parsed.UTC()
+				beforeTime = &endUTC
+				createdBeforeInclusive = true
+			}
+		}
+		if fromTime != nil && beforeTime != nil {
+			if createdBeforeInclusive {
+				if fromTime.After(*beforeTime) {
+					return 0, 0, adminAuditLogsFilter{}, errors.New("from must be earlier than or equal to to")
+				}
+			} else if !fromTime.Before(*beforeTime) {
+				return 0, 0, adminAuditLogsFilter{}, errors.New("from must be earlier than to")
+			}
+		}
+	}
+
+	return page, perPage, adminAuditLogsFilter{
+		Category:               category,
+		Severity:               severity,
+		Action:                 action,
+		Actor:                  actorFilter,
+		TargetType:             targetType,
+		Target:                 targetFilter,
+		CreatedFrom:            fromTime,
+		CreatedBefore:          beforeTime,
+		CreatedBeforeInclusive: createdBeforeInclusive,
+		Q:                      q,
+		Sort:                   sortKey,
+		Direction:              direction,
+	}, nil
+}
+
+func buildAdminAuditLogsQuery(tx *gorm.DB, filter adminAuditLogsFilter) *gorm.DB {
+	query := tx.Model(&models.AuditLog{})
+	if filter.Category != "" {
+		if filter.Category == auditCategorySecurity {
+			query = query.Where("(audit_logs.category = ? OR audit_logs.category = '' OR audit_logs.category IS NULL)", filter.Category)
+		} else {
+			query = query.Where("audit_logs.category = ?", filter.Category)
+		}
+	}
+	if filter.Severity != "" {
+		query = query.Where("audit_logs.severity = ?", filter.Severity)
+	}
+	if filter.Action != "" {
+		query = query.Where("LOWER(audit_logs.action) = ?", filter.Action)
+	}
+	if filter.Actor != "" {
+		query = query.Where("audit_logs.actor = ?", filter.Actor)
+	}
+	if filter.TargetType != "" {
+		query = query.Where("LOWER(audit_logs.target_type) = ?", filter.TargetType)
+	}
+	if filter.Target != "" {
+		query = query.Where("(audit_logs.target_id = ? OR audit_logs.target = ?)", filter.Target, filter.Target)
+	}
+	if filter.CreatedBeforeInclusive && filter.CreatedBefore != nil {
+		if filter.CreatedFrom != nil {
+			query = applyConsoleTimeRange(query, "audit_logs.created_at", filter.CreatedFrom, nil)
+		}
+		expr, arg := db.TimestampAtOrBeforeExpr(query, "audit_logs.created_at", *filter.CreatedBefore)
+		query = query.Where(expr, arg)
+	} else {
+		query = applyConsoleTimeRange(query, "audit_logs.created_at", filter.CreatedFrom, filter.CreatedBefore)
+	}
+	// Q7 隐私边界：审计搜索仅检索动作、操作者、目标及精确正整数 ID，严禁搜索 metadata 载荷。
+	if filter.Q != "" {
+		like := likeContainsLiteral(strings.ToLower(filter.Q))
+		cond := "(LOWER(audit_logs.action) LIKE ?" + likeEscapeClause +
+			" OR LOWER(audit_logs.actor) LIKE ?" + likeEscapeClause +
+			" OR LOWER(audit_logs.target) LIKE ?" + likeEscapeClause +
+			" OR LOWER(audit_logs.target_id) LIKE ?" + likeEscapeClause
+		args := []any{like, like, like, like}
+		if idVal, okID := parseConsolePositiveInt64(filter.Q); okID {
+			cond += " OR audit_logs.id = ?"
+			args = append(args, idVal)
+		}
+		cond += ")"
+		query = query.Where(cond, args...)
+	}
+	return query
+}
+
+func applyAdminAuditLogsOrder(tx *gorm.DB, sortKey, direction string) *gorm.DB {
+	dir := "DESC"
+	if direction == "asc" {
+		dir = "ASC"
+	}
+	switch sortKey {
+	case "severity":
+		return tx.Order("CASE audit_logs.severity WHEN 'critical' THEN 3 WHEN 'warning' THEN 2 WHEN 'info' THEN 1 ELSE 0 END " + dir + ", audit_logs.id " + dir)
+	case "category":
+		return tx.Order("LOWER(COALESCE(NULLIF(audit_logs.category, ''), 'security')) " + dir + ", audit_logs.id " + dir)
+	case "action":
+		return tx.Order("LOWER(audit_logs.action) " + dir + ", audit_logs.id " + dir)
+	case "id":
+		return tx.Order("audit_logs.id " + dir)
+	default:
+		return tx.Order(consoleTimestampOrderExpr(tx, "audit_logs.created_at") + " " + dir + ", audit_logs.id " + dir)
+	}
+}
+
 func (h *Handler) adminAuditLogs(c *gin.Context) {
 	if !h.requireAdmin(c) {
 		return
 	}
-	page := parsePage(c.Query("page"))
-	perPage := parseLimit(c.Query("per_page"), 20, 100)
-
-	query := h.DB.Model(&models.AuditLog{})
-	query = filterAuditLogs(query, c, h.calendar())
-
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
+	page, perPage, filter, err := parseAdminAuditLogsQuery(c, h.calendar())
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	var logs []models.AuditLog
-	offset := (page - 1) * perPage
-	if err := query.Order("created_at desc, id desc").Limit(perPage).Offset(offset).Find(&logs).Error; err != nil {
+	var (
+		total      int64
+		totalPages int
+		summary    auditLogSummaryDTO
+		logs       []models.AuditLog
+	)
+	if err := withReadView(h.DB, func(tx *gorm.DB) error {
+		base := buildAdminAuditLogsQuery(tx, filter)
+		if err := base.Session(&gorm.Session{}).
+			Select(
+				"COUNT(*) AS total, "+
+					"COALESCE(SUM(CASE WHEN audit_logs.category = ? OR audit_logs.category = '' OR audit_logs.category IS NULL THEN 1 ELSE 0 END), 0) AS security, "+
+					"COALESCE(SUM(CASE WHEN audit_logs.category = ? THEN 1 ELSE 0 END), 0) AS activity, "+
+					"COALESCE(SUM(CASE WHEN audit_logs.category = ? THEN 1 ELSE 0 END), 0) AS system, "+
+					"COALESCE(SUM(CASE WHEN audit_logs.severity = ? THEN 1 ELSE 0 END), 0) AS critical, "+
+					"COALESCE(SUM(CASE WHEN audit_logs.severity = ? THEN 1 ELSE 0 END), 0) AS warning, "+
+					"COALESCE(SUM(CASE WHEN audit_logs.severity = ? THEN 1 ELSE 0 END), 0) AS info",
+				auditCategorySecurity,
+				auditCategoryActivity,
+				auditCategorySystem,
+				auditSeverityCritical,
+				auditSeverityWarning,
+				auditSeverityInfo,
+			).
+			Scan(&summary).Error; err != nil {
+			return err
+		}
+		total = summary.Total
+		totalPages = pageCount(total, perPage)
+		if page > totalPages {
+			page = totalPages
+		}
+		if total == 0 {
+			logs = []models.AuditLog{}
+			return nil
+		}
+		offset := (page - 1) * perPage
+		return applyAdminAuditLogsOrder(base.Session(&gorm.Session{}), filter.Sort, filter.Direction).
+			Limit(perPage).
+			Offset(offset).
+			Find(&logs).Error
+	}); err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if logs == nil {
+		logs = []models.AuditLog{}
 	}
 
 	ok(c, auditLogListResponse{
@@ -1034,63 +1552,9 @@ func (h *Handler) adminAuditLogs(c *gin.Context) {
 		Total:      total,
 		Page:       page,
 		PerPage:    perPage,
-		TotalPages: pageCount(total, perPage),
+		TotalPages: totalPages,
+		Summary:    summary,
 	})
-}
-
-func filterAuditLogs(query *gorm.DB, c *gin.Context, cal *localday.Calendar) *gorm.DB {
-	if category := normalizedAuditFilter(c.Query("category")); category != "" && category != "all" {
-		if category == auditCategorySecurity {
-			query = query.Where("category = ? OR category = '' OR category IS NULL", category)
-		} else {
-			query = query.Where("category = ?", category)
-		}
-	}
-	if severity := normalizedAuditFilter(c.Query("severity")); severity != "" && severity != "all" {
-		query = query.Where("severity = ?", severity)
-	}
-	if action := normalizedAuditFilter(c.Query("action")); action != "" && action != "all" {
-		query = query.Where("action = ?", action)
-	}
-	if actor := strings.TrimSpace(c.Query("actor")); actor != "" {
-		query = query.Where("actor = ?", actor)
-	}
-	if targetType := normalizedAuditFilter(c.Query("target_type")); targetType != "" && targetType != "all" {
-		query = query.Where("target_type = ?", targetType)
-	}
-	if target := strings.TrimSpace(c.Query("target")); target != "" {
-		query = query.Where("target_id = ? OR target = ?", target, target)
-	}
-	if from, _, ok := parseAuditTime(c.Query("from"), cal); ok {
-		cond, arg := db.TimestampAtOrAfterExpr(query, "created_at", from)
-		query = query.Where(cond, arg)
-	}
-	if to, isDateOnly, ok := parseAuditTime(c.Query("to"), cal); ok {
-		if isDateOnly {
-			// 纯日期上限按站点业务日历完整自然日包含当日，采用半开区间 < 次日起点。
-			_, nextDayStart := cal.DayBounds(to)
-			cond, arg := db.TimestampBeforeExpr(query, "created_at", nextDayStart)
-			query = query.Where(cond, arg)
-		} else {
-			cond, arg := db.TimestampAtOrBeforeExpr(query, "created_at", to)
-			query = query.Where(cond, arg)
-		}
-	}
-	if q := strings.TrimSpace(c.Query("q")); q != "" {
-		like := likeContainsLiteral(strings.ToLower(q))
-		query = query.Where(
-			"LOWER(action) LIKE ?"+likeEscapeClause+" OR LOWER(actor) LIKE ?"+likeEscapeClause+" OR LOWER(target) LIKE ?"+likeEscapeClause+" OR LOWER(metadata) LIKE ?"+likeEscapeClause,
-			like,
-			like,
-			like,
-			like,
-		)
-	}
-	return query
-}
-
-func normalizedAuditFilter(value string) string {
-	return strings.ToLower(strings.TrimSpace(value))
 }
 
 // parseAuditTime 解析审计日志查询时间：RFC3339 按绝对瞬间解析；纯日期 YYYY-MM-DD 按站点业务日历起点解析。
@@ -1202,6 +1666,7 @@ type adminQuotaSettingsDTO struct {
 	EnableUserOnboarding        bool       `json:"enable_user_onboarding"`
 	StorageWarnPercent          int        `json:"storage_warn_percent"`
 	StorageWarnMessage          string     `json:"storage_warn_message,omitempty"`
+	ExportRetentionHours        int        `json:"export_retention_hours"`
 	BusinessTimezone            string     `json:"business_timezone"`
 	CalendarSource              string     `json:"calendar_source,omitempty"`
 	CalendarConfirmedAt         *time.Time `json:"calendar_confirmed_at,omitempty"`
@@ -1214,6 +1679,10 @@ func (h *Handler) buildAdminQuotaSettingsDTO(settings *models.SystemQuotaSetting
 }
 
 func (h *Handler) buildAdminQuotaSettingsDTOWithDB(database *gorm.DB, settings *models.SystemQuotaSettings) adminQuotaSettingsDTO {
+	retentionHours := settings.ExportRetentionHours
+	if retentionHours < 1 || retentionHours > 168 {
+		retentionHours = 24
+	}
 	dto := adminQuotaSettingsDTO{
 		ID:                          settings.ID,
 		Version:                     normalizedPositiveVersion(settings.Revision),
@@ -1223,6 +1692,7 @@ func (h *Handler) buildAdminQuotaSettingsDTOWithDB(database *gorm.DB, settings *
 		EnableUserOnboarding:        settings.EnableUserOnboarding,
 		StorageWarnPercent:          settings.StorageWarnPercent,
 		StorageWarnMessage:          settings.StorageWarnMessage,
+		ExportRetentionHours:        retentionHours,
 		CreatedAt:                   settings.CreatedAt,
 		UpdatedAt:                   settings.UpdatedAt,
 	}
@@ -1297,6 +1767,7 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 		EnableUserOnboarding        *bool   `json:"enable_user_onboarding"`
 		StorageWarnPercent          *int    `json:"storage_warn_percent"`
 		StorageWarnMessage          *string `json:"storage_warn_message"`
+		ExportRetentionHours        *int    `json:"export_retention_hours"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(rawBody))
 	dec.DisallowUnknownFields()
@@ -1316,6 +1787,10 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 	}
 	if input.UserDailyPublicMailboxLimit != nil && *input.UserDailyPublicMailboxLimit != 0 {
 		fail(c, http.StatusBadRequest, "use domain_mailbox_daily on the plan or personal override")
+		return
+	}
+	if input.ExportRetentionHours != nil && (*input.ExportRetentionHours < 1 || *input.ExportRetentionHours > 168) {
+		fail(c, http.StatusBadRequest, "export_retention_hours must be between 1 and 168")
 		return
 	}
 	if _, err := db.EnsureSystemQuotaSettings(h.DB); err != nil {
@@ -1338,6 +1813,9 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 		}
 
 		next := current
+		if next.ExportRetentionHours < 1 || next.ExportRetentionHours > 168 {
+			next.ExportRetentionHours = 24
+		}
 		if input.PublicDomainMailboxLimit != nil {
 			if *input.PublicDomainMailboxLimit < 0 {
 				return httpStatusError{Status: http.StatusBadRequest, Message: "public_domain_mailbox_limit must be zero or greater"}
@@ -1359,6 +1837,12 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 		if input.StorageWarnMessage != nil {
 			next.StorageWarnMessage = *input.StorageWarnMessage
 		}
+		if input.ExportRetentionHours != nil {
+			if *input.ExportRetentionHours < 1 || *input.ExportRetentionHours > 168 {
+				return httpStatusError{Status: http.StatusBadRequest, Message: "export_retention_hours must be between 1 and 168"}
+			}
+			next.ExportRetentionHours = *input.ExportRetentionHours
+		}
 
 		// 限定列更新，保持历史库中已退役的 user_daily_public_mailbox_limit 原值不被误改写。
 		res := tx.Model(&models.SystemQuotaSettings{}).
@@ -1369,6 +1853,7 @@ func (h *Handler) patchAdminQuotaSettings(c *gin.Context) {
 				"enable_user_onboarding":          next.EnableUserOnboarding,
 				"storage_warn_percent":            next.StorageWarnPercent,
 				"storage_warn_message":            next.StorageWarnMessage,
+				"export_retention_hours":          next.ExportRetentionHours,
 				"revision":                        currentRev + 1,
 			})
 		if res.Error != nil {
@@ -1460,309 +1945,6 @@ func isSameCalendarDate(dateStr string, cal *localday.Calendar, now time.Time) b
 	return dateStr == cal.DayKey(now)
 }
 
-func (h *Handler) adminLoginSettings(c *gin.Context) {
-	if !h.requireAdmin(c) {
-		return
-	}
-	settings, err := db.EnsureLoginSettings(h.DB)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	ok(c, loginSettingsDTO(h.Config, h.decryptLoginSettings(settings)))
-}
-
-// patchAdminLoginSettings 保留过渡期兼容混写语义：按实际触达分组（注册发信 / 登录安全）限定列更新并递增对应版本号；
-// 若请求携带预期版本号则严格校验，绝不覆盖 email_delivery_tested_* 或未修改分组。
-func (h *Handler) patchAdminLoginSettings(c *gin.Context) {
-	if !h.requireAdmin(c) {
-		return
-	}
-	var input adminLoginSettingsInput
-	if err := c.ShouldBindJSON(&input); err != nil {
-		fail(c, http.StatusBadRequest, "invalid json")
-		return
-	}
-	if (input.ExpectedVersion != nil && *input.ExpectedVersion < 1) ||
-		(input.ExpectedRegistrationVersion != nil && *input.ExpectedRegistrationVersion < 1) ||
-		(input.ExpectedSecurityVersion != nil && *input.ExpectedSecurityVersion < 1) {
-		fail(c, http.StatusBadRequest, "expected version must be a positive integer")
-		return
-	}
-	if _, err := db.EnsureLoginSettings(h.DB); err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	touchesRegistration := input.RegistrationOpen != nil || input.EmailRegistrationEnabled != nil ||
-		input.EmailVerificationMode != nil || input.InternalSenderPrefix != nil ||
-		input.SMTPHost != nil || input.SMTPPort != nil || input.SMTPSecurity != nil ||
-		input.SMTPUsername != nil || input.SMTPPassword != nil || input.ClearSMTPPassword != nil ||
-		input.SMTPFromName != nil || input.SMTPFromEmail != nil
-	touchesSecurity := input.TurnstileEnabled != nil || input.TurnstileSiteKey != nil ||
-		input.TurnstileSecretKey != nil || input.ClearTurnstileSecretKey != nil || input.PasskeyEnabled != nil
-
-	// 过渡期内：若请求显式携带了任意分项预期版本号，则对本次实际触达的每个分组均强制校验对应版本号。
-	hasAnyVersion := input.ExpectedVersion != nil || input.ExpectedRegistrationVersion != nil || input.ExpectedSecurityVersion != nil
-	if hasAnyVersion && input.ExpectedVersion == nil {
-		if touchesRegistration && input.ExpectedRegistrationVersion == nil {
-			fail(c, http.StatusBadRequest, "expected_registration_version is required when updating registration fields with version check")
-			return
-		}
-		if touchesSecurity && input.ExpectedSecurityVersion == nil {
-			fail(c, http.StatusBadRequest, "expected_security_version is required when updating security fields with version check")
-			return
-		}
-	}
-
-	var updated models.LoginSettings
-	err := h.DB.Transaction(func(tx *gorm.DB) error {
-		var current models.LoginSettings
-		if err := lockForUpdate(tx).First(&current, "id = ?", 1).Error; err != nil {
-			return err
-		}
-		curReg := normalizedPositiveVersion(current.RegistrationRev)
-		curSec := normalizedPositiveVersion(current.SecurityRev)
-
-		if input.ExpectedRegistrationVersion != nil && *input.ExpectedRegistrationVersion != curReg {
-			return &settingsVersionConflictError{
-				CurrentVersion: curReg,
-				Latest:         loginSettingsDTO(h.Config, h.decryptLoginSettings(&current)),
-				Message:        "registration settings changed, reload before saving",
-			}
-		}
-		if input.ExpectedSecurityVersion != nil && *input.ExpectedSecurityVersion != curSec {
-			return &settingsVersionConflictError{
-				CurrentVersion: curSec,
-				Latest:         loginSettingsDTO(h.Config, h.decryptLoginSettings(&current)),
-				Message:        "login security settings changed, reload before saving",
-			}
-		}
-		if input.ExpectedVersion != nil {
-			if touchesRegistration && !touchesSecurity && *input.ExpectedVersion != curReg {
-				return &settingsVersionConflictError{
-					CurrentVersion: curReg,
-					Latest:         loginSettingsDTO(h.Config, h.decryptLoginSettings(&current)),
-					Message:        "registration settings changed, reload before saving",
-				}
-			}
-			if touchesSecurity && !touchesRegistration && *input.ExpectedVersion != curSec {
-				return &settingsVersionConflictError{
-					CurrentVersion: curSec,
-					Latest:         loginSettingsDTO(h.Config, h.decryptLoginSettings(&current)),
-					Message:        "login security settings changed, reload before saving",
-				}
-			}
-			if (!touchesRegistration && !touchesSecurity || (touchesRegistration && touchesSecurity)) &&
-				(*input.ExpectedVersion != curReg || *input.ExpectedVersion != curSec) {
-				return &settingsVersionConflictError{
-					CurrentVersion: max(curReg, curSec),
-					Latest:         loginSettingsDTO(h.Config, h.decryptLoginSettings(&current)),
-					Message:        "login settings changed, reload before saving",
-				}
-			}
-		}
-
-		plainSettings := h.decryptLoginSettings(&current)
-		applyAdminLoginSettingsInput(plainSettings, input)
-
-		updates := map[string]any{}
-		where := tx.Model(&models.LoginSettings{}).Where("id = ?", current.ID)
-
-		if touchesSecurity {
-			nextTurnstileSecret, _, secretStatus, secretErr := h.resolveSecretField(
-				current.TurnstileSecretKey,
-				input.TurnstileSecretKey,
-				input.ClearTurnstileSecretKey,
-				"turnstile_secret_key",
-			)
-			if secretErr != nil {
-				return httpStatusError{Status: secretStatus, Message: secretErr.Error()}
-			}
-			if nextTurnstileSecret == "" {
-				plainSettings.TurnstileSecretKey = ""
-			} else {
-				plainSettings.TurnstileSecretKey = h.openLegacyOrSealedSecret(nextTurnstileSecret)
-			}
-			if plainSettings.TurnstileEnabled && (plainSettings.TurnstileSiteKey == "" || plainSettings.TurnstileSecretKey == "") {
-				return httpStatusError{Status: http.StatusBadRequest, Message: "turnstile site key and secret key are required when turnstile is enabled"}
-			}
-			updates["turnstile_enabled"] = plainSettings.TurnstileEnabled
-			updates["turnstile_site_key"] = plainSettings.TurnstileSiteKey
-			updates["turnstile_secret_key"] = nextTurnstileSecret
-			updates["passkey_enabled"] = plainSettings.PasskeyEnabled
-			updates["security_rev"] = curSec + 1
-			where = where.Where("security_rev = ?", current.SecurityRev)
-		}
-
-		if touchesRegistration {
-			nextSMTPPassword, _, secretStatus, secretErr := h.resolveSecretField(
-				current.SMTPPassword,
-				input.SMTPPassword,
-				input.ClearSMTPPassword,
-				"smtp_password",
-			)
-			if secretErr != nil {
-				return httpStatusError{Status: secretStatus, Message: secretErr.Error()}
-			}
-			if nextSMTPPassword == "" {
-				plainSettings.SMTPPassword = ""
-			} else {
-				plainSettings.SMTPPassword = h.openLegacyOrSealedSecret(nextSMTPPassword)
-			}
-			if err := validateLoginEmailSettings(plainSettings); err != nil {
-				return httpStatusError{Status: http.StatusBadRequest, Message: err.Error()}
-			}
-			if plainSettings.EmailRegistrationEnabled && !loginEmailDeliveryReady(h.Config, plainSettings) {
-				return httpStatusError{Status: http.StatusBadRequest, Message: "send a test email successfully before enabling email registration"}
-			}
-			updates["registration_open"] = plainSettings.RegistrationOpen
-			updates["email_registration_enabled"] = plainSettings.EmailRegistrationEnabled
-			updates["email_verification_mode"] = plainSettings.EmailVerificationMode
-			updates["internal_sender_prefix"] = plainSettings.InternalSenderPrefix
-			updates["smtp_host"] = plainSettings.SMTPHost
-			updates["smtp_port"] = plainSettings.SMTPPort
-			updates["smtp_security"] = plainSettings.SMTPSecurity
-			updates["smtp_username"] = plainSettings.SMTPUsername
-			updates["smtp_password"] = nextSMTPPassword
-			updates["smtp_from_name"] = plainSettings.SMTPFromName
-			updates["smtp_from_email"] = plainSettings.SMTPFromEmail
-			updates["registration_rev"] = curReg + 1
-			where = where.Where("registration_rev = ?", current.RegistrationRev)
-		}
-
-		if len(updates) == 0 {
-			updated = current
-			return nil
-		}
-		res := where.Updates(updates)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected != 1 {
-			var latest models.LoginSettings
-			if reloadErr := tx.First(&latest, "id = ?", 1).Error; reloadErr != nil {
-				return reloadErr
-			}
-			return &settingsVersionConflictError{
-				CurrentVersion: max(normalizedPositiveVersion(latest.RegistrationRev), normalizedPositiveVersion(latest.SecurityRev)),
-				Latest:         loginSettingsDTO(h.Config, h.decryptLoginSettings(&latest)),
-				Message:        "login settings changed, reload before saving",
-			}
-		}
-		return tx.First(&updated, "id = ?", 1).Error
-	})
-	if err != nil {
-		handleSettingsWriteError(c, err)
-		return
-	}
-	h.audit("login_settings.patch", actor(c), "login-settings", "")
-	ok(c, loginSettingsDTO(h.Config, h.decryptLoginSettings(&updated)))
-}
-
-func (h *Handler) testAdminLoginSettingsEmail(c *gin.Context) {
-	if !h.requireAdmin(c) {
-		return
-	}
-	var input struct {
-		Recipient string                   `json:"recipient"`
-		Settings  *adminLoginSettingsInput `json:"settings"`
-	}
-	if err := c.ShouldBindJSON(&input); err != nil {
-		fail(c, http.StatusBadRequest, "invalid json")
-		return
-	}
-	recipient := strings.ToLower(strings.TrimSpace(input.Recipient))
-	if !strings.Contains(recipient, "@") {
-		fail(c, http.StatusBadRequest, "valid recipient is required")
-		return
-	}
-	settings, err := db.EnsureLoginSettings(h.DB)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	candidate := *h.decryptLoginSettings(settings)
-	if input.Settings != nil {
-		applyAdminLoginSettingsInput(&candidate, *input.Settings)
-	}
-	if err := validateLoginEmailSendSettings(&candidate); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
-		return
-	}
-	delivery, err := h.enqueueEmailDelivery(emaildelivery.EnqueueInput{
-		Purpose:      models.EmailDeliveryPurposeLoginSettingsTest,
-		Recipient:    recipient,
-		SettingsHash: loginEmailSettingsFingerprint(h.Config, &candidate),
-		Settings:     mailerSettingsFromLoginSettings(h.Config, &candidate),
-		Message:      loginSettingsTestMessage(recipient),
-		MaxAttempts:  emaildelivery.DefaultMaxAttempts,
-	})
-	if err != nil {
-		fail(c, http.StatusBadGateway, err.Error())
-		return
-	}
-	if err := h.DB.First(settings, "id = ?", settings.ID).Error; err != nil {
-		fail(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	h.audit("login_settings.test_email", actor(c), "login-settings", recipient)
-	response := loginSettingsDTO(h.Config, h.decryptLoginSettings(settings))
-	response["tested_mode"] = strings.ToLower(strings.TrimSpace(candidate.EmailVerificationMode))
-	for key, value := range emailDeliveryStatusFields(delivery) {
-		response[key] = value
-	}
-	ok(c, response)
-}
-
-func applyAdminLoginSettingsInput(settings *models.LoginSettings, input adminLoginSettingsInput) {
-	if input.TurnstileEnabled != nil {
-		settings.TurnstileEnabled = *input.TurnstileEnabled
-	}
-	if input.TurnstileSiteKey != nil {
-		settings.TurnstileSiteKey = strings.TrimSpace(*input.TurnstileSiteKey)
-	}
-	if input.TurnstileSecretKey != nil && strings.TrimSpace(*input.TurnstileSecretKey) != "" && strings.TrimSpace(*input.TurnstileSecretKey) != "***" {
-		settings.TurnstileSecretKey = strings.TrimSpace(*input.TurnstileSecretKey)
-	}
-	if input.PasskeyEnabled != nil {
-		settings.PasskeyEnabled = *input.PasskeyEnabled
-	}
-	if input.RegistrationOpen != nil {
-		settings.RegistrationOpen = *input.RegistrationOpen
-	}
-	if input.EmailRegistrationEnabled != nil {
-		settings.EmailRegistrationEnabled = *input.EmailRegistrationEnabled
-	}
-	if input.EmailVerificationMode != nil {
-		settings.EmailVerificationMode = strings.ToLower(strings.TrimSpace(*input.EmailVerificationMode))
-	}
-	if input.InternalSenderPrefix != nil {
-		settings.InternalSenderPrefix = strings.TrimSpace(*input.InternalSenderPrefix)
-	}
-	if input.SMTPHost != nil {
-		settings.SMTPHost = strings.TrimSpace(*input.SMTPHost)
-	}
-	if input.SMTPPort != nil {
-		settings.SMTPPort = *input.SMTPPort
-	}
-	if input.SMTPSecurity != nil {
-		settings.SMTPSecurity = strings.ToLower(strings.TrimSpace(*input.SMTPSecurity))
-	}
-	if input.SMTPUsername != nil {
-		settings.SMTPUsername = strings.TrimSpace(*input.SMTPUsername)
-	}
-	if input.SMTPPassword != nil && strings.TrimSpace(*input.SMTPPassword) != "" && strings.TrimSpace(*input.SMTPPassword) != "***" {
-		settings.SMTPPassword = strings.TrimSpace(*input.SMTPPassword)
-	}
-	if input.SMTPFromName != nil {
-		settings.SMTPFromName = strings.TrimSpace(*input.SMTPFromName)
-	}
-	if input.SMTPFromEmail != nil {
-		settings.SMTPFromEmail = strings.TrimSpace(*input.SMTPFromEmail)
-	}
-}
-
 func validateLoginEmailSettings(settings *models.LoginSettings) error {
 	return validateLoginEmailSettingsForUse(settings)
 }
@@ -1807,40 +1989,4 @@ func validateLoginEmailSettingsForUse(settings *models.LoginSettings) error {
 		}
 	}
 	return nil
-}
-
-func loginSettingsDTO(cfg config.Config, settings *models.LoginSettings) gin.H {
-	secretKey := ""
-	if settings.TurnstileSecretKey != "" {
-		secretKey = "***"
-	}
-	smtpPassword := ""
-	if settings.SMTPPassword != "" {
-		smtpPassword = "***"
-	}
-	emailDeliveryReady := loginEmailDeliveryReady(cfg, settings)
-	return gin.H{
-		"id":                            settings.ID,
-		"registration_version":          normalizedPositiveVersion(settings.RegistrationRev),
-		"security_version":              normalizedPositiveVersion(settings.SecurityRev),
-		"turnstile_enabled":             settings.TurnstileEnabled,
-		"turnstile_site_key":            settings.TurnstileSiteKey,
-		"turnstile_secret_key":          secretKey,
-		"passkey_enabled":               settings.PasskeyEnabled,
-		"registration_open":             settings.RegistrationOpen,
-		"email_registration_enabled":    settings.EmailRegistrationEnabled,
-		"email_verification_mode":       settings.EmailVerificationMode,
-		"internal_sender_prefix":        settings.InternalSenderPrefix,
-		"smtp_host":                     settings.SMTPHost,
-		"smtp_port":                     settings.SMTPPort,
-		"smtp_security":                 settings.SMTPSecurity,
-		"smtp_username":                 settings.SMTPUsername,
-		"smtp_password":                 smtpPassword,
-		"smtp_from_name":                settings.SMTPFromName,
-		"smtp_from_email":               settings.SMTPFromEmail,
-		"email_delivery_ready":          emailDeliveryReady,
-		"email_delivery_tested_at":      settings.EmailDeliveryTestedAt,
-		"email_delivery_test_recipient": settings.EmailDeliveryTestRecipient,
-		"updated_at":                    settings.UpdatedAt,
-	}
 }

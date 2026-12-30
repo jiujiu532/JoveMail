@@ -1,11 +1,11 @@
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { DateRangePicker, createPresetDateRange, type DateRangeValue } from '../../../components/shared';
 import { useSessionUser } from '../../../hooks/useSessionUser';
 import { useText } from '../../../locales';
 import { queryKeys } from '../../../lib/queryKeys';
-import { useAppStore } from '../../../store';
+import { navigateViaRouter } from '../../../lib/routerBridge';
 import type { DomainCheckRun } from '../../../types';
 import { AdminPageFrame } from '../components/AdminPageFrame';
 import { DashboardOverview } from '../components/DashboardOverview';
@@ -21,7 +21,6 @@ import {
 export function AdminOverviewPage() {
   const text = useText();
   const queryClient = useQueryClient();
-  const setPage = useAppStore((state) => state.setPage);
   const sessionUser = useSessionUser();
   const canViewDomains = hasAdminPermission(sessionUser, 'domains');
   const [dateRange, setDateRange] = useState<DateRangeValue>(() => createPresetDateRange(30));
@@ -30,7 +29,7 @@ export function AdminOverviewPage() {
   const quotaAlerts = useAdminQuotaAlertsQuery(1, 8);
   const domainCheckSettings = useQuery({
     queryKey: queryKeys.admin.domainCheckSettings,
-    queryFn: fetchDomainCheckSettings,
+    queryFn: ({ signal }) => fetchDomainCheckSettings({ signal }),
     enabled: canViewDomains,
     retry: false,
     staleTime: 30_000,
@@ -38,17 +37,16 @@ export function AdminOverviewPage() {
   });
   const domainCheckRuns = useQuery({
     queryKey: queryKeys.admin.domainCheckRuns(1, 10),
-    queryFn: () => fetchDomainCheckRuns(1, 10),
+    queryFn: ({ signal }) => fetchDomainCheckRuns(1, 10, { signal }),
     enabled: canViewDomains,
-    placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000,
     refetchInterval: (query) =>
       query.state.data?.runs?.some((run: DomainCheckRun) => run.status === 'running') ? 5000 : false,
   });
-  const risks = useMemo(() => stats.data ? configRisks(stats.data) : [], [stats.data]);
+  const risks = useMemo(() => (stats.data ? configRisks(stats.data) : []), [stats.data]);
   const runRows = canViewDomains
-    ? (domainCheckRuns.data?.runs || domainCheckSettings.data?.recent_runs || [])
+    ? domainCheckRuns.data?.runs || domainCheckSettings.data?.recent_runs || []
     : [];
   const lastRun = canViewDomains ? domainCheckSettings.data?.last_run : undefined;
   const hasRunningCheck =
@@ -76,7 +74,7 @@ export function AdminOverviewPage() {
     <AdminPageFrame
       title={text.page['admin-overview']}
       description={text.admin.dashboard.desc}
-      actions={(
+      actions={
         <div className="admin-overview-header-actions">
           <DateRangePicker
             value={dateRange}
@@ -95,9 +93,10 @@ export function AdminOverviewPage() {
             {text.admin.refresh}
           </button>
         </div>
-      )}
+      }
     >
       <DashboardOverview
+        user={sessionUser}
         stats={stats.data}
         risks={risks}
         statsLoading={stats.isLoading}
@@ -112,7 +111,7 @@ export function AdminOverviewPage() {
         quotaAlertsError={quotaAlertsError}
         hasRunningCheck={dnsCheckError ? false : hasRunningCheck}
         dnsCheckError={dnsCheckError}
-        onOpenPage={setPage}
+        onOpenPath={(path) => navigateViaRouter(path)}
       />
     </AdminPageFrame>
   );

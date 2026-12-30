@@ -187,8 +187,9 @@ func InternalContractRoutes() []InternalRouteSpec {
 			ResponseSchema: "EnvelopeVersionCheck",
 			SuccessStatus:  http.StatusOK,
 		},
-		// DNS 服务商管理（8 条，dns 权限 + 本人隔离）
+		// DNS 服务商管理（9 条，dns 权限 + 本人隔离）
 		adminRoute("adminListDNSProviders", http.MethodGet, "/api/dns-providers", "dns_providers", models.AdminDNS, "列出本人 DNS 服务商"),
+		adminRoute("adminGetDNSProvider", http.MethodGet, "/api/dns-providers/{id}", "dns_providers", models.AdminDNS, "查看本人单个 DNS 服务商安全元数据"),
 		adminRoute("adminCreateDNSProvider", http.MethodPost, "/api/dns-providers", "dns_providers", models.AdminDNS, "新增本人 DNS 服务商"),
 		adminRoute("adminValidateDNSProvider", http.MethodPost, "/api/dns-providers/{id}/validate", "dns_providers", models.AdminDNS, "校验 DNS 服务商凭据"),
 		adminRoute("adminListDNSProviderZones", http.MethodGet, "/api/dns-providers/{id}/zones", "dns_providers", models.AdminDNS, "查询 DNS 托管区域"),
@@ -222,7 +223,9 @@ func InternalContractRoutes() []InternalRouteSpec {
 			Domain:         "admin_governance",
 			Tag:            TagConsoleAdmin,
 			Summary:        "分页查询用户列表",
+			Description:    "支持按角色、状态、有效套餐、创建时间半开区间与关键字（邮箱/昵称/API Key 前缀/精确 ID）做服务端筛选、稳定排序、分页（1..500）与全集统计汇总。",
 			AdminScope:     models.AdminUsers,
+			Parameters:     adminUsersQueryParams(),
 			ResponseSchema: "EnvelopeAdminUserPage",
 			SuccessStatus:  http.StatusOK,
 		},
@@ -463,17 +466,14 @@ func InternalContractRoutes() []InternalRouteSpec {
 			ResponseSchema:         "EnvelopeAdminLoginSecurity",
 			SuccessStatus:          http.StatusOK,
 		},
-		adminRoute("adminLoginSettings", http.MethodGet, "/api/admin/login-settings", "admin_governance", "root", "读取登录注册与发信配置（过渡兼容接口）"),
-		adminRoute("adminPatchLoginSettings", http.MethodPatch, "/api/admin/login-settings", "admin_governance", "root", "更新登录注册与发信配置（过渡兼容接口）"),
-		adminRoute("adminTestLoginSettingsEmail", http.MethodPost, "/api/admin/login-settings/test-email", "admin_governance", "root", "测试验证邮件发送（过渡兼容接口）"),
 		{
 			ID:             "adminQuotaSettings",
 			Method:         http.MethodGet,
 			Path:           "/api/admin/quota-settings",
 			Domain:         "admin_governance",
 			Tag:            TagConsoleAdmin,
-			Summary:        "读取全局配额与引导设置（含只读站点业务时区）",
-			Description:    "返回全局策略、并发版本号 version 及组合后的只读 business_timezone / calendar_source / calendar_confirmed_at 字段，已退役的 user_daily_public_mailbox_limit 恒为 0。",
+			Summary:        "读取全局策略与导出保留设置（含只读站点业务时区）",
+			Description:    "返回全局策略、后台导出成品保留小时数 export_retention_hours（默认 24，范围 1..168）、并发版本号 version 及只读 business_timezone / calendar_source / calendar_confirmed_at 字段，已退役的 user_daily_public_mailbox_limit 恒为 0。",
 			AdminScope:     "root",
 			ResponseSchema: "EnvelopeAdminQuotaSettings",
 			SuccessStatus:  http.StatusOK,
@@ -484,8 +484,8 @@ func InternalContractRoutes() []InternalRouteSpec {
 			Path:                   "/api/admin/quota-settings",
 			Domain:                 "admin_governance",
 			Tag:                    TagConsoleAdmin,
-			Summary:                "更新全局配额与引导设置（拒绝任意时区字段写入）",
-			Description:            "必须携带 expected_version；拒绝非零已退役公开域日限与任意时区/未知字段（400 零写入）；版本冲突返回 409 VERSION_CONFLICT。",
+			Summary:                "更新全局策略与导出保留设置（拒绝任意时区字段写入）",
+			Description:            "必须携带 expected_version；export_retention_hours 仅接受 1..168；拒绝非零已退役公开域日限与任意时区/未知字段（400 零写入）；版本冲突返回 409 VERSION_CONFLICT。",
 			AdminScope:             "root",
 			RequireConsoleContract: true,
 			RequestSchema:          "AdminQuotaSettingsPatchRequest",
@@ -781,22 +781,70 @@ func InternalContractRoutes() []InternalRouteSpec {
 		},
 
 		// Shares（4 条）
-		adminRoute("adminListShareLinks", http.MethodGet, "/api/admin/share-links", "admin_governance", models.AdminShares, "治理视图列出分享链接"),
+		{
+			ID:             "adminListShareLinks",
+			Method:         http.MethodGet,
+			Path:           "/api/admin/share-links",
+			Domain:         "admin_governance",
+			Tag:            TagConsoleAdmin,
+			Summary:        "治理视图列出分享链接",
+			Description:    "支持按状态、资源类型、创建时间半开区间与关键字（前缀/所有者/目标邮箱/精确 ID，不搜备注）做服务端筛选、稳定排序、分页（1..500）与全集统计，绝不暴露提取码或明文 token。",
+			AdminScope:     models.AdminShares,
+			Parameters:     adminShareLinksQueryParams(),
+			ResponseSchema: "EnvelopeAdminShareLinkPage",
+			SuccessStatus:  http.StatusOK,
+		},
 		adminRoute("adminRevokeShareLink", http.MethodPost, "/api/admin/share-links/{id}/revoke", "admin_governance", models.AdminShares, "撤销分享链接"),
 		adminRoute("adminDeleteShareLink", http.MethodDelete, "/api/admin/share-links/{id}", "admin_governance", models.AdminShares, "删除分享链接"),
 		adminRoute("adminListShareLinkAccessLogs", http.MethodGet, "/api/admin/share-links/{id}/access-logs", "admin_governance", models.AdminShares, "查看分享访问日志"),
 
 		// Webhooks（4 条）
-		adminRoute("adminListWebhooks", http.MethodGet, "/api/admin/webhooks", "admin_governance", models.AdminWebhooks, "治理视图列出 Webhook"),
+		{
+			ID:             "adminListWebhooks",
+			Method:         http.MethodGet,
+			Path:           "/api/admin/webhooks",
+			Domain:         "admin_governance",
+			Tag:            TagConsoleAdmin,
+			Summary:        "治理视图列出 Webhook",
+			Description:    "支持按状态、作用域、创建时间半开区间与关键字（名称/URL/所有者/域名/邮箱/精确 ID，不搜密钥与载荷）做服务端筛选、稳定排序、分页（1..500）与全集统计。",
+			AdminScope:     models.AdminWebhooks,
+			Parameters:     adminWebhooksQueryParams(),
+			ResponseSchema: "EnvelopeAdminWebhookPage",
+			SuccessStatus:  http.StatusOK,
+		},
 		adminRoute("adminDisableWebhook", http.MethodPost, "/api/admin/webhooks/{id}/disable", "admin_governance", models.AdminWebhooks, "禁用 Webhook"),
 		adminRoute("adminDeleteWebhook", http.MethodDelete, "/api/admin/webhooks/{id}", "admin_governance", models.AdminWebhooks, "删除 Webhook"),
 		adminRoute("adminListWebhookDeliveries", http.MethodGet, "/api/admin/webhooks/{id}/deliveries", "admin_governance", models.AdminWebhooks, "查看 Webhook 投递记录"),
 
 		// Audit（1 条）
-		adminRoute("adminAuditLogs", http.MethodGet, "/api/admin/audit-logs", "admin_governance", models.AdminAudit, "查询脱敏审计日志"),
+		{
+			ID:             "adminAuditLogs",
+			Method:         http.MethodGet,
+			Path:           "/api/admin/audit-logs",
+			Domain:         "admin_governance",
+			Tag:            TagConsoleAdmin,
+			Summary:        "查询脱敏审计日志",
+			Description:    "支持按分类、严重度、动作、目标类型、创建时间半开区间与关键字（动作/操作者/目标/精确 ID，不搜 metadata 载荷）做服务端筛选、稳定排序、分页（1..500）与全集分项统计。",
+			AdminScope:     models.AdminAudit,
+			Parameters:     adminAuditLogsQueryParams(),
+			ResponseSchema: "EnvelopeAdminAuditLogPage",
+			SuccessStatus:  http.StatusOK,
+		},
 
 		// Announcements（3 条）
-		adminRoute("adminListAnnouncements", http.MethodGet, "/api/admin/announcements", "admin_governance", models.AdminAnnouncements, "查询公告与阅读统计"),
+		{
+			ID:             "adminListAnnouncements",
+			Method:         http.MethodGet,
+			Path:           "/api/admin/announcements",
+			Domain:         "admin_governance",
+			Tag:            TagConsoleAdmin,
+			Summary:        "分页查询公告与阅读统计",
+			Description:    "返回标准分页信封与全集阅读汇总，支持按创建时间半开区间与标题/精确 ID 搜索（不搜正文）、稳定排序与分页（1..500）。",
+			AdminScope:     models.AdminAnnouncements,
+			Parameters:     adminAnnouncementsQueryParams(),
+			ResponseSchema: "EnvelopeAdminAnnouncementPage",
+			SuccessStatus:  http.StatusOK,
+		},
 		adminRoute("adminCreateAnnouncement", http.MethodPost, "/api/admin/announcements", "admin_governance", models.AdminAnnouncements, "发布公告"),
 		adminRoute("adminDeleteAnnouncement", http.MethodDelete, "/api/admin/announcements/{id}", "admin_governance", models.AdminAnnouncements, "删除公告"),
 
@@ -892,7 +940,19 @@ func InternalContractRoutes() []InternalRouteSpec {
 		},
 
 		// Feedback（4 条）
-		adminRoute("adminListFeedbackTickets", http.MethodGet, "/api/admin/feedback/tickets", "admin_governance", models.AdminFeedback, "查询站点工单列表"),
+		{
+			ID:             "adminListFeedbackTickets",
+			Method:         http.MethodGet,
+			Path:           "/api/admin/feedback/tickets",
+			Domain:         "admin_governance",
+			Tag:            TagConsoleAdmin,
+			Summary:        "查询站点工单列表",
+			Description:    "支持按状态、等待方、创建时间半开区间与关键字（主题/用户邮箱/精确 ID，不搜正文）做服务端筛选、稳定排序、分页（1..500）与全集统计汇总。",
+			AdminScope:     models.AdminFeedback,
+			Parameters:     adminFeedbackTicketsQueryParams(),
+			ResponseSchema: "EnvelopeAdminFeedbackTicketPage",
+			SuccessStatus:  http.StatusOK,
+		},
 		adminRoute("adminGetFeedbackTicket", http.MethodGet, "/api/admin/feedback/tickets/{id}", "admin_governance", models.AdminFeedback, "查看站点工单详情"),
 		adminRoute("adminReplyFeedbackTicket", http.MethodPost, "/api/admin/feedback/tickets/{id}/replies", "admin_governance", models.AdminFeedback, "回复站点工单"),
 		adminRoute("adminCloseFeedbackTicket", http.MethodPost, "/api/admin/feedback/tickets/{id}/close", "admin_governance", models.AdminFeedback, "关闭站点工单"),
@@ -949,8 +1009,11 @@ func InternalContractRoutes() []InternalRouteSpec {
 			ResponseSchema: "EnvelopeDonateRewardHistoryDetail",
 			SuccessStatus:  http.StatusOK,
 		},
+		// Donations（8 条：整套配置、白名单配置历史、账本、单人与批量去重解封）
 		adminRoute("adminListDonateLedgers", http.MethodGet, "/api/admin/donate-rewards/ledgers", "admin_domain", models.AdminDonations, "查询捐域奖励账本"),
-		adminRoute("adminUnblockDonateUser", http.MethodPost, "/api/admin/donate-rewards/users/{id}/unblock", "admin_domain", models.AdminDonations, "解除用户捐域封禁"),
+		adminRoute("adminUnblockDonateUser", http.MethodPost, "/api/admin/donate-rewards/users/{id}/unblock", "admin_domain", models.AdminDonations, "按阈值复核解除单用户捐域封禁"),
+		adminRoute("adminPreviewDonateUnblock", http.MethodPost, "/api/admin/donate-rewards/unblock-preview", "admin_domain", models.AdminDonations, "预演批量去重解封目标人数并签发确认令牌"),
+		adminRoute("adminExecuteDonateUnblock", http.MethodPost, "/api/admin/donate-rewards/unblock", "admin_domain", models.AdminDonations, "基于预览令牌执行批量去重解封"),
 	}
 
 	sort.SliceStable(routes, func(i, j int) bool {
@@ -1013,6 +1076,93 @@ func adminCDKsQueryParams() []Parameter {
 		queryParam("created_from", "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。", stringSchema("date-time"), false, "2026-05-01T00:00:00Z"),
 		queryParam("created_before", "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。", stringSchema("date-time"), false, "2026-05-02T00:00:00Z"),
 		queryParam("sort", "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。", Schema{"type": "string", "enum": []string{"created_at", "redeem_count", "max_uses", "expires_at", "id"}, "default": "created_at"}, false, "created_at"),
+		queryParam("direction", "排序方向（asc 或 desc，默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "desc"}, false, "desc"),
+	}
+}
+
+func adminUsersQueryParams() []Parameter {
+	return []Parameter{
+		queryParam("page", "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500, "default": 50}, false, 50),
+		queryParam("page_size", "兼容每页条数别名（1..500，与 per_page 同传时须一致）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500}, false, 50),
+		queryParam("q", "综合搜索关键字（匹配邮箱、昵称、API Key 名称/前缀与精确正整数 ID；最长 200 字符）。", Schema{"type": "string", "maxLength": 200}, false, "user@example.test"),
+		queryParam("search", "兼容搜索关键字别名。", Schema{"type": "string", "maxLength": 200}, false, ""),
+		queryParam("role", "按账号角色筛选（all/admin/user）。", Schema{"type": "string", "enum": []string{"all", models.UserRoleAdmin, models.UserRoleUser}}, false, "all"),
+		queryParam("status", "按启用状态筛选（all/enabled/disabled）。", Schema{"type": "string", "enum": []string{"all", "enabled", "disabled"}}, false, "all"),
+		queryParam("plan_id", "按有效套餐筛选（all/free/none 或正整数套餐 ID）。", stringSchema(""), false, "all"),
+		queryParam("created_from", "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。", stringSchema("date-time"), false, "2026-05-01T00:00:00Z"),
+		queryParam("created_before", "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。", stringSchema("date-time"), false, "2026-05-02T00:00:00Z"),
+		queryParam("sort", "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。", Schema{"type": "string", "enum": []string{"created_at", "email", "used_today", "total_used", "last_used_at", "id"}, "default": "created_at"}, false, "created_at"),
+		queryParam("direction", "排序方向（asc 或 desc，默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "desc"}, false, "desc"),
+	}
+}
+
+func adminFeedbackTicketsQueryParams() []Parameter {
+	return []Parameter{
+		queryParam("page", "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500, "default": 50}, false, 50),
+		queryParam("status", "按工单状态筛选（all/open/closed）。", Schema{"type": "string", "enum": []string{"all", models.FeedbackStatusOpen, models.FeedbackStatusClosed}}, false, "all"),
+		queryParam("waiting", "按等待回复方筛选（all/admin/user）。", Schema{"type": "string", "enum": []string{"all", "admin", "user"}}, false, "all"),
+		queryParam("q", "综合搜索关键字（仅匹配主题、用户邮箱与精确工单 ID，不搜正文；最长 200 字符）。", Schema{"type": "string", "maxLength": 200}, false, ""),
+		queryParam("created_from", "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。", stringSchema("date-time"), false, "2026-05-01T00:00:00Z"),
+		queryParam("created_before", "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。", stringSchema("date-time"), false, "2026-05-02T00:00:00Z"),
+		queryParam("sort", "排序字段（默认 last_message_at，始终附加 id 作为平局决胜键）。", Schema{"type": "string", "enum": []string{"last_message_at", "created_at", "status", "id"}, "default": "last_message_at"}, false, "last_message_at"),
+		queryParam("direction", "排序方向（asc 或 desc，默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "desc"}, false, "desc"),
+	}
+}
+
+func adminAnnouncementsQueryParams() []Parameter {
+	return []Parameter{
+		queryParam("page", "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500, "default": 50}, false, 50),
+		queryParam("q", "搜索关键字（仅匹配公告标题与精确 ID，不搜正文；最长 200 字符）。", Schema{"type": "string", "maxLength": 200}, false, ""),
+		queryParam("created_from", "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。", stringSchema("date-time"), false, "2026-05-01T00:00:00Z"),
+		queryParam("created_before", "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。", stringSchema("date-time"), false, "2026-05-02T00:00:00Z"),
+		queryParam("sort", "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。", Schema{"type": "string", "enum": []string{"created_at", "reader_count", "title", "id"}, "default": "created_at"}, false, "created_at"),
+		queryParam("direction", "排序方向（asc 或 desc，默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "desc"}, false, "desc"),
+	}
+}
+
+func adminShareLinksQueryParams() []Parameter {
+	return []Parameter{
+		queryParam("page", "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500, "default": 50}, false, 50),
+		queryParam("status", "按分享状态筛选（all/active/revoked/expired）。", Schema{"type": "string", "enum": []string{"all", "active", "revoked", "expired"}}, false, "all"),
+		queryParam("resource_type", "按资源类型筛选（all/mailbox/remote_connection）。", Schema{"type": "string", "enum": []string{"all", models.ShareResourceTypeMailbox, models.ShareResourceTypeRemoteConnection}}, false, "all"),
+		queryParam("q", "综合搜索关键字（匹配前缀、所有者邮箱、目标邮箱与精确 ID，不搜备注明文；最长 200 字符）。", Schema{"type": "string", "maxLength": 200}, false, ""),
+		queryParam("created_from", "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。", stringSchema("date-time"), false, "2026-05-01T00:00:00Z"),
+		queryParam("created_before", "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。", stringSchema("date-time"), false, "2026-05-02T00:00:00Z"),
+		queryParam("sort", "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。", Schema{"type": "string", "enum": []string{"created_at", "expires_at", "access_count", "last_accessed_at", "id"}, "default": "created_at"}, false, "created_at"),
+		queryParam("direction", "排序方向（asc 或 desc，默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "desc"}, false, "desc"),
+	}
+}
+
+func adminWebhooksQueryParams() []Parameter {
+	return []Parameter{
+		queryParam("page", "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500, "default": 50}, false, 50),
+		queryParam("status", "按端点状态筛选（all/enabled/disabled/failing）。", Schema{"type": "string", "enum": []string{"all", "enabled", "disabled", "failing"}}, false, "all"),
+		queryParam("scope", "按监听范围筛选（any 表示不筛选；all/domain/mailbox 分别对应全站/域名/邮箱范围）。", Schema{"type": "string", "enum": []string{"any", models.WebhookScopeAll, models.WebhookScopeDomain, models.WebhookScopeMailbox}}, false, "any"),
+		queryParam("q", "综合搜索关键字（匹配名称、URL、所有者邮箱、域名、邮箱与精确 ID，不搜密钥与载荷；最长 200 字符）。", Schema{"type": "string", "maxLength": 200}, false, ""),
+		queryParam("created_from", "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。", stringSchema("date-time"), false, "2026-05-01T00:00:00Z"),
+		queryParam("created_before", "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。", stringSchema("date-time"), false, "2026-05-02T00:00:00Z"),
+		queryParam("sort", "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。", Schema{"type": "string", "enum": []string{"created_at", "failure_count", "last_success_at", "last_failure_at", "id"}, "default": "created_at"}, false, "created_at"),
+		queryParam("direction", "排序方向（asc 或 desc，默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "desc"}, false, "desc"),
+	}
+}
+
+func adminAuditLogsQueryParams() []Parameter {
+	return []Parameter{
+		queryParam("page", "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500, "default": 50}, false, 50),
+		queryParam("category", "按日志分类筛选（all/security/activity/system）。", Schema{"type": "string", "enum": []string{"all", "security", "activity", "system"}}, false, "all"),
+		queryParam("severity", "按严重度筛选（all/critical/warning/info）。", Schema{"type": "string", "enum": []string{"all", "critical", "warning", "info"}}, false, "all"),
+		queryParam("action", "按精确审计动作标识筛选（空或 all 表示不筛选）。", stringSchema(""), false, "all"),
+		queryParam("target_type", "按目标类型筛选（空或 all 表示不筛选）。", stringSchema(""), false, "all"),
+		queryParam("q", "综合搜索关键字（仅匹配动作、操作者、目标与精确 ID，严禁搜索 metadata 载荷；最长 200 字符）。", Schema{"type": "string", "maxLength": 200}, false, ""),
+		queryParam("created_from", "创建时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。", stringSchema("date-time"), false, "2026-05-01T00:00:00Z"),
+		queryParam("created_before", "创建时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。", stringSchema("date-time"), false, "2026-05-02T00:00:00Z"),
+		queryParam("sort", "排序字段（默认 created_at，始终附加 id 作为平局决胜键）。", Schema{"type": "string", "enum": []string{"created_at", "severity", "category", "action", "id"}, "default": "created_at"}, false, "created_at"),
 		queryParam("direction", "排序方向（asc 或 desc，默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "desc"}, false, "desc"),
 	}
 }
@@ -1645,7 +1795,7 @@ func internalContractSchemas() map[string]Schema {
 			"enabled":             boolSchema(),
 		}),
 		"AdminQuotaSettings": objectSchema(
-			[]string{"id", "version", "public_domain_mailbox_limit", "user_daily_public_mailbox_limit", "require_public_domain_for_quota", "enable_user_onboarding", "storage_warn_percent", "business_timezone"},
+			[]string{"id", "version", "public_domain_mailbox_limit", "user_daily_public_mailbox_limit", "require_public_domain_for_quota", "enable_user_onboarding", "storage_warn_percent", "export_retention_hours", "business_timezone"},
 			map[string]any{
 				"id":                              integerSchema("uint64"),
 				"version":                         Schema{"type": "integer", "format": "int64", "minimum": 1},
@@ -1655,6 +1805,7 @@ func internalContractSchemas() map[string]Schema {
 				"enable_user_onboarding":          boolSchema(),
 				"storage_warn_percent":            integerSchema("int32"),
 				"storage_warn_message":            stringSchema(""),
+				"export_retention_hours":          Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 168, "default": 24, "description": "后台导出成品保留小时数（范围 1..168，默认 24，到期自动清理）。"},
 				"business_timezone":               Schema{"type": "string", "readOnly": true, "description": "站点业务时区（只读，禁止通过全局配额设置接口修改）。"},
 				"calendar_source":                 Schema{"type": "string", "readOnly": true},
 				"calendar_confirmed_at":           nullable(stringSchema("date-time")),
@@ -1671,6 +1822,7 @@ func internalContractSchemas() map[string]Schema {
 			"enable_user_onboarding":          boolSchema(),
 			"storage_warn_percent":            integerSchema("int32"),
 			"storage_warn_message":            stringSchema(""),
+			"export_retention_hours":          Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 168},
 		}),
 		"AdminDomainCheckSettings": objectSchema(
 			[]string{"id", "version", "enabled", "interval_minutes", "timeout_ms", "max_concurrency", "resolver_list_json", "resolvers", "check_inactive", "failure_threshold", "recovery_threshold"},
@@ -1705,7 +1857,7 @@ func internalContractSchemas() map[string]Schema {
 			"failure_threshold":  integerSchema("int32"),
 			"recovery_threshold": integerSchema("int32"),
 		}),
-		"ConsoleGenericData": Schema{
+		"ConsoleGenericData": {
 			"type":                 "object",
 			"additionalProperties": true,
 		},
@@ -1770,14 +1922,203 @@ func internalContractSchemas() map[string]Schema {
 			},
 		),
 		"EnvelopeAdminUser": internalEnvelope(schemaRef("AdminUser")),
-		"AdminUserPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages"}, map[string]any{
-			"items":       arraySchema(schemaRef("AdminUser")),
+		"AdminUserSummary": objectSchema([]string{"total", "enabled", "disabled", "admin", "user"}, map[string]any{
+			"total":    integerSchema("int64"),
+			"enabled":  integerSchema("int64"),
+			"disabled": integerSchema("int64"),
+			"admin":    integerSchema("int64"),
+			"user":     integerSchema("int64"),
+		}),
+		"AdminUserPlanOption": objectSchema([]string{"id", "code", "name"}, map[string]any{
+			"id":   integerSchema("uint64"),
+			"code": stringSchema(""),
+			"name": stringSchema(""),
+		}),
+		"AdminUserPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages", "summary"}, map[string]any{
+			"items":        arraySchema(schemaRef("AdminUser")),
+			"page":         integerSchema("int32"),
+			"per_page":     integerSchema("int32"),
+			"total":        integerSchema("int64"),
+			"total_pages":  integerSchema("int32"),
+			"summary":      schemaRef("AdminUserSummary"),
+			"plan_options": arraySchema(schemaRef("AdminUserPlanOption")),
+		}),
+		"EnvelopeAdminUserPage": internalEnvelope(schemaRef("AdminUserPage")),
+		"AdminFeedbackTicketItem": objectSchema(
+			[]string{"id", "subject", "status", "last_author_role", "created_at", "user_id", "user_email", "has_admin_reply"},
+			map[string]any{
+				"id":               integerSchema("uint64"),
+				"subject":          stringSchema(""),
+				"status":           Schema{"type": "string", "enum": []string{models.FeedbackStatusOpen, models.FeedbackStatusClosed}},
+				"last_author_role": stringSchema(""),
+				"last_message_at":  nullable(stringSchema("date-time")),
+				"closed_at":        nullable(stringSchema("date-time")),
+				"created_at":       stringSchema("date-time"),
+				"user_id":          integerSchema("uint64"),
+				"user_email":       stringSchema(""),
+				"waiting":          stringSchema(""),
+				"has_admin_reply":  boolSchema(),
+			},
+		),
+		"AdminFeedbackSummary": objectSchema([]string{"total", "open", "closed", "waiting_admin", "waiting_user"}, map[string]any{
+			"total":         integerSchema("int64"),
+			"open":          integerSchema("int64"),
+			"closed":        integerSchema("int64"),
+			"waiting_admin": integerSchema("int64"),
+			"waiting_user":  integerSchema("int64"),
+		}),
+		"AdminFeedbackTicketPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages", "summary"}, map[string]any{
+			"items":       arraySchema(schemaRef("AdminFeedbackTicketItem")),
 			"page":        integerSchema("int32"),
 			"per_page":    integerSchema("int32"),
 			"total":       integerSchema("int64"),
 			"total_pages": integerSchema("int32"),
+			"summary":     schemaRef("AdminFeedbackSummary"),
 		}),
-		"EnvelopeAdminUserPage": internalEnvelope(schemaRef("AdminUserPage")),
+		"EnvelopeAdminFeedbackTicketPage": internalEnvelope(schemaRef("AdminFeedbackTicketPage")),
+		"AdminAnnouncementItem": objectSchema(
+			[]string{"id", "title", "content", "admin_id", "created_at", "updated_at", "reader_count"},
+			map[string]any{
+				"id":           integerSchema("uint64"),
+				"title":        stringSchema(""),
+				"content":      stringSchema(""),
+				"admin_id":     integerSchema("uint64"),
+				"created_at":   stringSchema("date-time"),
+				"updated_at":   stringSchema("date-time"),
+				"reader_count": integerSchema("int64"),
+			},
+		),
+		"AdminAnnouncementSummary": objectSchema([]string{"total", "read_records"}, map[string]any{
+			"total":        integerSchema("int64"),
+			"read_records": integerSchema("int64"),
+		}),
+		"AdminAnnouncementPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages", "summary"}, map[string]any{
+			"items":       arraySchema(schemaRef("AdminAnnouncementItem")),
+			"page":        integerSchema("int32"),
+			"per_page":    integerSchema("int32"),
+			"total":       integerSchema("int64"),
+			"total_pages": integerSchema("int32"),
+			"summary":     schemaRef("AdminAnnouncementSummary"),
+		}),
+		"EnvelopeAdminAnnouncementPage": internalEnvelope(schemaRef("AdminAnnouncementPage")),
+		"AdminShareLinkRemoteSummary": objectSchema([]string{"id", "address", "provider_kind"}, map[string]any{
+			"id":            integerSchema("uint64"),
+			"address":       stringSchema(""),
+			"provider_kind": stringSchema(""),
+			"display_name":  stringSchema(""),
+		}),
+		"AdminShareLinkItem": objectSchema(
+			[]string{"id", "resource_type", "token_prefix", "key_set", "access_count", "created_at", "updated_at", "owner_id"},
+			map[string]any{
+				"id":                        integerSchema("uint64"),
+				"resource_type":             Schema{"type": "string", "enum": []string{models.ShareResourceTypeMailbox, models.ShareResourceTypeRemoteConnection}},
+				"mailbox_id":                nullable(integerSchema("uint64")),
+				"mailbox_email":             stringSchema(""),
+				"mailbox_owner_id":          integerSchema("uint64"),
+				"remote_connection_id":      nullable(integerSchema("uint64")),
+				"remote_connection_address": stringSchema(""),
+				"remote_connection":         nullable(schemaRef("AdminShareLinkRemoteSummary")),
+				"token_prefix":              stringSchema(""),
+				"key_set":                   boolSchema(),
+				"note":                      stringSchema(""),
+				"expires_at":                nullable(stringSchema("date-time")),
+				"revoked_at":                nullable(stringSchema("date-time")),
+				"access_count":              integerSchema("int64"),
+				"last_accessed_at":          nullable(stringSchema("date-time")),
+				"created_at":                stringSchema("date-time"),
+				"updated_at":                stringSchema("date-time"),
+				"owner_id":                  integerSchema("uint64"),
+				"owner_email":               stringSchema(""),
+				"owner_role":                stringSchema(""),
+			},
+		),
+		"AdminShareLinkSummary": objectSchema([]string{"total", "active", "revoked", "expired"}, map[string]any{
+			"total":   integerSchema("int64"),
+			"active":  integerSchema("int64"),
+			"revoked": integerSchema("int64"),
+			"expired": integerSchema("int64"),
+		}),
+		"AdminShareLinkPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages", "summary"}, map[string]any{
+			"items":       arraySchema(schemaRef("AdminShareLinkItem")),
+			"page":        integerSchema("int32"),
+			"per_page":    integerSchema("int32"),
+			"total":       integerSchema("int64"),
+			"total_pages": integerSchema("int32"),
+			"summary":     schemaRef("AdminShareLinkSummary"),
+		}),
+		"EnvelopeAdminShareLinkPage": internalEnvelope(schemaRef("AdminShareLinkPage")),
+		"AdminWebhookItem": objectSchema(
+			[]string{"id", "owner_id", "name", "url", "enabled", "events", "scope", "failure_count", "created_at", "updated_at"},
+			map[string]any{
+				"id":              integerSchema("uint64"),
+				"owner_id":        integerSchema("uint64"),
+				"owner_email":     stringSchema(""),
+				"owner_role":      stringSchema(""),
+				"name":            stringSchema(""),
+				"url":             stringSchema(""),
+				"enabled":         boolSchema(),
+				"events":          arraySchema(stringSchema("")),
+				"scope":           Schema{"type": "string", "enum": []string{models.WebhookScopeAll, models.WebhookScopeDomain, models.WebhookScopeMailbox}},
+				"domain_id":       nullable(integerSchema("uint64")),
+				"domain_name":     stringSchema(""),
+				"mailbox_id":      nullable(integerSchema("uint64")),
+				"mailbox_email":   stringSchema(""),
+				"last_success_at": nullable(stringSchema("date-time")),
+				"last_failure_at": nullable(stringSchema("date-time")),
+				"failure_count":   integerSchema("int32"),
+				"disabled_at":     nullable(stringSchema("date-time")),
+				"created_at":      stringSchema("date-time"),
+				"updated_at":      stringSchema("date-time"),
+			},
+		),
+		"AdminWebhookSummary": objectSchema([]string{"total", "enabled", "disabled", "failing"}, map[string]any{
+			"total":    integerSchema("int64"),
+			"enabled":  integerSchema("int64"),
+			"disabled": integerSchema("int64"),
+			"failing":  integerSchema("int64"),
+		}),
+		"AdminWebhookPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages", "summary"}, map[string]any{
+			"items":       arraySchema(schemaRef("AdminWebhookItem")),
+			"page":        integerSchema("int32"),
+			"per_page":    integerSchema("int32"),
+			"total":       integerSchema("int64"),
+			"total_pages": integerSchema("int32"),
+			"summary":     schemaRef("AdminWebhookSummary"),
+		}),
+		"EnvelopeAdminWebhookPage": internalEnvelope(schemaRef("AdminWebhookPage")),
+		"AdminAuditLogItem": objectSchema(
+			[]string{"id", "category", "severity", "action", "actor", "target_type", "target_id", "target", "created_at"},
+			map[string]any{
+				"id":          integerSchema("uint64"),
+				"category":    Schema{"type": "string", "enum": []string{"security", "activity", "system"}},
+				"severity":    Schema{"type": "string", "enum": []string{"critical", "warning", "info"}},
+				"action":      stringSchema(""),
+				"actor":       stringSchema(""),
+				"target_type": stringSchema(""),
+				"target_id":   stringSchema(""),
+				"target":      stringSchema(""),
+				"metadata":    stringSchema(""),
+				"created_at":  stringSchema("date-time"),
+			},
+		),
+		"AdminAuditLogSummary": objectSchema([]string{"total", "security", "activity", "system", "critical", "warning", "info"}, map[string]any{
+			"total":    integerSchema("int64"),
+			"security": integerSchema("int64"),
+			"activity": integerSchema("int64"),
+			"system":   integerSchema("int64"),
+			"critical": integerSchema("int64"),
+			"warning":  integerSchema("int64"),
+			"info":     integerSchema("int64"),
+		}),
+		"AdminAuditLogPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages", "summary"}, map[string]any{
+			"items":       arraySchema(schemaRef("AdminAuditLogItem")),
+			"page":        integerSchema("int32"),
+			"per_page":    integerSchema("int32"),
+			"total":       integerSchema("int64"),
+			"total_pages": integerSchema("int32"),
+			"summary":     schemaRef("AdminAuditLogSummary"),
+		}),
+		"EnvelopeAdminAuditLogPage": internalEnvelope(schemaRef("AdminAuditLogPage")),
 		"AdminOrderItem": objectSchema(
 			[]string{
 				"id", "order_no", "user_id", "user_email", "plan_id", "plan_name",

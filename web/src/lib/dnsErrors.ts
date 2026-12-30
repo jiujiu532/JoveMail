@@ -45,6 +45,19 @@ export function dnsErrorMessage(error: unknown, text: Text) {
       return text.dns.errors.missingZoneForApply;
     case 'provider request failed':
       return text.dns.errors.providerRequestFailed;
+    case 'change set can no longer be applied; please preview again':
+    case 'change set is already being applied or superseded; please preview again':
+      return text.dns.errors.previewSuperseded;
+    case 'confirm_token is required; please preview again':
+    case 'invalid confirm_token; please preview again':
+    case 'preview expired; please preview again':
+      return text.dns.errors.previewExpired;
+    case 'provider_account_id mismatch; please preview again':
+    case 'zone_id mismatch; please preview again':
+    case 'zone_name mismatch; please preview again':
+      return text.dns.errors.previewContextMismatch;
+    case 'delete confirmation is required for change sets with deletes':
+      return text.dns.errors.deleteConfirmRequired;
     default:
       return message || text.dns.failed;
   }

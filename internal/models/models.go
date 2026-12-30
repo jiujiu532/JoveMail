@@ -539,10 +539,14 @@ type DNSProviderAccount struct {
 type DNSChangeSet struct {
 	ID                uint       `gorm:"primaryKey" json:"id"`
 	ProviderAccountID uint       `gorm:"index;not null" json:"provider_account_id"`
+	ZoneID            string     `gorm:"size:128;not null;default:'';index" json:"zone_id"`
 	ZoneName          string     `gorm:"size:255;not null" json:"zone_name"`
-	Status            string     `gorm:"size:40;index;not null" json:"status"` // draft|previewed|applied|failed
+	Status            string     `gorm:"size:40;index;not null" json:"status"` // draft|previewed|applying|applied|failed|superseded
 	Summary           string     `gorm:"type:text" json:"summary"`
 	RequestedByUserID uint       `gorm:"index" json:"requested_by_user_id"`
+	PreviewExpiresAt  *time.Time `json:"preview_expires_at,omitempty"`
+	ConfirmTokenHash  string     `gorm:"size:64;not null;default:''" json:"-"`
+	ErrorMessage      string     `gorm:"type:text;not null;default:''" json:"error_message,omitempty"`
 	AppliedAt         *time.Time `json:"applied_at,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
 }
@@ -895,6 +899,7 @@ type SystemQuotaSettings struct {
 	EnableUserOnboarding        bool      `gorm:"not null;default:false" json:"enable_user_onboarding"`
 	StorageWarnPercent          int       `gorm:"not null;default:80" json:"storage_warn_percent"`
 	StorageWarnMessage          string    `gorm:"type:text" json:"storage_warn_message,omitempty"`
+	ExportRetentionHours        int       `gorm:"not null;default:24" json:"export_retention_hours"`
 	Revision                    int64     `gorm:"not null;default:1" json:"-"`
 	CreatedAt                   time.Time `json:"created_at"`
 	UpdatedAt                   time.Time `json:"updated_at"`

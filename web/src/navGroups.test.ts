@@ -192,14 +192,9 @@ describe('T04.1 full declarative navigation metadata catalog', () => {
       expect(routeTitle(entry.path, enUS)).not.toMatch(/\p{Script=Han}/u);
     }
 
-    // 精确校验未交付管理条目集合（T10 交付 A16/A18/A19 后剩余 6 项）
+    // 精确校验未交付管理条目集合（T12 交付 A08/A11、T13 交付 A25/A27/A28 后仅剩余 /admin/tasks 1 项）
     expect(ADMIN_NAV_PAGES.filter((item) => !item.delivered).map((item) => item.path)).toEqual([
       '/admin/tasks',
-      '/admin/domains/inspections/settings',
-      '/admin/domain-rewards/settings',
-      '/admin/settings/registration',
-      '/admin/settings/security',
-      '/admin/settings/policies',
     ]);
   });
 });
@@ -259,18 +254,23 @@ describe('console navigation', () => {
       { path: '/admin/billing/plans', page: 'admin-plans', label: '商业与计费' },
       { path: '/admin/feedback', page: 'admin-feedback', label: '用户沟通' },
       { path: '/admin/share-links', page: 'admin-share-links', label: '风控与治理' },
-      { path: '/admin/settings/oauth', page: 'admin-oauth', label: '站点设置' },
+      { path: '/admin/settings/registration', page: 'admin-oauth', label: '站点设置' },
     ]);
     expect(findHubByPath('/admin/overview', zhCN, admin)).toBeNull();
     expect(findHubByPath('/admin/mail/channels', zhCN, admin)?.label).toBe('邮件供给');
-    // 捐域激励目前仅有 A10 已交付且自带独立 h1，不外包冗余 ConsoleHubHeader
+    // T12 交付 A10 与 A11 后，捐域激励中心包含两个页签并展示 ConsoleHubHeader
     expect(findHubByPath('/admin/domain-rewards/ledger', zhCN, admin)?.tabs.map((t) => t.path)).toEqual([
       '/admin/domain-rewards/ledger',
+      '/admin/domain-rewards/settings',
     ]);
-    expect(shouldShowConsoleHubHeader('/admin/domain-rewards/ledger', zhCN, admin)).toBe(false);
-    // 站点设置仅有 A26 已交付，不展示空壳 A25/A27/A28 页签
-    expect(findHubByPath('/admin/settings/oauth', zhCN, admin)?.tabs.map((t) => t.path)).toEqual([
+    expect(shouldShowConsoleHubHeader('/admin/domain-rewards/ledger', zhCN, admin)).toBe(true);
+    expect(shouldShowConsoleHubHeader('/admin/domain-rewards/settings', zhCN, admin)).toBe(true);
+    // T13：站点设置中心 4 页（A25/A26/A27/A28）全部独立交付，默认落 A25
+    expect(findHubByPath('/admin/settings/registration', zhCN, admin)?.tabs.map((t) => t.path)).toEqual([
+      '/admin/settings/registration',
       '/admin/settings/oauth',
+      '/admin/settings/security',
+      '/admin/settings/policies',
     ]);
   });
 
@@ -279,10 +279,20 @@ describe('console navigation', () => {
       ['邮件供给', ['/admin/mail/channels', '/admin/mail/inventory'], ['渠道配置', '号池库存']],
       [
         '域名与 DNS',
-        ['/admin/domains/pool', '/admin/domains/health', '/admin/domains/inspections', '/admin/dns-providers'],
-        ['公开域池', '域名健康', '巡检记录', 'DNS 服务商'],
+        [
+          '/admin/domains/pool',
+          '/admin/domains/health',
+          '/admin/domains/inspections',
+          '/admin/domains/inspections/settings',
+          '/admin/dns-providers',
+        ],
+        ['公开域池', '域名健康', '巡检记录', '巡检配置', 'DNS 服务商'],
       ],
-      ['捐域激励', ['/admin/domain-rewards/ledger'], ['奖励账本']],
+      [
+        '捐域激励',
+        ['/admin/domain-rewards/ledger', '/admin/domain-rewards/settings'],
+        ['奖励账本', '奖励配置'],
+      ],
       ['用户与额度', ['/admin/users', '/admin/quota-alerts'], ['用户管理', '额度告警']],
       [
         '商业与计费',
@@ -302,7 +312,16 @@ describe('console navigation', () => {
         ['/admin/share-links', '/admin/webhooks', '/admin/audit'],
         ['分享链接治理', 'Webhook 治理', '审计日志'],
       ],
-      ['站点设置', ['/admin/settings/oauth'], ['第三方登录']],
+      [
+        '站点设置',
+        [
+          '/admin/settings/registration',
+          '/admin/settings/oauth',
+          '/admin/settings/security',
+          '/admin/settings/policies',
+        ],
+        ['注册与验证', '第三方登录', '登录安全', '全局策略'],
+      ],
     ];
     const ids = new Set<string>();
     for (const [label, tabPaths, labels] of hubs) {
@@ -452,20 +471,21 @@ describe('console navigation', () => {
     expect(isRememberableAdminMainPath(admin, '/admin/billing/transactions')).toBe(true);
     expect(isRememberableAdminMainPath(admin, '/admin/billing/rules')).toBe(true);
     expect(isRememberableAdminMainPath(admin, '/admin/billing/payments')).toBe(true);
-    expect(isRememberableAdminMainPath(admin, '/admin/settings/policies')).toBe(false);
+    expect(isRememberableAdminMainPath(admin, '/admin/settings/policies')).toBe(true);
+    expect(isRememberableAdminMainPath(admin, '/admin/tasks')).toBe(false);
     expect(isRememberableAdminMainPath(admin, '/admin/dns-providers/9')).toBe(false);
     expect(shouldShowConsoleHubHeader('/admin/billing/transactions', zhCN, txOnly)).toBe(false);
     expect(shouldShowConsoleHubHeader('/admin/billing/transactions', zhCN, admin)).toBe(true);
   });
 
-  it('lists each of the 37 delivered destinations once for Root with matching localized titles and hub labels', () => {
+  it('lists each of the 42 delivered destinations once for Root with matching localized titles and hub labels', () => {
     for (const text of [zhCN, enUS]) {
       const entries = getCommandPaletteEntries(admin, text);
-      expect(entries).toHaveLength(37);
-      expect(new Set(paths(entries)).size).toBe(37);
+      expect(entries).toHaveLength(42);
+      expect(new Set(paths(entries)).size).toBe(42);
       expect(new Set(pages(entries))).toEqual(new Set([...workspaceDeliveredPages, ...adminDeliveredPages]));
-      // 21 个管理中心页（22 已交付管理页 - 1 独立 A01），工作台 15 页全部平铺无 hubLabel
-      expect(entries.filter((entry) => entry.hubLabel)).toHaveLength(21);
+      // 26 个管理中心页（27 已交付管理页 - 1 独立 A01），工作台 15 页全部平铺无 hubLabel
+      expect(entries.filter((entry) => entry.hubLabel)).toHaveLength(26);
       for (const entry of entries) {
         const hub = findHubByPath(entry.path, text, admin);
         const expectedLabel =

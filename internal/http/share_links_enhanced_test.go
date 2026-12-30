@@ -1056,14 +1056,24 @@ func TestShareLinkPatchNoteExpiresAndAccessKeyMode(t *testing.T) {
 	if searchPage.Total != 1 || len(searchPage.Items) != 1 || searchPage.Items[0].Note != "初始备注_50%" {
 		t.Fatalf("note search mismatch: %+v", searchPage)
 	}
-	adminSearchRes := doReq(http.MethodGet, "/api/admin/share-links?q="+url.QueryEscape("初始备注"), nil, adminHeaders)
+	// 管理员治理视图遵守 Q7 隐私边界：不按备注明文搜索，但可按前缀/目标邮箱搜索并保持脱敏。
+	adminNoteRes := doReq(http.MethodGet, "/api/admin/share-links?q="+url.QueryEscape("初始备注"), nil, adminHeaders)
+	if adminNoteRes.Code != http.StatusOK {
+		t.Fatalf("admin note search = %d: %s", adminNoteRes.Code, adminNoteRes.Body.String())
+	}
+	assertAdminShareLinkResponseRedacted(t, adminNoteRes.Body.Bytes())
+	adminNotePage := decodeShareEnvelope[paginatedResponse[adminShareLinkResponseDTO]](t, adminNoteRes.Body.Bytes()).Data
+	if adminNotePage.Total != 0 {
+		t.Fatalf("admin search must not match note text: %+v", adminNotePage)
+	}
+	adminSearchRes := doReq(http.MethodGet, "/api/admin/share-links?q="+url.QueryEscape(link.TokenPrefix), nil, adminHeaders)
 	if adminSearchRes.Code != http.StatusOK {
-		t.Fatalf("admin note search = %d: %s", adminSearchRes.Code, adminSearchRes.Body.String())
+		t.Fatalf("admin prefix search = %d: %s", adminSearchRes.Code, adminSearchRes.Body.String())
 	}
 	assertAdminShareLinkResponseRedacted(t, adminSearchRes.Body.Bytes())
 	adminPage := decodeShareEnvelope[paginatedResponse[adminShareLinkResponseDTO]](t, adminSearchRes.Body.Bytes()).Data
 	if adminPage.Total != 1 || adminPage.Items[0].Note != "初始备注_50%" {
-		t.Fatalf("admin note search mismatch: %+v", adminPage)
+		t.Fatalf("admin prefix search mismatch: %+v", adminPage)
 	}
 
 	// 仅改备注与过期时间，不改动提取码也不回显明文 token/access_key/url

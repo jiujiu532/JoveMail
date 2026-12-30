@@ -297,7 +297,7 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavEntry[] = [
         path: '/admin/domains/inspections/settings',
         page: null,
         icon: SlidersHorizontal,
-        delivered: false,
+        delivered: true,
         hubId: 'adminDomainsDns',
         accessRule: adminRuleOf('/admin/domains/inspections/settings'),
       },
@@ -332,7 +332,7 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavEntry[] = [
         path: '/admin/domain-rewards/settings',
         page: null,
         icon: Sliders,
-        delivered: false,
+        delivered: true,
         hubId: 'adminDomainRewards',
         accessRule: adminRuleOf('/admin/domain-rewards/settings'),
       },
@@ -487,7 +487,7 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavEntry[] = [
       },
     ],
   },
-  // 10. 站点设置 (4: A25, A26, A27, A28)
+  // 10. 站点设置 (4: A25, A26, A27, A28 — T13 四页全部独立交付，默认落 A25)
   {
     kind: 'hub',
     id: 'adminSiteSettings',
@@ -498,7 +498,7 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavEntry[] = [
         path: '/admin/settings/registration',
         page: null,
         icon: UserPlus,
-        delivered: false,
+        delivered: true,
         hubId: 'adminSiteSettings',
         accessRule: adminRuleOf('/admin/settings/registration'),
       },
@@ -516,7 +516,7 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavEntry[] = [
         path: '/admin/settings/security',
         page: null,
         icon: Lock,
-        delivered: false,
+        delivered: true,
         hubId: 'adminSiteSettings',
         accessRule: adminRuleOf('/admin/settings/security'),
       },
@@ -525,7 +525,7 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavEntry[] = [
         path: '/admin/settings/policies',
         page: null,
         icon: Sliders,
-        delivered: false,
+        delivered: true,
         hubId: 'adminSiteSettings',
         accessRule: adminRuleOf('/admin/settings/policies'),
       },
@@ -554,7 +554,6 @@ const adminHubById = new Map<AdminHubId, Extract<AdminNavEntry, { kind: 'hub' }>
  * 单页时不外包冗余 `ConsoleHubHeader`。
  */
 const SELF_HEADED_SINGLE_TAB_ADMIN_PATHS = new Set<string>([
-  '/admin/domain-rewards/ledger',
   '/admin/billing/transactions',
 ]);
 

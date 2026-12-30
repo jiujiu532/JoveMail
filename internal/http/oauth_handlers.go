@@ -163,8 +163,8 @@ func (h *Handler) adminUpdateOAuthProvider(c *gin.Context) {
 		RedirectURL       *string `json:"redirect_url"`
 		Enabled           *bool   `json:"enabled"`
 	}
-	if err := c.ShouldBindJSON(&input); err != nil {
-		fail(c, http.StatusBadRequest, "invalid json")
+	if err := decodeStrictJSON(c, &input); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	expectedVersion, err := requireNonNegativeExpectedVersion(input.ExpectedVersion)
