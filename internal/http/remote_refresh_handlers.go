@@ -2,7 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,24 +22,38 @@ import (
 	"sync/atomic"
 	"time"
 
+	"jovemail/internal/jobs"
 	"jovemail/internal/models"
 	"jovemail/internal/remotesync"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
-	remoteRefreshBatchLimit       = 50
-	remoteRefreshPreviewMaxSelect = 500
-	remoteRefreshRequestIDMaxLen  = 128
+	remoteRefreshBatchLimit          = 50
+	remoteRefreshPreviewMaxSelect    = 500
+	remoteRefreshRequestIDMaxLen     = 128
+	remoteRefreshPreviewTokenTTL     = 10 * time.Minute
+	remoteRefreshItemInsertBatchSize = 500
+	remoteRefreshPreviewTokenVersion = 1
 )
 
-var remoteRefreshRequestIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
+var (
+	remoteRefreshRequestIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
+
+	fallbackRefreshPreviewKeyOnce sync.Once
+	fallbackRefreshPreviewKeyVal  []byte
+
+	errRefreshPreviewScopeChanged = errors.New("refresh target scope changed")
+	errRefreshIdempotencyConflict = errors.New("refresh request_id conflict")
+)
 
 type createRemoteRefreshJobRequest struct {
 	Family        string          `json:"family"`
 	ConnectionIDs json.RawMessage `json:"connection_ids"`
+	PreviewToken  string          `json:"preview_token"`
 	OnlyFailed    *bool           `json:"only_failed"`
 	Concurrency   int             `json:"concurrency"`
 	RequestID     string          `json:"request_id"`
@@ -61,6 +78,7 @@ type externalAccountsRefreshPreviewGroup struct {
 	EligibleCount      int    `json:"eligible_count"`
 	ConnectionIDs      []uint `json:"connection_ids"`
 	ExceedsSingleBatch bool   `json:"exceeds_single_batch"`
+	TargetHash         string `json:"target_hash,omitempty"`
 }
 
 type externalAccountsRefreshPreviewResponse struct {
@@ -70,7 +88,47 @@ type externalAccountsRefreshPreviewResponse struct {
 	RejectedCount               int                                   `json:"rejected_count"`
 	CrossPageExecutionSupported bool                                  `json:"cross_page_execution_supported"`
 	MaxBatchSize                int                                   `json:"max_batch_size"`
+	PreviewToken                string                                `json:"preview_token,omitempty"`
 	Groups                      []externalAccountsRefreshPreviewGroup `json:"groups"`
+}
+
+type refreshPreviewFamilySnapshot struct {
+	Count      int    `json:"c"`
+	TargetHash string `json:"h"`
+}
+
+type refreshPreviewTokenPayload struct {
+	Version       int                                     `json:"v"`
+	OwnerID       uint                                    `json:"oid"`
+	ScopeMode     string                                  `json:"sm"`
+	Family        string                                  `json:"fam,omitempty"`
+	GroupID       *uint                                   `json:"gid,omitempty"`
+	Ungrouped     bool                                    `json:"ug,omitempty"`
+	TagID         *uint                                   `json:"tid,omitempty"`
+	Status        string                                  `json:"st,omitempty"`
+	OnlyFailed    bool                                    `json:"of,omitempty"`
+	Q             string                                  `json:"q,omitempty"`
+	CreatedFrom   string                                  `json:"cf,omitempty"`
+	CreatedBefore string                                  `json:"cb,omitempty"`
+	SelectedIDs   []uint                                  `json:"sids,omitempty"`
+	Families      map[string]refreshPreviewFamilySnapshot `json:"fams"`
+	Exp           int64                                   `json:"exp"`
+}
+
+type normalizedRefreshPreviewScope struct {
+	ScopeMode     string
+	Family        string
+	GroupID       *uint
+	Ungrouped     bool
+	TagID         *uint
+	Status        string
+	OnlyFailed    bool
+	Q             string
+	CreatedFrom   string
+	CreatedBefore string
+	FromTime      *time.Time
+	BeforeTime    *time.Time
+	SelectedIDs   []uint
 }
 
 func computeRefreshJobFingerprint(family string, selectedIDs []uint, onlyFailed bool, concurrency int) string {
@@ -95,6 +153,159 @@ func computeRefreshJobFingerprint(family string, selectedIDs []uint, onlyFailed 
 	return hex.EncodeToString(sum[:])
 }
 
+func computeRefreshTargetHash(family string, sortedIDs []uint) string {
+	var b strings.Builder
+	b.Grow(32 + len(sortedIDs)*8)
+	b.WriteString("t15-target-v1|")
+	b.WriteString(family)
+	b.WriteByte('|')
+	for i, id := range sortedIDs {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatUint(uint64(id), 10))
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:])
+}
+
+func (h *Handler) refreshPreviewSigningKey() []byte {
+	secretRaw := strings.TrimSpace(h.Config.SessionSecret)
+	if secretRaw != "" {
+		sum := sha256.Sum256([]byte("jovemail-refresh-preview-v1:" + secretRaw))
+		return sum[:]
+	}
+	fallbackRefreshPreviewKeyOnce.Do(func() {
+		buf := make([]byte, 32)
+		if _, err := rand.Read(buf); err != nil {
+			sum := sha256.Sum256([]byte("jovemail-refresh-preview-ephemeral"))
+			fallbackRefreshPreviewKeyVal = sum[:]
+			return
+		}
+		fallbackRefreshPreviewKeyVal = buf
+	})
+	return fallbackRefreshPreviewKeyVal
+}
+
+func (h *Handler) signRefreshPreviewToken(payload refreshPreviewTokenPayload) (string, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	encoded := base64.RawURLEncoding.EncodeToString(raw)
+	mac := hmac.New(sha256.New, h.refreshPreviewSigningKey())
+	_, _ = mac.Write([]byte(encoded))
+	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return encoded + "." + sig, nil
+}
+
+func (h *Handler) verifyRefreshPreviewToken(token string) (*refreshPreviewTokenPayload, error) {
+	token = strings.TrimSpace(token)
+	dot := strings.IndexByte(token, '.')
+	if dot <= 0 || dot >= len(token)-1 {
+		return nil, errors.New("malformed preview_token")
+	}
+	encoded := token[:dot]
+	sigEncoded := token[dot+1:]
+	if strings.ContainsRune(sigEncoded, '.') {
+		return nil, errors.New("malformed preview_token")
+	}
+	providedSig, err := base64.RawURLEncoding.DecodeString(sigEncoded)
+	if err != nil {
+		return nil, errors.New("invalid preview_token signature")
+	}
+	mac := hmac.New(sha256.New, h.refreshPreviewSigningKey())
+	_, _ = mac.Write([]byte(encoded))
+	expectedSig := mac.Sum(nil)
+	if !hmac.Equal(providedSig, expectedSig) {
+		return nil, errors.New("invalid preview_token signature")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, errors.New("invalid preview_token encoding")
+	}
+	var payload refreshPreviewTokenPayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, errors.New("invalid preview_token payload")
+	}
+	if payload.Version != remoteRefreshPreviewTokenVersion || payload.OwnerID == 0 || payload.Exp <= 0 {
+		return nil, errors.New("invalid preview_token payload")
+	}
+	if payload.ScopeMode != ConsoleScopeModeMatching && payload.ScopeMode != ConsoleScopeModeSelected {
+		return nil, errors.New("invalid preview_token scope")
+	}
+	return &payload, nil
+}
+
+func buildExternalAccountsRefreshScopeQuery(
+	db *gorm.DB,
+	ownerID uint,
+	scope normalizedRefreshPreviewScope,
+	overrideFamily string,
+) *gorm.DB {
+	var allowedKinds []string
+	if overrideFamily != "" {
+		allowedKinds = models.ProviderKindsForFamily(overrideFamily)
+	} else {
+		allowedKinds = append(
+			models.ProviderKindsForFamily(models.RemoteFamilyOutlook),
+			models.ProviderKindsForFamily(models.RemoteFamilyGmail)...,
+		)
+	}
+	base := db.Model(&models.RemoteConnection{}).
+		Where("remote_connections.owner_id = ?", ownerID).
+		Where("remote_connections.access_mode = ? OR remote_connections.access_mode = '' OR remote_connections.access_mode IS NULL", models.RemoteAccessModeSelfBound).
+		Where("remote_connections.provider_kind IN ?", allowedKinds)
+
+	if scope.ScopeMode == ConsoleScopeModeSelected {
+		return base.Where("remote_connections.id IN ?", scope.SelectedIDs)
+	}
+	if overrideFamily == "" && scope.Family != "" {
+		base = base.Where("remote_connections.provider_kind IN ?", models.ProviderKindsForFamily(scope.Family))
+	} else if overrideFamily != "" && scope.Family != "" && scope.Family != overrideFamily {
+		// 预览已锁定单一厂商时，跨厂提交必须零命中。
+		return base.Where("1 = 0")
+	}
+	if scope.GroupID != nil {
+		base = base.Where("remote_connections.group_id = ?", *scope.GroupID)
+	} else if scope.Ungrouped {
+		base = base.Where("remote_connections.group_id IS NULL")
+	}
+	if scope.TagID != nil {
+		base = base.Where(
+			"EXISTS (SELECT 1 FROM remote_connection_tag_joins WHERE remote_connection_tag_joins.remote_connection_id = remote_connections.id AND remote_connection_tag_joins.remote_connection_tag_id = ?)",
+			*scope.TagID,
+		)
+	}
+	switch scope.Status {
+	case "healthy", "ok":
+		base = base.Where("LOWER(remote_connections.status) IN ?", []string{"healthy", "ok", "ready", "synced"})
+	case "reauth":
+		base = base.Where("LOWER(remote_connections.status) IN ?", []string{"reauthorization_required", "reauth_required"})
+	case "error":
+		base = base.Where("LOWER(remote_connections.status) NOT IN ?", []string{"healthy", "ok", "ready", "synced", "reauthorization_required", "reauth_required"})
+	case "paused":
+		base = base.Where("LOWER(remote_connections.status) = ?", "paused")
+	case "syncing":
+		base = base.Where("LOWER(remote_connections.status) = ?", "syncing")
+	}
+	if scope.OnlyFailed {
+		base = base.Where("remote_connections.status IN ?", []string{"reauthorization_required", "degraded", "error", "failed"})
+	}
+	if scope.Q != "" {
+		like := likeContainsLiteral(strings.ToLower(scope.Q))
+		base = base.Where(
+			"(LOWER(remote_connections.address) LIKE ?"+likeEscapeClause+
+				" OR LOWER(remote_connections.display_name) LIKE ?"+likeEscapeClause+
+				" OR LOWER(remote_connections.note) LIKE ?"+likeEscapeClause+
+				" OR EXISTS (SELECT 1 FROM remote_connection_groups g WHERE g.id = remote_connections.group_id AND g.owner_id = remote_connections.owner_id AND LOWER(g.name) LIKE ?"+likeEscapeClause+")"+
+				" OR EXISTS (SELECT 1 FROM remote_connection_tag_joins tj INNER JOIN remote_connection_tags t ON t.id = tj.remote_connection_tag_id WHERE tj.remote_connection_id = remote_connections.id AND t.owner_id = remote_connections.owner_id AND LOWER(t.name) LIKE ?"+likeEscapeClause+"))",
+			like, like, like, like, like,
+		)
+	}
+	return applyConsoleTimeRange(base, "remote_connections.created_at", scope.FromTime, scope.BeforeTime)
+}
+
 // loadOwnedRefreshJob returns a job only when both owner and family match.
 // Family mismatch is indistinguishable from missing (not-found).
 func (h *Handler) loadOwnedRefreshJob(ownerID, jobID uint, family string) (*models.RemoteRefreshJob, error) {
@@ -115,9 +326,28 @@ func parseRefreshJobID(c *gin.Context) (uint, bool) {
 	return uint(id), true
 }
 
-// createRemoteRefreshJob starts a production bulk sync for up to tens of thousands of connections.
+func (h *Handler) notifyOrRunRefreshWorker() {
+	if h.RefreshNotify != nil {
+		h.RefreshNotify()
+		return
+	}
+	go func() {
+		worker := jobs.NewRefreshWorker(jobs.RefreshWorkerConfig{
+			DB:            h.DB,
+			RunnerFactory: h.newRemoteSyncRunner,
+			OnProgress: func(job models.RemoteRefreshJob, _ *models.RemoteRefreshLog) {
+				h.publishAppTaskEvent(job.OwnerID, projectRemoteRefreshSummary(job))
+			},
+		})
+		if _, err := worker.RunOnce(context.Background()); err != nil {
+			slog.Warn("inline refresh worker failed", "error", err)
+		}
+	}()
+}
+
+// createRemoteRefreshJob starts a persistent bulk sync for up to tens of thousands of connections.
 // Concurrency default 20, max 50; progress via text/event-stream endpoint.
-// Body.family is required and scopes which connections may be selected.
+// Supports cross-page execution via HMAC-signed preview_token with strict target_hash verification.
 func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 	user, loggedIn := h.requireLogin(c)
 	if !loggedIn {
@@ -156,6 +386,142 @@ func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 		concurrency = 50
 	}
 
+	previewToken := strings.TrimSpace(req.PreviewToken)
+	if previewToken != "" && req.ConnectionIDs != nil {
+		fail(c, http.StatusBadRequest, "preview_token and connection_ids cannot be combined")
+		return
+	}
+
+	hasItemsTable := h.DB.Migrator().HasTable(&models.RemoteRefreshJobItem{})
+
+	// 分支 A：携带跨页 preview_token 受理（服务端重算名单并严格校验成员哈希，防同数换人）。
+	if previewToken != "" {
+		if !hasItemsTable {
+			fail(c, http.StatusInternalServerError, "persistent refresh queue unavailable")
+			return
+		}
+		payload, err := h.verifyRefreshPreviewToken(previewToken)
+		if err != nil || payload.OwnerID != user.ID {
+			fail(c, http.StatusBadRequest, "invalid preview_token")
+			return
+		}
+		now := time.Now().UTC()
+		if now.Unix() > payload.Exp {
+			failWithCode(c, http.StatusConflict, ErrorCodePreviewExpired, "refresh preview has expired, please preview again")
+			return
+		}
+		snap, hasFamily := payload.Families[family]
+		if !hasFamily || snap.Count <= 0 || strings.TrimSpace(snap.TargetHash) == "" {
+			fail(c, http.StatusBadRequest, "no connections matched")
+			return
+		}
+		fromTime, beforeTime, err := parseConsoleTimeRange(payload.CreatedFrom, payload.CreatedBefore, adminRemoteInventoryDatasetSpec)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid preview_token")
+			return
+		}
+		scope := normalizedRefreshPreviewScope{
+			ScopeMode:     payload.ScopeMode,
+			Family:        payload.Family,
+			GroupID:       payload.GroupID,
+			Ungrouped:     payload.Ungrouped,
+			TagID:         payload.TagID,
+			Status:        payload.Status,
+			OnlyFailed:    payload.OnlyFailed,
+			Q:             payload.Q,
+			CreatedFrom:   payload.CreatedFrom,
+			CreatedBefore: payload.CreatedBefore,
+			FromTime:      fromTime,
+			BeforeTime:    beforeTime,
+			SelectedIDs:   payload.SelectedIDs,
+		}
+
+		var createdJob models.RemoteRefreshJob
+		var idempotentJob *models.RemoteRefreshJob
+
+		txErr := h.DB.Transaction(func(tx *gorm.DB) error {
+			// 先查幂等记录：若上次提交已成功但客户端丢回执，使用同一 request_id + 同一 preview_token 须直接返回 202。
+			if reqID != "" {
+				var existing models.RemoteRefreshJob
+				err := tx.Where("owner_id = ? AND family = ? AND request_id = ?", user.ID, family, reqID).First(&existing).Error
+				if err == nil {
+					matched, matchErr := matchExistingPreviewIdempotentJob(tx, &existing, family, snap.TargetHash, payload.OnlyFailed, concurrency)
+					if matchErr != nil {
+						return matchErr
+					}
+					if !matched {
+						return errRefreshIdempotencyConflict
+					}
+					idempotentJob = &existing
+					return nil
+				}
+				if !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
+			}
+
+			var connections []models.RemoteConnection
+			if err := buildExternalAccountsRefreshScopeQuery(tx, user.ID, scope, family).
+				Select("remote_connections.id", "remote_connections.address").
+				Order("remote_connections.id asc").
+				Find(&connections).Error; err != nil {
+				return err
+			}
+			actualIDs := make([]uint, 0, len(connections))
+			for _, conn := range connections {
+				actualIDs = append(actualIDs, conn.ID)
+			}
+			actualHash := computeRefreshTargetHash(family, actualIDs)
+			if len(actualIDs) != snap.Count || actualHash != snap.TargetHash {
+				return errRefreshPreviewScopeChanged
+			}
+
+			fingerprint := ""
+			if reqID != "" {
+				fingerprint = computeRefreshJobFingerprint(family, actualIDs, payload.OnlyFailed, concurrency)
+			}
+			job, err := persistQueuedRefreshJobTx(tx, user.ID, family, reqID, fingerprint, concurrency, connections, now)
+			if err != nil {
+				return err
+			}
+			createdJob = job
+			return nil
+		})
+		if txErr != nil {
+			if errors.Is(txErr, errRefreshPreviewScopeChanged) {
+				failWithCode(c, http.StatusConflict, ErrorCodeTargetScopeChanged, "refresh target scope changed, please preview again")
+				return
+			}
+			if errors.Is(txErr, errRefreshIdempotencyConflict) {
+				failWithCode(c, http.StatusConflict, ErrorCodeIdempotencyConflict, "request_id already used with different parameters")
+				return
+			}
+			if reqID != "" && (errors.Is(txErr, gorm.ErrDuplicatedKey) || isUniqueViolation(txErr)) {
+				var existing models.RemoteRefreshJob
+				if lookupErr := h.DB.Where("owner_id = ? AND family = ? AND request_id = ?", user.ID, family, reqID).First(&existing).Error; lookupErr == nil {
+					matched, matchErr := matchExistingPreviewIdempotentJob(h.DB, &existing, family, snap.TargetHash, payload.OnlyFailed, concurrency)
+					if matchErr == nil && matched {
+						writeJSON(c, http.StatusAccepted, gin.H{"job": existing, "idempotent": true})
+						return
+					}
+					failWithCode(c, http.StatusConflict, ErrorCodeIdempotencyConflict, "request_id already used with different parameters")
+					return
+				}
+			}
+			fail(c, http.StatusInternalServerError, "refresh operation failed")
+			return
+		}
+		if idempotentJob != nil {
+			writeJSON(c, http.StatusAccepted, gin.H{"job": *idempotentJob, "idempotent": true})
+			return
+		}
+		h.publishAppTaskEvent(createdJob.OwnerID, projectRemoteRefreshSummary(createdJob))
+		h.notifyOrRunRefreshWorker()
+		created(c, createdJob)
+		return
+	}
+
+	// 分支 B：传统 connection_ids 或整厂商范围受理。
 	query := models.ScopeAccessibleRemoteConnections(h.DB, user.ID, family).
 		Where("provider_kind IN ?", kinds).
 		Where("access_mode = ? OR access_mode = '' OR access_mode IS NULL", models.RemoteAccessModeSelfBound)
@@ -209,6 +575,39 @@ func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 		return
 	}
 
+	if hasItemsTable {
+		now := time.Now().UTC()
+		var createdJob models.RemoteRefreshJob
+		err := h.DB.Transaction(func(tx *gorm.DB) error {
+			job, txErr := persistQueuedRefreshJobTx(tx, user.ID, family, reqID, fingerprint, concurrency, connections, now)
+			if txErr != nil {
+				return txErr
+			}
+			createdJob = job
+			return nil
+		})
+		if err != nil {
+			if reqID != "" && (errors.Is(err, gorm.ErrDuplicatedKey) || isUniqueViolation(err)) {
+				var existing models.RemoteRefreshJob
+				if lookupErr := h.DB.Where("owner_id = ? AND family = ? AND request_id = ?", user.ID, family, reqID).First(&existing).Error; lookupErr == nil {
+					if existing.RequestFingerprint != fingerprint {
+						failWithCode(c, http.StatusConflict, ErrorCodeIdempotencyConflict, "request_id already used with different parameters")
+						return
+					}
+					writeJSON(c, http.StatusAccepted, gin.H{"job": existing, "idempotent": true})
+					return
+				}
+			}
+			fail(c, http.StatusInternalServerError, "refresh operation failed")
+			return
+		}
+		h.publishAppTaskEvent(createdJob.OwnerID, projectRemoteRefreshSummary(createdJob))
+		h.notifyOrRunRefreshWorker()
+		created(c, createdJob)
+		return
+	}
+
+	// 兼容仅迁移了旧表的精简测试库：回退旧内联执行路径。
 	now := time.Now()
 	job := models.RemoteRefreshJob{
 		OwnerID:            user.ID,
@@ -218,6 +617,7 @@ func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 		Status:             "running",
 		Total:              len(connections),
 		Concurrency:        concurrency,
+		Revision:           1,
 		StartedAt:          &now,
 	}
 	if err := h.DB.Create(&job).Error; err != nil {
@@ -236,7 +636,6 @@ func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 		return
 	}
 
-	// Snapshot IDs for background worker (do not hold request context forever).
 	ids := make([]uint, 0, len(connections))
 	addrByID := make(map[uint]string, len(connections))
 	for _, conn := range connections {
@@ -247,8 +646,81 @@ func (h *Handler) createRemoteRefreshJob(c *gin.Context) {
 	created(c, job)
 }
 
+func matchExistingPreviewIdempotentJob(
+	tx *gorm.DB,
+	existing *models.RemoteRefreshJob,
+	family, targetHash string,
+	onlyFailed bool,
+	concurrency int,
+) (bool, error) {
+	if existing == nil || existing.Concurrency != concurrency {
+		return false, nil
+	}
+	var itemConnIDs []uint
+	if err := tx.Model(&models.RemoteRefreshJobItem{}).
+		Where("job_id = ?", existing.ID).
+		Order("connection_id asc").
+		Pluck("connection_id", &itemConnIDs).Error; err != nil {
+		return false, err
+	}
+	if len(itemConnIDs) == 0 {
+		return false, nil
+	}
+	if computeRefreshTargetHash(family, itemConnIDs) != targetHash {
+		return false, nil
+	}
+	expectedFP := computeRefreshJobFingerprint(family, itemConnIDs, onlyFailed, concurrency)
+	return existing.RequestFingerprint == expectedFP, nil
+}
+
+func persistQueuedRefreshJobTx(
+	tx *gorm.DB,
+	ownerID uint,
+	family, reqID, fingerprint string,
+	concurrency int,
+	connections []models.RemoteConnection,
+	now time.Time,
+) (models.RemoteRefreshJob, error) {
+	nowUTC := now.UTC()
+	job := models.RemoteRefreshJob{
+		OwnerID:            ownerID,
+		Family:             family,
+		RequestID:          reqID,
+		RequestFingerprint: fingerprint,
+		Status:             "queued",
+		Total:              len(connections),
+		HasPersistedItems:  true,
+		AvailableAt:        &nowUTC,
+		Revision:           1,
+		Concurrency:        concurrency,
+		CreatedAt:          nowUTC,
+		UpdatedAt:          nowUTC,
+	}
+	if err := tx.Create(&job).Error; err != nil {
+		return models.RemoteRefreshJob{}, err
+	}
+	items := make([]models.RemoteRefreshJobItem, 0, len(connections))
+	for i, conn := range connections {
+		items = append(items, models.RemoteRefreshJobItem{
+			JobID:        job.ID,
+			OwnerID:      ownerID,
+			Family:       family,
+			ConnectionID: conn.ID,
+			Address:      conn.Address,
+			Ordinal:      i + 1,
+			State:        models.RemoteRefreshItemNotStarted,
+			CreatedAt:    nowUTC,
+			UpdatedAt:    nowUTC,
+		})
+	}
+	if err := tx.CreateInBatches(&items, remoteRefreshItemInsertBatchSize).Error; err != nil {
+		return models.RemoteRefreshJob{}, err
+	}
+	return job, nil
+}
+
 // previewExternalAccountsRefresh 返回外部账号批量刷新范围预览（仅限本人 self_bound 连接，按厂商分组）。
-// 当某厂商命中超过单批上限（50）时标记 exceeds_single_batch=true 且 connection_ids=[]，跨页新执行留 T15 验收。
+// 当总命中数 > 0 时签发 10 分钟有效期的 HMAC-SHA256 preview_token 锁定目标成员哈希，支持跨页安全执行。
 func (h *Handler) previewExternalAccountsRefresh(c *gin.Context) {
 	user, loggedIn := h.requireLogin(c)
 	if !loggedIn {
@@ -323,56 +795,20 @@ func (h *Handler) previewExternalAccountsRefresh(c *gin.Context) {
 		return
 	}
 
-	managedKinds := append(models.ProviderKindsForFamily(models.RemoteFamilyOutlook), models.ProviderKindsForFamily(models.RemoteFamilyGmail)...)
-	base := h.DB.Model(&models.RemoteConnection{}).
-		Where("remote_connections.owner_id = ?", user.ID).
-		Where("remote_connections.access_mode = ? OR remote_connections.access_mode = '' OR remote_connections.access_mode IS NULL", models.RemoteAccessModeSelfBound).
-		Where("remote_connections.provider_kind IN ?", managedKinds)
-
-	if scopeMode == ConsoleScopeModeSelected {
-		base = base.Where("remote_connections.id IN ?", uniqueSelected)
-	} else {
-		if family != "" {
-			base = base.Where("remote_connections.provider_kind IN ?", models.ProviderKindsForFamily(family))
-		}
-		if req.GroupID != nil {
-			base = base.Where("remote_connections.group_id = ?", *req.GroupID)
-		} else if req.Ungrouped {
-			base = base.Where("remote_connections.group_id IS NULL")
-		}
-		if req.TagID != nil {
-			base = base.Where(
-				"EXISTS (SELECT 1 FROM remote_connection_tag_joins WHERE remote_connection_tag_joins.remote_connection_id = remote_connections.id AND remote_connection_tag_joins.remote_connection_tag_id = ?)",
-				*req.TagID,
-			)
-		}
-		switch statusFilter {
-		case "healthy", "ok":
-			base = base.Where("LOWER(remote_connections.status) IN ?", []string{"healthy", "ok", "ready", "synced"})
-		case "reauth":
-			base = base.Where("LOWER(remote_connections.status) IN ?", []string{"reauthorization_required", "reauth_required"})
-		case "error":
-			base = base.Where("LOWER(remote_connections.status) NOT IN ?", []string{"healthy", "ok", "ready", "synced", "reauthorization_required", "reauth_required"})
-		case "paused":
-			base = base.Where("LOWER(remote_connections.status) = ?", "paused")
-		case "syncing":
-			base = base.Where("LOWER(remote_connections.status) = ?", "syncing")
-		}
-		if req.OnlyFailed {
-			base = base.Where("remote_connections.status IN ?", []string{"reauthorization_required", "degraded", "error", "failed"})
-		}
-		if q != "" {
-			like := likeContainsLiteral(strings.ToLower(q))
-			base = base.Where(
-				"(LOWER(remote_connections.address) LIKE ?"+likeEscapeClause+
-					" OR LOWER(remote_connections.display_name) LIKE ?"+likeEscapeClause+
-					" OR LOWER(remote_connections.note) LIKE ?"+likeEscapeClause+
-					" OR EXISTS (SELECT 1 FROM remote_connection_groups g WHERE g.id = remote_connections.group_id AND g.owner_id = remote_connections.owner_id AND LOWER(g.name) LIKE ?"+likeEscapeClause+")"+
-					" OR EXISTS (SELECT 1 FROM remote_connection_tag_joins tj INNER JOIN remote_connection_tags t ON t.id = tj.remote_connection_tag_id WHERE tj.remote_connection_id = remote_connections.id AND t.owner_id = remote_connections.owner_id AND LOWER(t.name) LIKE ?"+likeEscapeClause+"))",
-				like, like, like, like, like,
-			)
-		}
-		base = applyConsoleTimeRange(base, "remote_connections.created_at", fromTime, beforeTime)
+	scope := normalizedRefreshPreviewScope{
+		ScopeMode:     scopeMode,
+		Family:        family,
+		GroupID:       req.GroupID,
+		Ungrouped:     req.Ungrouped,
+		TagID:         req.TagID,
+		Status:        statusFilter,
+		OnlyFailed:    req.OnlyFailed,
+		Q:             q,
+		CreatedFrom:   strings.TrimSpace(req.CreatedFrom),
+		CreatedBefore: strings.TrimSpace(req.CreatedBefore),
+		FromTime:      fromTime,
+		BeforeTime:    beforeTime,
+		SelectedIDs:   uniqueSelected,
 	}
 
 	type previewRow struct {
@@ -380,7 +816,10 @@ func (h *Handler) previewExternalAccountsRefresh(c *gin.Context) {
 		ProviderKind string
 	}
 	var rows []previewRow
-	if err := base.Select("remote_connections.id", "remote_connections.provider_kind").Order("remote_connections.id asc").Find(&rows).Error; err != nil {
+	if err := buildExternalAccountsRefreshScopeQuery(h.DB, user.ID, scope, "").
+		Select("remote_connections.id", "remote_connections.provider_kind").
+		Order("remote_connections.id asc").
+		Find(&rows).Error; err != nil {
 		fail(c, http.StatusInternalServerError, "refresh preview failed")
 		return
 	}
@@ -397,21 +836,27 @@ func (h *Handler) previewExternalAccountsRefresh(c *gin.Context) {
 	}
 
 	groups := make([]externalAccountsRefreshPreviewGroup, 0, 2)
+	familySnapshots := make(map[string]refreshPreviewFamilySnapshot, 2)
 	for _, fam := range []string{models.RemoteFamilyOutlook, models.RemoteFamilyGmail} {
 		famIDs := byFamily[fam]
 		if len(famIDs) == 0 {
 			continue
 		}
-		exceeds := len(famIDs) > remoteRefreshBatchLimit
+		targetHash := computeRefreshTargetHash(fam, famIDs)
+		familySnapshots[fam] = refreshPreviewFamilySnapshot{
+			Count:      len(famIDs),
+			TargetHash: targetHash,
+		}
 		outIDs := famIDs
-		if exceeds {
+		if len(famIDs) > remoteRefreshPreviewMaxSelect {
 			outIDs = []uint{}
 		}
 		groups = append(groups, externalAccountsRefreshPreviewGroup{
 			Family:             fam,
 			EligibleCount:      len(famIDs),
 			ConnectionIDs:      outIDs,
-			ExceedsSingleBatch: exceeds,
+			ExceedsSingleBatch: len(famIDs) > remoteRefreshBatchLimit,
+			TargetHash:         targetHash,
 		})
 	}
 
@@ -420,13 +865,42 @@ func (h *Handler) previewExternalAccountsRefresh(c *gin.Context) {
 	if scopeMode == ConsoleScopeModeSelected {
 		rejectedCount = len(uniqueSelected) - eligibleCount
 	}
+
+	previewToken := ""
+	if eligibleCount > 0 {
+		tokenPayload := refreshPreviewTokenPayload{
+			Version:       remoteRefreshPreviewTokenVersion,
+			OwnerID:       user.ID,
+			ScopeMode:     scopeMode,
+			Family:        family,
+			GroupID:       req.GroupID,
+			Ungrouped:     req.Ungrouped,
+			TagID:         req.TagID,
+			Status:        statusFilter,
+			OnlyFailed:    req.OnlyFailed,
+			Q:             q,
+			CreatedFrom:   scope.CreatedFrom,
+			CreatedBefore: scope.CreatedBefore,
+			SelectedIDs:   uniqueSelected,
+			Families:      familySnapshots,
+			Exp:           time.Now().UTC().Add(remoteRefreshPreviewTokenTTL).Unix(),
+		}
+		signed, signErr := h.signRefreshPreviewToken(tokenPayload)
+		if signErr != nil {
+			fail(c, http.StatusInternalServerError, "refresh preview failed")
+			return
+		}
+		previewToken = signed
+	}
+
 	ok(c, externalAccountsRefreshPreviewResponse{
 		ScopeMode:                   scopeMode,
 		TotalMatched:                eligibleCount,
 		EligibleCount:               eligibleCount,
 		RejectedCount:               rejectedCount,
-		CrossPageExecutionSupported: false,
+		CrossPageExecutionSupported: true,
 		MaxBatchSize:                remoteRefreshBatchLimit,
+		PreviewToken:                previewToken,
 		Groups:                      groups,
 	})
 }
@@ -501,7 +975,9 @@ func (h *Handler) runRemoteRefreshJob(jobID, ownerID uint, family string, connec
 		status = "failed"
 	}
 	if err := h.DB.Model(&models.RemoteRefreshJob{}).Where("id = ? AND owner_id = ? AND status = ?", jobID, ownerID, "running").Updates(map[string]any{
-		"status": gorm.Expr("CASE WHEN stop_requested THEN 'stopped' ELSE ? END", status), "finished_at": time.Now(),
+		"status":      gorm.Expr("CASE WHEN stop_requested THEN 'stopped' ELSE ? END", status),
+		"revision":    gorm.Expr("revision + 1"),
+		"finished_at": time.Now(),
 	}).Error; err != nil {
 		slog.Warn("refresh job finalization failed", "job_id", jobID)
 	}
@@ -514,7 +990,12 @@ func (h *Handler) recordRefreshOutcome(row *models.RemoteRefreshLog) error {
 		column = "succeeded"
 	}
 	return h.DB.Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&models.RemoteRefreshJob{}).Where("id = ? AND owner_id = ? AND status = ? AND succeeded + failed < total", row.JobID, row.OwnerID, "running").Update(column, gorm.Expr(column+" + 1"))
+		res := tx.Model(&models.RemoteRefreshJob{}).
+			Where("id = ? AND owner_id = ? AND status = ? AND succeeded + failed < total", row.JobID, row.OwnerID, "running").
+			Updates(map[string]any{
+				column:     gorm.Expr(column + " + 1"),
+				"revision": gorm.Expr("revision + 1"),
+			})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -559,16 +1040,94 @@ func (h *Handler) stopRemoteRefreshJob(c *gin.Context) {
 	if !okID {
 		return
 	}
-	res := h.DB.Model(&models.RemoteRefreshJob{}).
-		Where("id = ? AND owner_id = ? AND family = ? AND status = ?", id, user.ID, family, "running").
-		Updates(map[string]any{"stop_requested": true})
-	if res.Error != nil {
+	hasItemsTable := h.DB.Migrator().HasTable(&models.RemoteRefreshJobItem{})
+	now := time.Now().UTC()
+
+	var notFound bool
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var job models.RemoteRefreshJob
+		q := tx.Where("id = ? AND owner_id = ? AND family = ?", id, user.ID, family)
+		if tx.Dialector != nil && tx.Name() == "postgres" {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := q.First(&job).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				notFound = true
+				return nil
+			}
+			return err
+		}
+
+		tryStopQueued := func() (bool, error) {
+			res := tx.Model(&models.RemoteRefreshJob{}).
+				Where("id = ? AND owner_id = ? AND family = ? AND status IN ?", id, user.ID, family, []string{"queued", "pending"}).
+				Updates(map[string]any{
+					"status":         "stopped",
+					"stop_requested": true,
+					"reason_code":    jobs.ReasonCodeStoppedByUser,
+					"finished_at":    now,
+					"available_at":   nil,
+					"revision":       gorm.Expr("revision + 1"),
+					"updated_at":     now,
+				})
+			if res.Error != nil {
+				return false, res.Error
+			}
+			if res.RowsAffected != 1 {
+				return false, nil
+			}
+			if hasItemsTable {
+				if err := tx.Model(&models.RemoteRefreshJobItem{}).
+					Where("job_id = ? AND state = ?", id, models.RemoteRefreshItemNotStarted).
+					Updates(map[string]any{
+						"state":       models.RemoteRefreshItemCanceled,
+						"finished_at": now,
+						"updated_at":  now,
+					}).Error; err != nil {
+					return false, err
+				}
+			}
+			return true, nil
+		}
+
+		tryStopRunning := func() (bool, error) {
+			res := tx.Model(&models.RemoteRefreshJob{}).
+				Where("id = ? AND owner_id = ? AND family = ? AND status = ?", id, user.ID, family, "running").
+				Updates(map[string]any{
+					"stop_requested": true,
+					"reason_code":    jobs.ReasonCodeStoppedByUser,
+					"revision":       gorm.Expr("revision + 1"),
+					"updated_at":     now,
+				})
+			if res.Error != nil {
+				return false, res.Error
+			}
+			return res.RowsAffected == 1, nil
+		}
+
+		// 依次尝试排队态 -> 运行态 -> 再次排队态，消除 running -> queued 回队窗口导致的误判 404。
+		if stopped, err := tryStopQueued(); err != nil || stopped {
+			return err
+		}
+		if stopped, err := tryStopRunning(); err != nil || stopped {
+			return err
+		}
+		if stopped, err := tryStopQueued(); err != nil || stopped {
+			return err
+		}
+		notFound = true
+		return nil
+	})
+	if err != nil {
 		fail(c, http.StatusInternalServerError, "refresh update failed")
 		return
 	}
-	if res.RowsAffected == 0 {
+	if notFound {
 		fail(c, http.StatusNotFound, "running refresh job not found")
 		return
+	}
+	if updatedJob, loadErr := h.loadOwnedRefreshJob(user.ID, id, family); loadErr == nil && updatedJob != nil {
+		h.publishAppTaskEvent(updatedJob.OwnerID, projectRemoteRefreshSummary(*updatedJob))
 	}
 	ok(c, gin.H{"ok": true, "stop_requested": true})
 }
@@ -648,6 +1207,7 @@ func (h *Handler) streamRemoteRefreshJob(c *gin.Context) {
 		}
 		select {
 		case <-ctx.Done():
+			// 客户端断开（例如关闭抽屉）只退出流，绝不设置 stop_requested。
 			return
 		case <-ticker.C:
 			job, err = h.loadOwnedRefreshJob(user.ID, id, family)

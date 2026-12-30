@@ -3,7 +3,12 @@ import { act } from 'react';
 import { toast } from 'sonner';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IDEMPOTENCY_CONFLICT_CODE, remoteMailboxKeys } from '../features/remote-mailbox/remoteMailboxApi';
+import {
+  IDEMPOTENCY_CONFLICT_CODE,
+  PREVIEW_EXPIRED_CODE,
+  TARGET_SCOPE_CHANGED_CODE,
+  remoteMailboxKeys
+} from '../features/remote-mailbox/remoteMailboxApi';
 import type { ExternalRefreshPreviewRequest, RemoteConnection } from '../features/remote-mailbox/types';
 import { runDeleteRowsEffect } from '../lib/feedback';
 import { queryKeys } from '../lib/queryKeys';
@@ -170,7 +175,10 @@ describe('ExternalAccountsPage', () => {
     ]);
   }
 
-  function buildLocalPreviewResponse(body: ExternalRefreshPreviewRequest) {
+  function buildLocalPreviewResponse(
+    body: ExternalRefreshPreviewRequest,
+    options?: { crossPageSupported?: boolean; omitToken?: boolean; omitLargeIds?: boolean }
+  ) {
     const VALID_PREVIEW_STATUSES = new Set(['healthy', 'reauth', 'error', 'ok', 'paused', 'syncing']);
     const outlookList = (client.getQueryData<RemoteConnection[]>(remoteMailboxKeys.connections('outlook')) ?? []).filter(
       (row) => !row.access_mode || row.access_mode === 'self_bound'
@@ -230,30 +238,48 @@ describe('ExternalAccountsPage', () => {
       groups.push({
         family: 'outlook' as const,
         eligible_count: outlookIds.length,
-        connection_ids: outlookIds,
-        exceeds_single_batch: outlookIds.length > 50
+        connection_ids: options?.omitLargeIds && outlookIds.length > 50 ? [] : outlookIds,
+        exceeds_single_batch: outlookIds.length > 50,
+        target_hash: `hash-outlook-${outlookIds.join(',')}`
       });
     }
     if (gmailIds.length > 0) {
       groups.push({
         family: 'gmail' as const,
         eligible_count: gmailIds.length,
-        connection_ids: gmailIds,
-        exceeds_single_batch: gmailIds.length > 50
+        connection_ids: options?.omitLargeIds && gmailIds.length > 50 ? [] : gmailIds,
+        exceeds_single_batch: gmailIds.length > 50,
+        target_hash: `hash-gmail-${gmailIds.join(',')}`
       });
     }
+    const tokenPayload =
+      !options?.omitToken && pool.length > 0
+        ? `ptok:${body.scope_mode}:o=${outlookIds.join(',')}:g=${gmailIds.join(',')}`
+        : undefined;
     return {
       scope_mode: body.scope_mode,
       total_matched: pool.length,
       eligible_count: pool.length,
       rejected_count: 0,
-      cross_page_execution_supported: false,
+      cross_page_execution_supported: options?.crossPageSupported ?? true,
       max_batch_size: 50,
+      preview_token: tokenPayload,
       groups
     };
   }
 
-  function stubBulkRequests() {
+  function decodePreviewTokenIds(token: string, family: 'outlook' | 'gmail'): number[] {
+    const marker = family === 'outlook' ? ':o=' : ':g=';
+    const start = token.indexOf(marker);
+    if (start < 0) return [];
+    const rest = token.slice(start + marker.length);
+    const end = rest.indexOf(':');
+    const raw = (end >= 0 ? rest.slice(0, end) : rest).trim();
+    if (!raw) return [];
+    return raw.split(',').map((item) => Number(item)).filter((n) => Number.isFinite(n));
+  }
+
+  function stubBulkRequests(options?: { crossPageSupported?: boolean; omitToken?: boolean; omitLargeIds?: boolean }) {
     const calls: Array<[string, Record<string, unknown>]> = [];
     const previewCalls: ExternalRefreshPreviewRequest[] = [];
     const outlookList = client.getQueryData(remoteMailboxKeys.connections('outlook'));
@@ -266,20 +292,36 @@ describe('ExternalAccountsPage', () => {
           const parsedBody = init.body ? JSON.parse(String(init.body)) : {};
           if (path === '/api/app/external-accounts/refresh-preview') {
             previewCalls.push(parsedBody as ExternalRefreshPreviewRequest);
-            return ok(buildLocalPreviewResponse(parsedBody as ExternalRefreshPreviewRequest));
+            return ok(buildLocalPreviewResponse(parsedBody as ExternalRefreshPreviewRequest, options));
           }
           calls.push([path, parsedBody]);
           if (path === '/api/remote-connections/refresh-jobs') {
-            const fam = parsedBody.family;
+            const fam = parsedBody.family as 'outlook' | 'gmail';
+            // 后端互斥契约：preview_token 与 connection_ids 严禁同时传递
+            if (parsedBody.preview_token && parsedBody.connection_ids !== undefined) {
+              return Response.json(
+                { success: false, error: 'preview_token and connection_ids cannot be combined' },
+                { status: 400 }
+              );
+            }
+            const resolvedIds = parsedBody.preview_token
+              ? decodePreviewTokenIds(String(parsedBody.preview_token), fam)
+              : Array.isArray(parsedBody.connection_ids)
+                ? parsedBody.connection_ids
+                : [];
             return ok({
               job: {
                 id: fam === 'outlook' ? 101 : 102,
                 family: fam,
                 request_id: parsedBody.request_id,
-                status: 'completed',
-                total: parsedBody.connection_ids.length,
-                succeeded: parsedBody.connection_ids.length,
+                status: 'queued',
+                total: resolvedIds.length,
+                succeeded: 0,
                 failed: 0,
+                skipped: 0,
+                unknown: 0,
+                has_persisted_items: true,
+                revision: 1,
                 concurrency: 20
               },
               idempotent: false
@@ -434,8 +476,8 @@ describe('ExternalAccountsPage', () => {
     expect(scopeRefreshButton().disabled).toBe(true);
   });
 
-  it('enforces T11.2 cross-page gate when server preview returns 150 matching (>50 per family) while selected 5 submits only those 5 IDs', async () => {
-    // 准备 150 个自绑账号（100 Outlook + 50 Gmail）
+  it('enables T15 cross-page 150 matching refresh via preview_token (without connection_ids) while selected 5 submits only those 5 accounts', async () => {
+    // 准备 150 个自绑账号（100 Outlook + 50 Gmail），模拟大组返回空 connection_ids 仅凭 preview_token 提交
     const outlook100: RemoteConnection[] = Array.from({ length: 100 }, (_, i) => ({
       id: 1000 + i,
       access_mode: 'self_bound',
@@ -453,7 +495,7 @@ describe('ExternalAccountsPage', () => {
     client.setQueryData(remoteMailboxKeys.connections('outlook'), outlook100);
     client.setQueryData(remoteMailboxKeys.connections('gmail'), gmail50);
 
-    const { calls, previewCalls } = stubBulkRequests();
+    const { calls, previewCalls } = stubBulkRequests({ crossPageSupported: true, omitLargeIds: true });
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
@@ -473,7 +515,7 @@ describe('ExternalAccountsPage', () => {
     expect(scopeRefreshButton().textContent?.trim()).toBe('刷新全部匹配 150 条');
     expect(container.querySelector('.bulk-dock')?.textContent).toContain('刷新所选 (5)');
 
-    // 1. 点击工具栏「刷新全部」-> 调用 refresh-preview(matching) -> 返回 150（Outlook 100 超过单批 50）-> T15 门禁拦截并禁用确认按钮
+    // 1. 点击工具栏「刷新全部」-> 调用 refresh-preview(matching) -> cross_page_execution_supported=true 解除拦截并成功提交 150（100 Outlook + 50 Gmail）
     await act(async () => {
       scopeRefreshButton().click();
     });
@@ -485,15 +527,31 @@ describe('ExternalAccountsPage', () => {
     expect(matchingConfirm.textContent).toContain('匹配 150 个');
     expect(matchingConfirm.textContent).toContain('Outlook: 100');
     expect(matchingConfirm.textContent).toContain('Gmail: 50');
-    expect(matchingConfirm.querySelector('[data-cross-page-gate="true"]')?.textContent).toContain('T15');
+    expect(matchingConfirm.querySelector('[data-cross-page-gate="true"]')).toBeNull();
     const matchingConfirmBtn = Array.from(matchingConfirm.querySelectorAll<HTMLButtonElement>('button')).find(
       (btn) => btn.textContent?.trim() === '确认刷新'
     )!;
-    expect(matchingConfirmBtn.disabled).toBe(true);
-    expect(calls).toHaveLength(0);
-    await clickLabel('取消', matchingConfirm);
+    expect(matchingConfirmBtn.disabled).toBe(false);
+    await clickLabel('确认刷新', matchingConfirm);
 
-    // 2. 点击底部「刷新所选 (5)」-> 调用 refresh-preview(selected) -> 仅提交这 5 个 ID 且带 request_id
+    expect(calls).toHaveLength(2);
+    const outlookCall = calls.find(([, body]) => body.family === 'outlook')!;
+    const gmailCall = calls.find(([, body]) => body.family === 'gmail')!;
+    expect(outlookCall[0]).toBe('/api/remote-connections/refresh-jobs');
+    expect(gmailCall[0]).toBe('/api/remote-connections/refresh-jobs');
+    expect(outlookCall[1]).not.toHaveProperty('connection_ids');
+    expect(gmailCall[1]).not.toHaveProperty('connection_ids');
+    expect(String(outlookCall[1].preview_token)).toMatch(/^ptok:matching:/);
+    expect(gmailCall[1].preview_token).toBe(outlookCall[1].preview_token);
+    expect(outlookCall[1].request_id).toBe(gmailCall[1].request_id);
+    expect(
+      (client.getQueryData(remoteMailboxKeys.refreshJobs('outlook')) as Array<{ total: number }>)[0].total
+    ).toBe(100);
+    expect(
+      (client.getQueryData(remoteMailboxKeys.refreshJobs('gmail')) as Array<{ total: number }>)[0].total
+    ).toBe(50);
+
+    // 2. 点击底部「刷新所选 (5)」-> 调用 refresh-preview(selected) -> 仅提交 Outlook 这 5 个账号且携带 preview_token 不带 connection_ids
     await clickLabel('刷新所选 (5)', container.querySelector('.bulk-dock')!);
     expect(previewCalls[1]).toEqual({
       scope_mode: 'selected',
@@ -504,21 +562,198 @@ describe('ExternalAccountsPage', () => {
     expect(selectedConfirm.textContent).toContain('可执行 5 个');
     await clickLabel('确认刷新', selectedConfirm);
 
-    expect(calls).toHaveLength(1);
-    expect(calls[0][0]).toBe('/api/remote-connections/refresh-jobs');
-    expect(calls[0][1]).toMatchObject({
+    expect(calls).toHaveLength(3);
+    expect(calls[2][0]).toBe('/api/remote-connections/refresh-jobs');
+    expect(calls[2][1]).toMatchObject({
       family: 'outlook',
-      only_failed: false,
-      connection_ids: [1000, 1001, 1002, 1003, 1004]
+      only_failed: false
     });
-    expect(typeof calls[0][1].request_id).toBe('string');
-    expect(String(calls[0][1].request_id)).toMatch(/^ext-refresh-/);
+    expect(calls[2][1]).not.toHaveProperty('connection_ids');
+    expect(String(calls[2][1].preview_token)).toBe('ptok:selected:o=1000,1001,1002,1003,1004:g=');
+    expect(String(calls[2][1].request_id)).toMatch(/^ext-refresh-/);
+    expect(
+      (client.getQueryData(remoteMailboxKeys.refreshJobs('outlook')) as Array<{ total: number }>)[0].total
+    ).toBe(5);
+  });
+
+  it('keeps clean fallback gate without stale T15 copy when server sets cross_page_execution_supported=false', async () => {
+    const outlook60: RemoteConnection[] = Array.from({ length: 60 }, (_, i) => ({
+      id: 3000 + i,
+      access_mode: 'self_bound',
+      provider_kind: 'microsoft_graph',
+      address: `fallback${i + 1}@outlook.com`,
+      status: 'healthy'
+    }));
+    client.setQueryData(remoteMailboxKeys.connections('outlook'), outlook60);
+    client.setQueryData(remoteMailboxKeys.connections('gmail'), []);
+
+    const { calls } = stubBulkRequests({ crossPageSupported: false });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <ExternalAccountsPage />
+        </QueryClientProvider>
+      );
+    });
+
+    await act(async () => {
+      scopeRefreshButton().click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const confirm = document.querySelector('[role="alertdialog"]')!;
+    const gate = confirm.querySelector('[data-cross-page-gate="true"]')!;
+    expect(gate).toBeTruthy();
+    expect(gate.textContent).not.toContain('T15');
+    const confirmBtn = Array.from(confirm.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === '确认刷新'
+    )!;
+    expect(confirmBtn.disabled).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('handles server 409 TARGET_SCOPE_CHANGED and PREVIEW_EXPIRED inside confirm dialog, disables confirm, and re-previews to submit new token', async () => {
+    let previewSeq = 0;
+    const postTokens: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string, init?: RequestInit) => {
+        const ok = (data: unknown) => Response.json({ success: true, data });
+        if (init?.method === 'POST' && path === '/api/app/external-accounts/refresh-preview') {
+          previewSeq += 1;
+          const base = buildLocalPreviewResponse(JSON.parse(String(init.body)));
+          return ok({ ...base, preview_token: `ptok-seq-${previewSeq}` });
+        }
+        if (init?.method === 'POST' && path === '/api/remote-connections/refresh-jobs') {
+          const body = JSON.parse(String(init.body));
+          postTokens.push(`${body.family}:${body.preview_token}`);
+          if (body.preview_token === 'ptok-seq-1') {
+            return Response.json(
+              { success: false, error: 'refresh target scope changed', code: TARGET_SCOPE_CHANGED_CODE },
+              { status: 409 }
+            );
+          }
+          if (body.preview_token === 'ptok-seq-2') {
+            return Response.json(
+              { success: false, error: 'refresh preview expired', code: PREVIEW_EXPIRED_CODE },
+              { status: 409 }
+            );
+          }
+          return ok({
+            id: body.family === 'outlook' ? 201 : 202,
+            family: body.family,
+            request_id: body.request_id,
+            status: 'queued',
+            total: 1,
+            succeeded: 0,
+            failed: 0,
+            concurrency: 20
+          });
+        }
+        return ok([]);
+      })
+    );
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <ExternalAccountsPage />
+        </QueryClientProvider>
+      );
+    });
+
+    await act(async () => {
+      scopeRefreshButton().click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const confirm = document.querySelector('[role="alertdialog"]')!;
+    await clickLabel('确认刷新', confirm);
+
+    // 服务端返回 409 TARGET_SCOPE_CHANGED：弹窗不关闭，确认按钮被禁用，清晰提示并展示「重新预览」按钮
+    const staleConfirm1 = document.querySelector('[role="alertdialog"]')!;
+    expect(staleConfirm1).toBeTruthy();
+    expect(staleConfirm1.querySelector('[data-refresh-stale="true"]')?.textContent).toContain(
+      '目标名单已变化或预览已过期，请重新预览确认'
+    );
+    const confirmBtn1 = Array.from(staleConfirm1.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === '确认刷新'
+    )!;
+    expect(confirmBtn1.disabled).toBe(true);
+
+    // 点击「重新预览」获取新 token (ptok-seq-2)，再次模拟 409 PREVIEW_EXPIRED
+    await clickLabel('重新预览', staleConfirm1);
+    expect(previewSeq).toBe(2);
+    await clickLabel('确认刷新', document.querySelector('[role="alertdialog"]')!);
+    const staleConfirm2 = document.querySelector('[role="alertdialog"]')!;
+    expect(staleConfirm2.querySelector('[data-refresh-stale="true"]')?.textContent).toContain(
+      '目标名单已变化或预览已过期'
+    );
+
+    // 再次「重新预览」获取 ptok-seq-3 后成功提交
+    await clickLabel('重新预览', staleConfirm2);
+    expect(previewSeq).toBe(3);
+    await clickLabel('确认刷新', document.querySelector('[role="alertdialog"]')!);
+    await waitForAlertDialogUnmount();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(postTokens).toContain('outlook:ptok-seq-3');
+    expect(postTokens).toContain('gmail:ptok-seq-3');
+  });
+
+  it('rejects zero eligible accounts in server preview without issuing any refresh-jobs POST', async () => {
+    const jobPosts: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string, init?: RequestInit) => {
+        const ok = (data: unknown) => Response.json({ success: true, data });
+        if (init?.method === 'POST' && path === '/api/app/external-accounts/refresh-preview') {
+          return ok({
+            scope_mode: 'matching',
+            total_matched: 0,
+            eligible_count: 0,
+            rejected_count: 0,
+            cross_page_execution_supported: true,
+            max_batch_size: 50,
+            groups: []
+          });
+        }
+        if (init?.method === 'POST' && path === '/api/remote-connections/refresh-jobs') {
+          jobPosts.push(JSON.parse(String(init.body)));
+        }
+        return ok([]);
+      })
+    );
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <ExternalAccountsPage />
+        </QueryClientProvider>
+      );
+    });
+
+    await act(async () => {
+      scopeRefreshButton().click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const confirm = document.querySelector('[role="alertdialog"]')!;
+    expect(confirm.textContent).toContain('没有可刷新的账号');
+    const confirmBtn = Array.from(confirm.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === '确认刷新'
+    )!;
+    expect(confirmBtn.disabled).toBe(true);
+    await clickLabel('确认刷新', confirm);
+    expect(jobPosts).toHaveLength(0);
   });
 
   it('Step 5 simulation: reconciles dropped Gmail receipt via family+request_id without duplicating, shows Outlook rejection, retries with same request_id, and surfaces 409 IDEMPOTENCY_CONFLICT', async () => {
     vi.clearAllMocks();
     const previewHistory: ExternalRefreshPreviewRequest[] = [];
-    const postHistory: Array<{ family: string; request_id: string; connection_ids: number[] }> = [];
+    const postHistory: Array<{ family: string; request_id: string; preview_token?: string; connection_ids?: number[] }> = [];
     const reconcileQueries: string[] = [];
     let outlookAttempts = 0;
 
@@ -536,6 +771,7 @@ describe('ExternalAccountsPage', () => {
           postHistory.push({
             family: body.family,
             request_id: body.request_id,
+            preview_token: body.preview_token,
             connection_ids: body.connection_ids
           });
           if (body.family === 'gmail') {
@@ -614,13 +850,14 @@ describe('ExternalAccountsPage', () => {
     expect(outlookRow.getAttribute('data-intent-status')).toBe('rejected');
     expect(outlookRow.textContent).toContain('outlook temporarily rejected');
 
-    // 4. 点击 Outlook「以同一意图号重试」：仅重发 Outlook（携带相同 request_id），绝不重发 Gmail
+    // 4. 点击 Outlook「以同一意图号重试」：仅重发 Outlook（携带相同 request_id + preview_token），绝不重发 Gmail
     await clickLabel('以同一意图号重试', outlookRow);
     expect(postHistory).toHaveLength(3);
     expect(postHistory[2]).toEqual({
       family: 'outlook',
       request_id: intentId,
-      connection_ids: [2]
+      preview_token: 'ptok:selected:o=2:g=1',
+      connection_ids: undefined
     });
 
     // 5. 服务端返回 409 IDEMPOTENCY_CONFLICT：清晰展示冲突并要求重新预览（不再提供同意图重试）
@@ -928,12 +1165,15 @@ describe('ExternalAccountsPage', () => {
     expect(calls).toHaveLength(2);
     expect(calls).toContainEqual([
       '/api/remote-connections/refresh-jobs',
-      expect.objectContaining({ family: 'outlook', only_failed: false, connection_ids: [2] })
+      expect.objectContaining({ family: 'outlook', only_failed: false, preview_token: 'ptok:selected:o=2:g=1' })
     ]);
     expect(calls).toContainEqual([
       '/api/remote-connections/refresh-jobs',
-      expect.objectContaining({ family: 'gmail', only_failed: false, connection_ids: [1] })
+      expect.objectContaining({ family: 'gmail', only_failed: false, preview_token: 'ptok:selected:o=2:g=1' })
     ]);
+    for (const [, body] of calls) {
+      expect(body).not.toHaveProperty('connection_ids');
+    }
   });
 
   it('bulk deletes only the current page after confirmation, split by family', async () => {
@@ -1016,9 +1256,10 @@ describe('ExternalAccountsPage', () => {
     expect(calls).toEqual([
       [
         '/api/remote-connections/refresh-jobs',
-        expect.objectContaining({ family: 'outlook', only_failed: false, connection_ids: [2] })
+        expect.objectContaining({ family: 'outlook', only_failed: false, preview_token: 'ptok:matching:o=2:g=' })
       ]
     ]);
+    expect(calls[0][1]).not.toHaveProperty('connection_ids');
   });
 
   it('forwards ungrouped: true without group_id in matching refresh-preview and previews only ungrouped accounts', async () => {
@@ -1063,12 +1304,15 @@ describe('ExternalAccountsPage', () => {
     expect(calls).toHaveLength(2);
     expect(calls).toContainEqual([
       '/api/remote-connections/refresh-jobs',
-      expect.objectContaining({ family: 'outlook', connection_ids: [4] })
+      expect.objectContaining({ family: 'outlook', preview_token: 'ptok:matching:o=4:g=1' })
     ]);
     expect(calls).toContainEqual([
       '/api/remote-connections/refresh-jobs',
-      expect.objectContaining({ family: 'gmail', connection_ids: [1] })
+      expect.objectContaining({ family: 'gmail', preview_token: 'ptok:matching:o=4:g=1' })
     ]);
+    for (const [, body] of calls) {
+      expect(body).not.toHaveProperty('connection_ids');
+    }
   });
 
   it('does not submit a replaced account even if the confirmation count is unchanged', async () => {
@@ -1527,5 +1771,131 @@ describe('ExternalAccountsPage', () => {
     const remainingDeleteBtns = Array.from(container.querySelectorAll<HTMLButtonElement>('tbody button[title="删除"]'));
     expect(remainingDeleteBtns).toHaveLength(1);
     expect(remainingDeleteBtns[0].disabled).toBe(false);
+  });
+
+  it('R2-M3: disables retry preview and explains clearly when targets drop to zero while confirm dialog is open', async () => {
+    const { previewCalls } = stubBulkRequests({ crossPageSupported: true });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <ExternalAccountsPage />
+        </QueryClientProvider>
+      );
+    });
+
+    await act(async () => {
+      scopeRefreshButton().click();
+    });
+    for (let i = 0; i < 10; i += 1) {
+      if (document.querySelector('[role="alertdialog"] [data-preview-summary="true"]')) break;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
+    expect(document.querySelector('[role="alertdialog"] [data-preview-summary="true"]')).toBeTruthy();
+    expect(previewCalls).toHaveLength(1);
+
+    // 确认弹窗打开期间，所有匹配目标归零（如外部列表清空）
+    await act(async () => {
+      client.setQueryData(remoteMailboxKeys.connections('outlook'), []);
+      client.setQueryData(remoteMailboxKeys.connections('gmail'), []);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    const confirm = document.querySelector('[role="alertdialog"]')!;
+    const staleAlert = confirm.querySelector('[data-refresh-stale="true"]')!;
+    expect(staleAlert).toBeTruthy();
+    expect(staleAlert.textContent).toContain('当前已无可刷新目标');
+
+    const retryBtn = Array.from(confirm.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === '重新预览'
+    )!;
+    expect(retryBtn).toBeTruthy();
+    expect(retryBtn.disabled).toBe(true);
+
+    const confirmBtn = Array.from(confirm.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === '确认刷新'
+    )!;
+    expect(confirmBtn.disabled).toBe(true);
+
+    // 即使尝试点击被禁用的「重新预览」，也不会静默或额外发起预览请求
+    await act(async () => {
+      retryBtn.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(previewCalls).toHaveLength(1);
+  });
+
+  it('R2-M3: closes confirm dialog on dual-provider partial 409 so user handles failed provider in lastIntent without resubmitting succeeded provider', async () => {
+    const postCalls: Array<{ family: string; preview_token?: string }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string, init?: RequestInit) => {
+        const ok = (data: unknown) => Response.json({ success: true, data });
+        if (init?.method === 'POST' && path === '/api/app/external-accounts/refresh-preview') {
+          const base = buildLocalPreviewResponse(JSON.parse(String(init.body)));
+          return ok({ ...base, preview_token: 'ptok-dual-partial' });
+        }
+        if (init?.method === 'POST' && path === '/api/remote-connections/refresh-jobs') {
+          const body = JSON.parse(String(init.body));
+          postCalls.push({ family: body.family, preview_token: body.preview_token });
+          if (body.family === 'outlook') {
+            return ok({
+              job: {
+                id: 301,
+                family: 'outlook',
+                request_id: body.request_id,
+                status: 'queued',
+                total: 1,
+                succeeded: 0,
+                failed: 0,
+                concurrency: 20
+              },
+              idempotent: false
+            });
+          }
+          // Gmail 侧返回 409 TARGET_SCOPE_CHANGED
+          return Response.json(
+            { success: false, error: 'refresh target scope changed', code: TARGET_SCOPE_CHANGED_CODE },
+            { status: 409 }
+          );
+        }
+        return ok([]);
+      })
+    );
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <ExternalAccountsPage />
+        </QueryClientProvider>
+      );
+    });
+
+    await act(async () => {
+      scopeRefreshButton().click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const confirm = document.querySelector('[role="alertdialog"]')!;
+    await clickLabel('确认刷新', confirm);
+    await waitForAlertDialogUnmount();
+
+    // 因 Outlook 已成功建单，确认弹窗必须关闭，避免诱导重复提交 Outlook
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(postCalls).toHaveLength(2);
+
+    // 页面 lastIntent 面板分别展示 Outlook 已建单与 Gmail 409 失败侧
+    const intentPanel = container.querySelector('[data-refresh-intent-panel="true"]')!;
+    expect(intentPanel).toBeTruthy();
+    const outlookRow = intentPanel.querySelector('[data-intent-family="outlook"]')!;
+    const gmailRow = intentPanel.querySelector('[data-intent-family="gmail"]')!;
+    expect(outlookRow.getAttribute('data-intent-status')).toBe('created');
+    expect(outlookRow.textContent).toContain('#301');
+    expect(gmailRow.getAttribute('data-intent-status')).toBe('scope_changed');
+    expect(gmailRow.textContent).toContain('409 TARGET_SCOPE_CHANGED');
   });
 });

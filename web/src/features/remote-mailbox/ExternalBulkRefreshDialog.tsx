@@ -1,5 +1,5 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, Square, X } from 'lucide-react';
+import { ArrowUpRight, RefreshCw, Square, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import '../../styles/remote-refresh-jobs.css';
@@ -7,6 +7,7 @@ import { DialogShell, IconButton, SelectDropdown } from '../../components/shared
 import { Badge, Button } from '../../components/ui';
 import { useVisibleRefetchInterval } from '../../hooks/useVisibleRefetchInterval';
 import { remoteFamilyLabel } from '../../lib/remoteFamilies';
+import { navigateViaRouter } from '../../lib/routerBridge';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import {
@@ -63,7 +64,13 @@ function formatDuration(startedAt?: string, finishedAt?: string) {
 }
 
 function jobOutcome(job: RemoteRefreshJob, labels: RefreshText['refreshJobStatus'], isZh: boolean): Outcome {
+  const unknownCount = Math.max(0, Number(job.unknown) || 0);
+  const skippedCount = Math.max(0, Number(job.skipped) || 0);
   switch (job.status) {
+    case 'queued':
+      return { label: isZh ? '排队中' : 'Queued', variant: 'warning' };
+    case 'waiting_worker':
+      return { label: isZh ? '等待执行节点' : 'Waiting for worker', variant: 'warning' };
     case 'pending':
     case 'running':
       return { label: labels[job.status], variant: 'warning' };
@@ -72,8 +79,11 @@ function jobOutcome(job: RemoteRefreshJob, labels: RefreshText['refreshJobStatus
     case 'stopped':
       return { label: labels.stopped, variant: 'secondary' };
     case 'completed':
-      if (!job.failed) return { label: labels.completed, variant: 'success' };
-      return job.succeeded
+      if (!job.failed && !unknownCount) return { label: labels.completed, variant: 'success' };
+      if (!job.failed && unknownCount > 0) {
+        return { label: isZh ? '含未明项' : 'Has unknown', variant: 'warning' };
+      }
+      return job.succeeded || skippedCount
         ? { label: isZh ? '部分失败' : 'Partial failure', variant: 'warning' }
         : { label: isZh ? '全部失败' : 'All failed', variant: 'danger' };
     default:
@@ -156,6 +166,17 @@ export function ExternalBulkRefreshDialog({ open, enabledFamilies, onClose }: Pr
           )}
         </div>
         <div className="external-refresh-actions">
+          <Button
+            size="sm"
+            variant="ghost"
+            trailingIcon={<ArrowUpRight size={14} />}
+            onClick={() => {
+              onClose();
+              navigateViaRouter('/app/tasks');
+            }}
+          >
+            {isZh ? '前往任务中心' : 'Task Center'}
+          </Button>
           <IconButton
             title={reload}
             disabled={!queries.length || fetching}
@@ -283,7 +304,9 @@ function JobDetail({ job }: { job: FamilyJob }) {
         const jobs = client.setQueryData<RemoteRefreshJob[]>(jobsKey, (rows) => {
           if (!rows) return rows;
           return filterRefreshJobsByFamily(rows, family).map((row) =>
-            row.id === id ? mergeRefreshJob(row, { ...row, ...update }) : row
+            row.id === id
+              ? mergeRefreshJob(row, { ...row, ...update, revision: update.revision })
+              : row
           );
         });
         const current = jobs?.find((job) => job.id === id);
@@ -307,11 +330,11 @@ function JobDetail({ job }: { job: FamilyJob }) {
     onError: () => toast.error(isZh ? '无法停止任务，请刷新后重试。' : 'Could not stop the job. Reload and try again.'),
     onSettled: () => client.invalidateQueries({ queryKey: remoteMailboxKeys.refreshJobs(family) })
   });
-  const stopping = stop.isPending || stop.isSuccess || job.stop_requested;
+  const stopping = stop.isPending || stop.isSuccess || Boolean(job.stop_requested);
   const outcome = jobOutcome(job, rm.refreshJobStatus, isZh);
   const progress = refreshJobProgress(job);
-  const okPct = progress.total ? Math.min(100, job.succeeded / progress.total * 100) : 0;
-  const failPct = progress.total ? Math.min(100 - okPct, job.failed / progress.total * 100) : 0;
+  const okPct = progress.total ? Math.min(100, (progress.succeeded / progress.total) * 100) : 0;
+  const failPct = progress.total ? Math.min(Math.max(0, 100 - okPct), (progress.failed / progress.total) * 100) : 0;
   const start = formatCompactTime(job.started_at);
   const duration = formatDuration(job.started_at, job.finished_at);
   const merged = useMemo(() => {
@@ -367,9 +390,26 @@ function JobDetail({ job }: { job: FamilyJob }) {
         </div>
         <div className="external-refresh-meta">
           <strong>{progress.done}/{progress.total} ({progress.percent}%)</strong>
-          <span>{isZh ? '成功' : 'Succeeded'} {job.succeeded}</span>
-          <span>{isZh ? '失败' : 'Failed'} {job.failed}</span>
+          <span>{isZh ? '成功' : 'Succeeded'} {progress.succeeded}</span>
+          <span>{isZh ? '失败' : 'Failed'} {progress.failed}</span>
+          {progress.skipped > 0 && (
+            <span data-refresh-skipped-count={progress.skipped}>
+              {isZh ? '跳过' : 'Skipped'} {progress.skipped}
+            </span>
+          )}
+          {progress.unknown > 0 && (
+            <span data-refresh-unknown-count={progress.unknown}>
+              {isZh ? '在途未明' : 'Unknown'} {progress.unknown}
+            </span>
+          )}
         </div>
+        {progress.unknown > 0 && (
+          <div role="note" className="external-refresh-fallback" data-refresh-unknown-hint="true">
+            {isZh
+              ? '未明项不会自动重跑，需独立核对。'
+              : 'Unknown items will not be rerun automatically and require separate verification.'}
+          </div>
+        )}
         {active && interrupted && (
           <div role="status" className="external-refresh-fallback">
             {isZh ? '实时连接中断，已改为定时更新。' : 'Live updates interrupted. Checking periodically.'}

@@ -65,6 +65,18 @@ vi.mock('./pages/Dashboard', () => ({
     return <div id="app-dashboard-page">Dashboard</div>;
   },
 }));
+vi.mock('./pages/WorkspaceTasksPage', () => ({
+  WorkspaceTasksPage: () => {
+    mountedTargets.push('app-tasks');
+    return <div id="app-tasks-page">WorkspaceTasks</div>;
+  },
+}));
+vi.mock('./features/admin/pages/AdminTasksPage', () => ({
+  AdminTasksPage: () => {
+    mountedTargets.push('admin-tasks');
+    return <div id="admin-tasks-page">AdminTasks</div>;
+  },
+}));
 vi.mock('./pages/UsersPage', () => ({
   UsersPage: () => {
     mountedTargets.push('admin-users');
@@ -857,30 +869,51 @@ describe('TanStack Router T02.1 & T02.2 integration', () => {
     expect(window.location.hash).toBe('');
   });
 
-  it('T02-M3: does not pollute lastAdminPage when non-overview admin opens /admin/tasks or navigates to forbidden 403 route', async () => {
+  it('T02-M3 & T15: renders real AdminTasksPage/WorkspaceTasksPage, remembers /admin/tasks and /app/tasks paths without polluting legacy lastAdminPage/lastWorkspacePage', async () => {
     const ordersAdmin = makeUser({ role: 'admin', is_root: false, admin_permissions: ['orders'] });
     stubApi({ installed: true, user: ordersAdmin });
 
     // 先进入有权的 /admin/billing/orders 确认 lastAdminPage 记为 admin-orders
     await mountAt('/admin/billing/orders');
     await waitFor(() => container.querySelector('#admin-orders-page'));
+    expect(useAppStore.getState().lastAdminPath).toBe('/admin/billing/orders');
     expect(useAppStore.getState().lastAdminPage).toBe('admin-orders');
 
-    // 访问 /admin/tasks（投影为 admin-overview，但该管理员无 overview 权限）-> 绝不污染 lastAdminPage
+    // 访问 /admin/tasks（投影为 admin-overview，但该管理员无 overview 权限）-> 渲染真实管理任务中心页，记忆 lastAdminPath 且绝不污染 lastAdminPage
     await act(async () => {
       navigateViaRouter('/admin/tasks');
     });
-    await waitFor(() => container.querySelector('[data-transitional-route="true"]'));
+    await waitFor(() => container.querySelector('#admin-tasks-page'));
     expect(window.location.pathname).toBe('/admin/tasks');
+    expect(container.querySelector('[data-transitional-route="true"]')).toBeNull();
+    expect(useAppStore.getState().lastAdminPath).toBe('/admin/tasks');
     expect(useAppStore.getState().lastAdminPage).toBe('admin-orders');
 
-    // 经 store.setPage('users') 跳入无权 403 管理页 -> 绝不抢写 lastAdminPage
+    // 经 store.setPage('users') 跳入无权 403 管理页 -> 绝不抢写 lastAdminPath 或 lastAdminPage
     await act(async () => {
       useAppStore.getState().setPage('users');
     });
     await waitFor(() => container.querySelector('[data-route-status="403"]'));
     expect(window.location.pathname).toBe('/admin/users');
+    expect(useAppStore.getState().lastAdminPath).toBe('/admin/tasks');
     expect(useAppStore.getState().lastAdminPage).toBe('admin-orders');
+
+    // 工作台访问 /app/billing 后再进入 /app/tasks -> 渲染真实个人任务中心页，记忆 lastWorkspacePath 且不污染 lastWorkspacePage
+    await act(async () => {
+      navigateViaRouter('/app/billing');
+    });
+    await waitFor(() => container.querySelector('#app-billing-page'));
+    expect(useAppStore.getState().lastWorkspacePath).toBe('/app/billing');
+    expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
+
+    await act(async () => {
+      navigateViaRouter('/app/tasks');
+    });
+    await waitFor(() => container.querySelector('#app-tasks-page'));
+    expect(window.location.pathname).toBe('/app/tasks');
+    expect(container.querySelector('[data-transitional-route="true"]')).toBeNull();
+    expect(useAppStore.getState().lastWorkspacePath).toBe('/app/tasks');
+    expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
   });
 
   it('T10.1: enforces 6-page commerce visibility & route gates (transactions mounts A16, orders cannot open A16, non-Root blocked from A18/A19)', async () => {

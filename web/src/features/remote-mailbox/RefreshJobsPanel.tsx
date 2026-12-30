@@ -22,6 +22,7 @@ import {
   subscribeRemoteRefreshJobStream,
 } from './remoteMailboxApi';
 import type { RemoteFamily, RemoteRefreshJob, RemoteRefreshLog } from './types';
+import { mergeRefreshJob } from './useExternalRefreshJobs';
 
 const logPageSize = 100;
 
@@ -39,7 +40,9 @@ type Props = {
 function statusBadgeVariant(
   status: string
 ): 'default' | 'secondary' | 'success' | 'warning' | 'danger' | 'outline' | 'muted' {
-  if (status === 'running' || status === 'pending') return 'warning';
+  if (status === 'running' || status === 'pending' || status === 'queued' || status === 'waiting_worker') {
+    return 'warning';
+  }
   if (status === 'completed') return 'success';
   if (status === 'failed') return 'danger';
   if (status === 'stopped') return 'secondary';
@@ -152,14 +155,24 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
             if (event.event === 'job' && !isRefreshJobActive(event.data.status)) return;
             const jobFamily = (event.data.family || family).trim().toLowerCase();
             if (jobFamily !== family) return;
-            queryClient.setQueryData(remoteMailboxKeys.refreshJob(family, jobId), event.data);
+            queryClient.setQueryData<RemoteRefreshJob>(
+              remoteMailboxKeys.refreshJob(family, jobId),
+              (prev) => (prev ? mergeRefreshJob(prev, event.data) : event.data)
+            );
             queryClient.setQueryData<RemoteRefreshJob[]>(
               remoteMailboxKeys.refreshJobs(family),
               (prev) => {
                 const list = Array.isArray(prev) ? prev.slice() : [];
                 const idx = list.findIndex((row) => row.id === event.data.id);
-                if (idx >= 0) list[idx] = { ...list[idx], ...event.data };
-                else list.unshift(event.data);
+                if (idx >= 0) {
+                  list[idx] = mergeRefreshJob(list[idx], {
+                    ...list[idx],
+                    ...event.data,
+                    revision: event.data.revision
+                  });
+                } else {
+                  list.unshift(event.data);
+                }
                 return filterRefreshJobsByFamily(list, family);
               }
             );
@@ -369,15 +382,21 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
                       <div className="remote-refresh-job-item-top">
                         <span className="remote-refresh-job-id">#{job.id}</span>
                         <Badge size="sm" variant={statusBadgeVariant(job.status)}>
-                          {refreshJobStatusLabel(job.status, jobStatusLabels)}
+                          {refreshJobStatusLabel(job.status, jobStatusLabels, isZh)}
                         </Badge>
                       </div>
                       <div className="remote-refresh-job-item-meta">
                         {rm.refreshJobMeta
                           .replace('{done}', String(p.done))
                           .replace('{total}', String(p.total))
-                          .replace('{ok}', String(job.succeeded))
-                          .replace('{fail}', String(job.failed))}
+                          .replace('{ok}', String(p.succeeded))
+                          .replace('{fail}', String(p.failed))}
+                        {p.skipped > 0
+                          ? ` · ${isZh ? '跳过' : 'Skipped'} ${p.skipped}`
+                          : ''}
+                        {p.unknown > 0
+                          ? ` · ${isZh ? '在途未明' : 'Unknown'} ${p.unknown}`
+                          : ''}
                       </div>
                       {job.stop_requested ? (
                         <div className="remote-refresh-job-item-flag">
@@ -403,7 +422,7 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
                         <div className="remote-refresh-detail-title">
                           {rm.refreshJobTitle.replace('{id}', String(activeJob.id))}
                           <Badge size="sm" variant={statusBadgeVariant(activeJob.status)}>
-                            {refreshJobStatusLabel(activeJob.status, jobStatusLabels)}
+                            {refreshJobStatusLabel(activeJob.status, jobStatusLabels, isZh)}
                           </Badge>
                         </div>
                         <div className="remote-refresh-detail-meta">
@@ -450,9 +469,22 @@ export function RefreshJobsPanel({ family, selectedConnectionIds = [], canCreate
                             .replace('{done}', String(progress.done))
                             .replace('{total}', String(progress.total))
                             .replace('{percent}', String(progress.percent))
-                            .replace('{ok}', String(activeJob.succeeded))
-                            .replace('{fail}', String(activeJob.failed))}
+                            .replace('{ok}', String(progress.succeeded))
+                            .replace('{fail}', String(progress.failed))}
+                          {progress.skipped > 0
+                            ? ` · ${isZh ? '跳过' : 'Skipped'} ${progress.skipped}`
+                            : ''}
+                          {progress.unknown > 0
+                            ? ` · ${isZh ? '在途未明' : 'Unknown'} ${progress.unknown}`
+                            : ''}
                         </div>
+                        {progress.unknown > 0 ? (
+                          <div className="remote-refresh-stream-warn" role="note">
+                            {isZh
+                              ? '未明项不会自动重跑，需独立核对。'
+                              : 'Unknown items will not be rerun automatically and require separate verification.'}
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
 

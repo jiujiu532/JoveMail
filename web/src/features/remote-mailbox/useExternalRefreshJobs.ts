@@ -6,28 +6,41 @@ import { remoteFamilyLabel } from '../../lib/remoteFamilies';
 import { useText } from '../../locales';
 import { useAppStore } from '../../store';
 import {
+  PREVIEW_EXPIRED_CODE,
+  TARGET_SCOPE_CHANGED_CODE,
   createRemoteRefreshJobWithReceipt,
   isRefreshIdempotencyConflictError,
   isRefreshJobActive,
+  isRefreshPreviewExpiredError,
+  isRefreshTargetScopeChangedError,
   listRemoteRefreshJobs,
   refreshJobProgress,
   remoteMailboxKeys
 } from './remoteMailboxApi';
-import type { RemoteFamily, RemoteRefreshJob } from './types';
+import type { CreateRemoteRefreshJobInput, RemoteFamily, RemoteRefreshJob } from './types';
 
-export type RefreshBatch = { family: RemoteFamily; ids: number[] };
+export type RefreshBatch = {
+  family: RemoteFamily;
+  ids: number[];
+  previewToken?: string;
+  eligibleCount?: number;
+};
 
 export type RefreshFamilyOutcomeStatus =
   | 'created'
   | 'reconciled'
   | 'rejected'
   | 'conflict'
+  | 'scope_changed'
+  | 'preview_expired'
   | 'uncertain'
   | 'unconfirmed_missing';
 
 export type RefreshFamilyOutcome = {
   family: RemoteFamily;
   ids: number[];
+  previewToken?: string;
+  eligibleCount?: number;
   status: RefreshFamilyOutcomeStatus;
   job?: RemoteRefreshJob;
   idempotent?: boolean;
@@ -78,22 +91,32 @@ async function attachJobToCache(client: QueryClient, family: RemoteFamily, job: 
 
 async function reconcileOneFamily(
   client: QueryClient,
-  family: RemoteFamily,
-  ids: number[],
+  batch: RefreshBatch,
   requestId: string
 ): Promise<RefreshFamilyOutcome> {
+  const { family, ids, previewToken, eligibleCount } = batch;
   try {
     const matchedJobs = await listRemoteRefreshJobs(family, reconcileLimit, requestId);
     if (matchedJobs.length > 0) {
       const existing = matchedJobs[0];
       await attachJobToCache(client, family, existing);
-      return { family, ids, status: 'reconciled', job: existing, idempotent: true };
+      return {
+        family,
+        ids,
+        previewToken,
+        eligibleCount,
+        status: 'reconciled',
+        job: existing,
+        idempotent: true
+      };
     }
-    return { family, ids, status: 'unconfirmed_missing' };
+    return { family, ids, previewToken, eligibleCount, status: 'unconfirmed_missing' };
   } catch (err) {
     return {
       family,
       ids,
+      previewToken,
+      eligibleCount,
       status: 'uncertain',
       error: err instanceof Error ? err.message : undefined
     };
@@ -102,46 +125,123 @@ async function reconcileOneFamily(
 
 async function submitOneFamily(
   client: QueryClient,
-  family: RemoteFamily,
-  ids: number[],
+  batch: RefreshBatch,
   requestId: string
 ): Promise<RefreshFamilyOutcome> {
+  const { family, ids, previewToken, eligibleCount } = batch;
+  const trimmedToken = previewToken?.trim() || undefined;
+  const input: CreateRemoteRefreshJobInput = trimmedToken
+    ? {
+        family,
+        preview_token: trimmedToken,
+        request_id: requestId
+      }
+    : {
+        family,
+        connection_ids: ids,
+        request_id: requestId
+      };
   try {
-    const { job, idempotent } = await createRemoteRefreshJobWithReceipt({
-      family,
-      connection_ids: ids,
-      request_id: requestId
-    });
+    const { job, idempotent } = await createRemoteRefreshJobWithReceipt(input);
     await attachJobToCache(client, family, job);
-    return { family, ids, status: 'created', job, idempotent };
+    return {
+      family,
+      ids,
+      previewToken: trimmedToken,
+      eligibleCount,
+      status: 'created',
+      job,
+      idempotent
+    };
   } catch (err) {
+    if (isRefreshPreviewExpiredError(err)) {
+      return {
+        family,
+        ids,
+        previewToken: trimmedToken,
+        eligibleCount,
+        status: 'preview_expired',
+        error: err instanceof Error ? err.message : PREVIEW_EXPIRED_CODE
+      };
+    }
+    if (isRefreshTargetScopeChangedError(err)) {
+      return {
+        family,
+        ids,
+        previewToken: trimmedToken,
+        eligibleCount,
+        status: 'scope_changed',
+        error: err instanceof Error ? err.message : TARGET_SCOPE_CHANGED_CODE
+      };
+    }
     if (isRefreshIdempotencyConflictError(err)) {
       return {
         family,
         ids,
+        previewToken: trimmedToken,
+        eligibleCount,
         status: 'conflict',
         error: err instanceof Error ? err.message : 'IDEMPOTENCY_CONFLICT'
       };
     }
     if (isUncertainReceiptError(err)) {
       // 回执丢失（网络中断 / 5xx / 超时）：仅按 family + 同一 request_id 查询确认，绝不自动重发 POST。
-      return reconcileOneFamily(client, family, ids, requestId);
+      return reconcileOneFamily(client, batch, requestId);
     }
     return {
       family,
       ids,
+      previewToken: trimmedToken,
+      eligibleCount,
       status: 'rejected',
       error: err instanceof Error ? err.message : undefined
     };
   }
 }
 
-// 列表轮询和实时流可能乱序。终态优先，运行中的进度和停止请求不能倒退。
-export function mergeRefreshJob(previous: RemoteRefreshJob, next: RemoteRefreshJob) {
-  if (!isRefreshJobActive(previous.status)) return previous;
-  if (!isRefreshJobActive(next.status)) return next;
-  if (previous.succeeded > next.succeeded || previous.failed > next.failed) return previous;
+function validRevision(rev: number | undefined): number | null {
+  return typeof rev === 'number' && Number.isFinite(rev) && rev > 0 ? Math.trunc(rev) : null;
+}
+
+function preserveStopRequested(previous: RemoteRefreshJob, next: RemoteRefreshJob): RemoteRefreshJob {
   return previous.stop_requested && !next.stop_requested ? { ...next, stop_requested: true } : next;
+}
+
+function hasProgressRewind(previous: RemoteRefreshJob, next: RemoteRefreshJob): boolean {
+  const prevProg = refreshJobProgress(previous);
+  const nextProg = refreshJobProgress(next);
+  return (
+    nextProg.done < prevProg.done ||
+    nextProg.succeeded < prevProg.succeeded ||
+    nextProg.failed < prevProg.failed ||
+    nextProg.skipped < prevProg.skipped ||
+    nextProg.unknown < prevProg.unknown
+  );
+}
+
+// 列表轮询和实时流可能乱序。优先按单调正整数 revision 防倒退，同 revision 终态优先且 stop_requested 不回退。
+export function mergeRefreshJob(previous: RemoteRefreshJob, next: RemoteRefreshJob): RemoteRefreshJob {
+  const prevRev = validRevision(previous.revision);
+  const nextRev = validRevision(next.revision);
+
+  if (prevRev !== null && nextRev !== null) {
+    if (nextRev < prevRev) return previous;
+    if (nextRev > prevRev) {
+      if (!isRefreshJobActive(previous.status) && isRefreshJobActive(next.status)) {
+        return previous;
+      }
+      return preserveStopRequested(previous, next);
+    }
+    if (!isRefreshJobActive(previous.status)) return previous;
+    if (!isRefreshJobActive(next.status)) return preserveStopRequested(previous, next);
+    if (hasProgressRewind(previous, next)) return previous;
+    return preserveStopRequested(previous, next);
+  }
+
+  if (!isRefreshJobActive(previous.status)) return previous;
+  if (!isRefreshJobActive(next.status)) return preserveStopRequested(previous, next);
+  if (hasProgressRewind(previous, next)) return previous;
+  return preserveStopRequested(previous, next);
 }
 
 export function externalJobsQuery(family: RemoteFamily) {
@@ -185,9 +285,18 @@ function hasAttentionOutcome(outcomes: RefreshFamilyOutcome[]): boolean {
     (item) =>
       item.status === 'rejected' ||
       item.status === 'conflict' ||
+      item.status === 'scope_changed' ||
+      item.status === 'preview_expired' ||
       item.status === 'uncertain' ||
       item.status === 'unconfirmed_missing'
   );
+}
+
+function isBatchSubmittable(batch: RefreshBatch): boolean {
+  if (batch.previewToken?.trim()) {
+    return batch.eligibleCount === undefined || batch.eligibleCount > 0;
+  }
+  return batch.ids.length > 0;
 }
 
 export function useExternalRefreshJobs(enabledFamilies: RemoteFamily[]) {
@@ -208,9 +317,7 @@ export function useExternalRefreshJobs(enabledFamilies: RemoteFamily[]) {
       batches: RefreshBatch[];
     }) => {
       const outcomes = await Promise.all(
-        payload.batches.map(({ family, ids }) =>
-          submitOneFamily(client, family, ids, payload.requestId)
-        )
+        payload.batches.map((batch) => submitOneFamily(client, batch, payload.requestId))
       );
       const created = outcomes
         .map((item) => item.job)
@@ -220,7 +327,14 @@ export function useExternalRefreshJobs(enabledFamilies: RemoteFamily[]) {
     onSuccess: ({ requestId, scopeMode, outcomes, created }) => {
       const attention = hasAttentionOutcome(outcomes);
       const reconciledCount = outcomes.filter((item) => item.status === 'reconciled').length;
-      if (attention || reconciledCount > 0) {
+      const allPreviewStale =
+        outcomes.length > 0 &&
+        outcomes.every((item) => item.status === 'scope_changed' || item.status === 'preview_expired');
+
+      if (allPreviewStale) {
+        // 全部因预览过期或目标变化被拒绝时，由确认弹窗内直接引导重新预览，不留冗余意图栏。
+        setLastIntent(null);
+      } else if (attention || reconciledCount > 0) {
         setLastIntent({ requestId, scopeMode, outcomes });
       } else {
         setLastIntent(null);
@@ -245,14 +359,21 @@ export function useExternalRefreshJobs(enabledFamilies: RemoteFamily[]) {
         .filter((item) => item.status !== 'created' && item.status !== 'reconciled')
         .map((item) => remoteFamilyLabel(item.family, text))
         .join(' / ');
+      const hasPreviewStale = outcomes.some(
+        (item) => item.status === 'scope_changed' || item.status === 'preview_expired'
+      );
       const hasConflict = outcomes.some((item) => item.status === 'conflict');
-      const warning = hasConflict
+      const warning = hasPreviewStale
         ? isZh
-          ? `${failedNames} 意图号参数冲突，请重新预览`
-          : `${failedNames}: intent parameter conflict, please preview again`
-        : isZh
-          ? `${failedNames} 未完成提交，请按厂商状态复核或重试`
-          : `${failedNames}: incomplete submission, review per-provider status`;
+          ? `${failedNames} 目标名单已变化或预览已过期，请重新预览确认`
+          : `${failedNames}: target scope changed or preview expired, please preview again`
+        : hasConflict
+          ? isZh
+            ? `${failedNames} 意图号参数冲突，请重新预览`
+            : `${failedNames}: intent parameter conflict, please preview again`
+          : isZh
+            ? `${failedNames} 未完成提交，请按厂商状态复核或重试`
+            : `${failedNames}: incomplete submission, review per-provider status`;
       if (created.length > 0) toast.warning(`${receipt} · ${warning}`);
       else toast.error(warning);
     },
@@ -266,7 +387,7 @@ export function useExternalRefreshJobs(enabledFamilies: RemoteFamily[]) {
       if (!lastIntent) return null;
       const target = lastIntent.outcomes.find((item) => item.family === family);
       if (!target) return null;
-      const updated = await reconcileOneFamily(client, family, target.ids, lastIntent.requestId);
+      const updated = await reconcileOneFamily(client, target, lastIntent.requestId);
       return { requestId: lastIntent.requestId, updated };
     },
     onSuccess: (result) => {
@@ -309,7 +430,7 @@ export function useExternalRefreshJobs(enabledFamilies: RemoteFamily[]) {
       const target = lastIntent.outcomes.find((item) => item.family === family);
       if (!target) return null;
       if (target.status !== 'rejected' && target.status !== 'unconfirmed_missing') return null;
-      const updated = await submitOneFamily(client, family, target.ids, lastIntent.requestId);
+      const updated = await submitOneFamily(client, target, lastIntent.requestId);
       return { requestId: lastIntent.requestId, updated };
     },
     onSuccess: (result) => {
@@ -329,6 +450,15 @@ export function useExternalRefreshJobs(enabledFamilies: RemoteFamily[]) {
           isZh
             ? `${label} 已提交刷新任务 #${result.updated.job?.id ?? ''}`
             : `${label} refresh job #${result.updated.job?.id ?? ''} submitted`
+        );
+      } else if (
+        result.updated.status === 'scope_changed' ||
+        result.updated.status === 'preview_expired'
+      ) {
+        toast.error(
+          isZh
+            ? `${label} 目标名单已变化或预览已过期，请重新预览确认`
+            : `${label}: target scope changed or preview expired, please preview again`
         );
       } else if (result.updated.status === 'conflict') {
         toast.error(
@@ -406,9 +536,33 @@ export function useExternalRefreshJobs(enabledFamilies: RemoteFamily[]) {
       const requestId =
         (!Array.isArray(input) && input.requestId?.trim()) || createRefreshIntentRequestId();
       const scopeMode = (!Array.isArray(input) && input.scopeMode) || 'selected';
-      if (submitting.current || !batches.length || batches.some(({ ids }) => !ids.length)) return;
+      if (submitting.current || !batches.length || batches.some((batch) => !isBatchSubmittable(batch))) {
+        return;
+      }
       submitting.current = true;
       start.mutate({ requestId, scopeMode, batches });
+    },
+    submitAsync(
+      input:
+        | RefreshBatch[]
+        | { requestId?: string; scopeMode?: 'matching' | 'selected'; batches: RefreshBatch[] }
+    ): Promise<RefreshIntentOutcome | null> {
+      const batches = Array.isArray(input) ? input : input.batches;
+      const requestId =
+        (!Array.isArray(input) && input.requestId?.trim()) || createRefreshIntentRequestId();
+      const scopeMode = (!Array.isArray(input) && input.scopeMode) || 'selected';
+      if (submitting.current || !batches.length || batches.some((batch) => !isBatchSubmittable(batch))) {
+        return Promise.resolve(null);
+      }
+      submitting.current = true;
+      return start
+        .mutateAsync({ requestId, scopeMode, batches })
+        .then(({ requestId: rid, scopeMode: mode, outcomes }) => ({
+          requestId: rid,
+          scopeMode: mode,
+          outcomes
+        }))
+        .catch(() => null);
     }
   };
 }

@@ -40,6 +40,7 @@ type RouteContract struct {
 	Surface                RouteSurface
 	Auth                   RouteAuthMode
 	AdminRootOnly          bool
+	AdminAnyBusinessPerm   bool
 	AdminPermission        string
 	RequireConsoleContract bool
 	DelegatedOperation     string
@@ -155,6 +156,18 @@ func adminRootRoute(method, routePath, domain string) RouteContract {
 	}
 }
 
+func adminAnyBusinessRoute(method, routePath, domain string) RouteContract {
+	return RouteContract{
+		Method:                 method,
+		Path:                   routePath,
+		Domain:                 domain,
+		Surface:                SurfaceConsoleAdmin,
+		Auth:                   AuthModeAdminSession,
+		AdminAnyBusinessPerm:   true,
+		RequireConsoleContract: isUnsafeMethod(method),
+	}
+}
+
 // routeContracts 声明系统全部 /api/* 路由的契约归属、认证主体、管理权限与版本握手要求。
 // 任何未在此表声明的路由在权限检查中一律 fail-closed（即使对 Root 也拒绝）。
 var routeContracts = []RouteContract{
@@ -249,6 +262,9 @@ var routeContracts = []RouteContract{
 	sessionRoute(http.MethodGet, "/api/donate-rewards/me", "auth_user"),
 	sessionRoute(http.MethodPost, "/api/donate-rewards/draws", "auth_user"),
 	sessionRoute(http.MethodGet, "/api/app/donations", "auth_user"),
+	sessionRoute(http.MethodGet, "/api/app/tasks", "tasks"),
+	sessionRoute(http.MethodGet, "/api/app/tasks/{ref}", "tasks"),
+	sessionRoute(http.MethodGet, "/api/app/tasks/stream", "tasks"),
 
 	// ===== 第一方本地域名邮件平面 (registerFirstPartyMailRoutes) =====
 	sharedRoute(http.MethodGet, "/api/emails", "first_party_mail", "listEmails", "第一方收件箱列表"),
@@ -498,6 +514,11 @@ var routeContracts = []RouteContract{
 	adminPermRoute(http.MethodGet, "/api/admin/feedback/tickets/{id}", "admin_governance", models.AdminFeedback),
 	adminPermRoute(http.MethodPost, "/api/admin/feedback/tickets/{id}/replies", "admin_governance", models.AdminFeedback),
 	adminPermRoute(http.MethodPost, "/api/admin/feedback/tickets/{id}/close", "admin_governance", models.AdminFeedback),
+
+	// ===== 管理端多业务入口：管理任务中心 A02 (registerTaskCenterRoutes) =====
+	adminAnyBusinessRoute(http.MethodGet, "/api/admin/tasks", "admin_tasks"),
+	adminAnyBusinessRoute(http.MethodGet, "/api/admin/tasks/{ref}", "admin_tasks"),
+	adminAnyBusinessRoute(http.MethodGet, "/api/admin/tasks/stream", "admin_tasks"),
 }
 
 var routeContractIndex = buildRouteContractIndex(routeContracts)

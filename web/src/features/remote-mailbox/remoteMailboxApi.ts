@@ -517,9 +517,23 @@ export function updateRemoteCredentials(
 }
 
 export const IDEMPOTENCY_CONFLICT_CODE = 'IDEMPOTENCY_CONFLICT';
+export const PREVIEW_EXPIRED_CODE = 'PREVIEW_EXPIRED';
+export const TARGET_SCOPE_CHANGED_CODE = 'TARGET_SCOPE_CHANGED';
 
 export function isRefreshIdempotencyConflictError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.code === IDEMPOTENCY_CONFLICT_CODE;
+}
+
+export function isRefreshPreviewExpiredError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === PREVIEW_EXPIRED_CODE;
+}
+
+export function isRefreshTargetScopeChangedError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === TARGET_SCOPE_CHANGED_CODE;
+}
+
+export function isRefreshPreviewStaleError(error: unknown): boolean {
+  return isRefreshPreviewExpiredError(error) || isRefreshTargetScopeChangedError(error);
 }
 
 /** 服务端按本人和 family 分组预览刷新范围，返回每厂商可执行数量与跨页批次门禁。 */
@@ -538,13 +552,17 @@ export function previewExternalAccountsRefresh(
 export function createRemoteRefreshJobWithReceipt(
   input: CreateRemoteRefreshJobInput
 ): Promise<CreateRemoteRefreshJobResponse> {
+  const trimmedPreviewToken = input.preview_token?.trim();
   const body: CreateRemoteRefreshJobInput = {
     family: input.family,
     only_failed: Boolean(input.only_failed),
     concurrency: input.concurrency
   };
-  // 显式选择为空时也要交给服务端校验，不能改写为全量刷新。
-  if (input.connection_ids !== undefined) {
+  if (trimmedPreviewToken) {
+    // 严格遵守后端互斥契约：携带 preview_token 时严禁同时发送 connection_ids。
+    body.preview_token = trimmedPreviewToken;
+  } else if (input.connection_ids !== undefined) {
+    // 显式选择为空时也要交给服务端校验，不能改写为全量刷新。
     body.connection_ids = input.connection_ids;
   }
   const trimmedRequestId = input.request_id?.trim();

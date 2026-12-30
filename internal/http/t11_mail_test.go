@@ -587,7 +587,8 @@ func TestT11_2_RefreshPreviewScopeAndIsolation(t *testing.T) {
 
 	headers := t11SessionHeaders(t, h, owner)
 
-	// 1. matching 模式：命中 150（Outlook 100 超单批上限 -> connection_ids=[], exceeds_single_batch=true；Gmail 50 未超限 -> 完整 50 个 ID）。
+	// 1. matching 模式：命中 150（T15 开启跨页执行：cross_page_execution_supported=true 且签发 preview_token 与 target_hash；
+	// Outlook 100 仍标记 exceeds_single_batch=true 提示超旧单批上限，因 <= 500 保留兼容 connection_ids；Gmail 50 未超限）。
 	matchRes := perform(router, http.MethodPost, "/api/app/external-accounts/refresh-preview", map[string]any{
 		"scope_mode": "matching",
 		"family":     "all",
@@ -600,15 +601,18 @@ func TestT11_2_RefreshPreviewScopeAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if matchEnv.Data.TotalMatched != 150 || matchEnv.Data.EligibleCount != 150 || matchEnv.Data.RejectedCount != 0 ||
-		matchEnv.Data.CrossPageExecutionSupported || matchEnv.Data.MaxBatchSize != 50 || len(matchEnv.Data.Groups) != 2 {
+		!matchEnv.Data.CrossPageExecutionSupported || matchEnv.Data.PreviewToken == "" ||
+		matchEnv.Data.MaxBatchSize != 50 || len(matchEnv.Data.Groups) != 2 {
 		t.Fatalf("unexpected matching preview: %+v", matchEnv.Data)
 	}
 	outGroup := matchEnv.Data.Groups[0]
 	gmGroup := matchEnv.Data.Groups[1]
-	if outGroup.Family != models.RemoteFamilyOutlook || outGroup.EligibleCount != 100 || !outGroup.ExceedsSingleBatch || len(outGroup.ConnectionIDs) != 0 {
+	if outGroup.Family != models.RemoteFamilyOutlook || outGroup.EligibleCount != 100 || !outGroup.ExceedsSingleBatch ||
+		len(outGroup.ConnectionIDs) != 100 || outGroup.TargetHash == "" {
 		t.Fatalf("unexpected outlook group: %+v", outGroup)
 	}
-	if gmGroup.Family != models.RemoteFamilyGmail || gmGroup.EligibleCount != 50 || gmGroup.ExceedsSingleBatch || len(gmGroup.ConnectionIDs) != 50 {
+	if gmGroup.Family != models.RemoteFamilyGmail || gmGroup.EligibleCount != 50 || gmGroup.ExceedsSingleBatch ||
+		len(gmGroup.ConnectionIDs) != 50 || gmGroup.TargetHash == "" {
 		t.Fatalf("unexpected gmail group: %+v", gmGroup)
 	}
 

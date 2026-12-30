@@ -597,6 +597,20 @@ type ShareLink struct {
 	DeletedAt          gorm.DeletedAt    `gorm:"index" json:"-"`
 }
 
+// RemoteRefreshJobItem 项级状态枚举（七态严格互斥，用于持久名单续跑与未明隔离）。
+const (
+	RemoteRefreshItemNotStarted = "not_started"
+	RemoteRefreshItemRunning    = "running"
+	RemoteRefreshItemSucceeded  = "succeeded"
+	RemoteRefreshItemFailed     = "failed"
+	RemoteRefreshItemSkipped    = "skipped"
+	RemoteRefreshItemUnknown    = "unknown"
+	RemoteRefreshItemCanceled   = "canceled"
+
+	RemoteSyncLeaseActive          = "active"
+	RemoteSyncLeaseUnknownIsolated = "unknown_isolated"
+)
+
 // RemoteRefreshJob tracks a bulk sync/refresh run for production fleets.
 type RemoteRefreshJob struct {
 	ID                 uint       `gorm:"primaryKey" json:"id"`
@@ -604,16 +618,57 @@ type RemoteRefreshJob struct {
 	Family             string     `gorm:"size:20;index" json:"family,omitempty"`
 	RequestID          string     `gorm:"size:128;not null;default:''" json:"request_id,omitempty"`
 	RequestFingerprint string     `gorm:"size:64;not null;default:''" json:"-"`
-	Status             string     `gorm:"size:40;index;not null;default:pending" json:"status"` // pending|running|completed|stopped|failed
+	Status             string     `gorm:"size:40;index;not null;default:pending" json:"status"` // pending|queued|running|completed|stopped|failed
 	Total              int        `gorm:"not null;default:0" json:"total"`
 	Succeeded          int        `gorm:"not null;default:0" json:"succeeded"`
 	Failed             int        `gorm:"not null;default:0" json:"failed"`
+	Skipped            int        `gorm:"not null;default:0" json:"skipped"`
+	Unknown            int        `gorm:"not null;default:0" json:"unknown"`
+	HasPersistedItems  bool       `gorm:"not null;default:false" json:"has_persisted_items"`
+	LeaseOwner         string     `gorm:"size:128;not null;default:''" json:"-"`
+	LeaseFence         int64      `gorm:"not null;default:0" json:"-"`
+	LeaseExpiresAt     *time.Time `gorm:"index" json:"-"`
+	AvailableAt        *time.Time `gorm:"index" json:"-"`
+	Revision           int64      `gorm:"not null;default:1" json:"revision"`
+	ReasonCode         string     `gorm:"size:80;not null;default:''" json:"reason_code,omitempty"`
 	Concurrency        int        `gorm:"not null;default:20" json:"concurrency"`
 	StopRequested      bool       `gorm:"not null;default:false" json:"stop_requested"`
 	StartedAt          *time.Time `json:"started_at,omitempty"`
 	FinishedAt         *time.Time `json:"finished_at,omitempty"`
 	CreatedAt          time.Time  `json:"created_at"`
 	UpdatedAt          time.Time  `json:"updated_at"`
+}
+
+// RemoteRefreshJobItem 持久化刷新目标清单，仅保存连接引用与展示地址，严禁保存任何凭据。
+type RemoteRefreshJobItem struct {
+	ID           uint       `gorm:"primaryKey" json:"id"`
+	JobID        uint       `gorm:"index;not null" json:"job_id"`
+	OwnerID      uint       `gorm:"index;not null" json:"owner_id"`
+	Family       string     `gorm:"size:20;not null" json:"family"`
+	ConnectionID uint       `gorm:"index;not null" json:"connection_id"`
+	Address      string     `gorm:"size:320;not null;default:''" json:"address"`
+	Ordinal      int        `gorm:"not null" json:"ordinal"`
+	State        string     `gorm:"size:32;index;not null;default:not_started" json:"state"`
+	AttemptToken string     `gorm:"size:64;not null;default:''" json:"-"`
+	AttemptFence int64      `gorm:"not null;default:0" json:"-"`
+	LogID        *uint      `gorm:"index" json:"log_id,omitempty"`
+	PublicError  string     `gorm:"type:text;not null;default:''" json:"public_error,omitempty"`
+	StartedAt    *time.Time `json:"started_at,omitempty"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+// RemoteConnectionSyncLease 跨进程/多作业连接级同步互斥与在途未知态隔离租约。
+type RemoteConnectionSyncLease struct {
+	ConnectionID   uint      `gorm:"primaryKey;autoIncrement:false" json:"connection_id"`
+	Holder         string    `gorm:"size:128;not null" json:"holder"`
+	JobID          *uint     `gorm:"index" json:"job_id,omitempty"`
+	AttemptToken   string    `gorm:"size:64;not null" json:"-"`
+	Fence          int64     `gorm:"not null;default:1" json:"-"`
+	State          string    `gorm:"size:24;index;not null;default:active" json:"state"`
+	LeaseExpiresAt time.Time `gorm:"index;not null" json:"lease_expires_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // RemoteRefreshLog is one connection attempt inside a bulk refresh job.
@@ -647,6 +702,8 @@ type RemoteImportJob struct {
 	StorageStopped int        `gorm:"not null;default:0" json:"storage_stopped"`
 	Concurrency    int        `gorm:"not null;default:10" json:"concurrency"`
 	StopRequested  bool       `gorm:"not null;default:false" json:"stop_requested"`
+	Revision       int64      `gorm:"not null;default:1" json:"revision"`
+	ReasonCode     string     `gorm:"size:80;not null;default:''" json:"reason_code,omitempty"`
 	StartedAt      *time.Time `json:"started_at,omitempty"`
 	FinishedAt     *time.Time `json:"finished_at,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -848,16 +905,18 @@ type DomainCheckSettings struct {
 }
 
 type DomainCheckRun struct {
-	ID           uint       `gorm:"primaryKey" json:"id"`
-	Trigger      string     `gorm:"size:40;index;not null" json:"trigger"`
-	Status       string     `gorm:"size:40;index;not null" json:"status"`
-	Total        int        `gorm:"not null" json:"total"`
-	Checked      int        `gorm:"not null" json:"checked"`
-	Passed       int        `gorm:"not null" json:"passed"`
-	Failed       int        `gorm:"not null" json:"failed"`
-	StartedAt    time.Time  `gorm:"not null" json:"started_at"`
-	FinishedAt   *time.Time `json:"finished_at,omitempty"`
-	ErrorMessage string     `gorm:"type:text" json:"error_message,omitempty"`
+	ID              uint       `gorm:"primaryKey" json:"id"`
+	Trigger         string     `gorm:"size:40;index;not null" json:"trigger"`
+	Status          string     `gorm:"size:40;index;not null" json:"status"`
+	Total           int        `gorm:"not null" json:"total"`
+	Checked         int        `gorm:"not null" json:"checked"`
+	Passed          int        `gorm:"not null" json:"passed"`
+	Failed          int        `gorm:"not null" json:"failed"`
+	StartedAt       time.Time  `gorm:"not null" json:"started_at"`
+	FinishedAt      *time.Time `json:"finished_at,omitempty"`
+	ErrorMessage    string     `gorm:"type:text" json:"error_message,omitempty"`
+	Revision        int64      `gorm:"not null;default:1" json:"revision"`
+	InitiatorUserID *uint      `gorm:"index" json:"-"`
 }
 
 type DomainCheckResultRecord struct {

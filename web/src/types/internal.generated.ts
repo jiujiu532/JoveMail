@@ -1186,6 +1186,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页查询管理端共享任务中心列表（A02）
+         * @description 要求站长或至少一项业务管理权限（仅 exports 管理员隐匿返回 404）；管理端永不返回任何个人任务，仅在具备 domains 权限时投影全站手动与定时域名巡检。
+         */
+        get: operations["adminListTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/tasks/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 订阅管理端任务中心实时状态流（A02）
+         * @description 要求同源多业务管理员会话（text/event-stream）；建连推送首帧活跃快照，并周期及事件时复核 authz_revision 与模块权限，失权后立即推送 authz_changed 并断流。
+         */
+        get: operations["adminStreamTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/tasks/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看管理端共享任务详情（A02）
+         * @description 按稳定 task_ref 返回脱敏共享巡检摘要与逐域检查明细（仅只读 view_detail，不含控制操作）；跨视角前缀或缺乏源模块权限返回 404。
+         */
+        get: operations["adminGetTask"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/transactions": {
         parameters: {
             query?: never;
@@ -1587,6 +1647,66 @@ export interface paths {
          * @description 仅按本人自绑外部账号（self_bound）与厂商分组返回范围预览；超过单批上限（50）时标记 exceeds_single_batch 且不开启跨页新执行。
          */
         post: operations["externalAccountsRefreshPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/app/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页查询个人任务中心列表（W02）
+         * @description 在单一只读快照视图中汇聚本人外部刷新、外部导入与批量核对任务，支持分类、状态、厂商、时间区间、关键字与稳定排序分页。
+         */
+        get: operations["appListTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/app/tasks/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 订阅个人任务中心实时状态流（W02）
+         * @description 要求同源本人会话；建连后推送首帧活跃任务 snapshot 与后续轻量 task 增量事件（text/event-stream），客户端断开不会停止后台任务。
+         */
+        get: operations["appStreamTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/app/tasks/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看个人任务中心单任务详情（W02）
+         * @description 按稳定 task_ref 返回脱敏任务摘要与分类明细附加块；跨视角前缀、跨账号或非法引用一律返回 404。
+         */
+        get: operations["appGetTask"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3549,15 +3669,65 @@ export interface components {
             scope_mode: "selected" | "matching";
             selected_ids?: string[];
         };
+        ConsoleTaskDetail: {
+            /** Format: date-time */
+            accepted_at: string;
+            available_actions: string[];
+            /** Format: date-time */
+            check_until?: string | null;
+            /** @description 按任务类型返回的脱敏明细附加块（刷新项状态与最近日志、导入分项与不可续跑提示码、核对轮次与结果汇总、巡检逐域记录）。 */
+            detail: {
+                [key: string]: unknown;
+            };
+            detail_path: string;
+            /** Format: int64 */
+            failed: number;
+            /** @enum {string} */
+            family?: "gmail" | "outlook";
+            /** Format: date-time */
+            finished_at?: string | null;
+            kind: components["schemas"]["ConsoleTaskKind"];
+            /** @enum {string} */
+            origin: "manual" | "system";
+            /** Format: int64 */
+            processed: number;
+            /** Format: int32 */
+            progress_percent?: number | null;
+            public_reason?: string;
+            /** Format: int64 */
+            revision: number;
+            /** Format: uint64 */
+            round_id?: number | null;
+            side: components["schemas"]["ConsoleTaskSide"];
+            /** Format: int64 */
+            skipped: number;
+            /** Format: uint64 */
+            source_id: number;
+            source_status: string;
+            /** Format: date-time */
+            started_at?: string | null;
+            status: components["schemas"]["ConsoleTaskStatus"];
+            stop_requested: boolean;
+            /** Format: int64 */
+            succeeded: number;
+            task_ref: string;
+            title: string;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            unknown: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @enum {string} */
+        ConsoleTaskKind: "remote_refresh" | "remote_import" | "batch_review" | "domain_check" | "export";
         ConsoleTaskPage: {
             items: components["schemas"]["ConsoleTaskSummary"][];
             /** Format: int32 */
             page: number;
             /** Format: int32 */
             per_page: number;
-            summary?: {
-                [key: string]: number;
-            };
+            summary: components["schemas"]["ConsoleTaskStatsSummary"];
             /** Format: int64 */
             total: number;
             /** Format: int32 */
@@ -3568,32 +3738,75 @@ export interface components {
          * @enum {string}
          */
         ConsoleTaskSide: "app" | "admin";
+        ConsoleTaskStatsSummary: {
+            /** Format: int64 */
+            active: number;
+            /** Format: int64 */
+            attention: number;
+            /** Format: int64 */
+            completed: number;
+            /** Format: int64 */
+            stopped: number;
+            /** Format: int64 */
+            total: number;
+        };
         /** @enum {string} */
         ConsoleTaskStatus: "queued" | "running" | "waiting_worker" | "completed" | "partial" | "failed" | "stopped" | "expired";
         ConsoleTaskSummary: {
-            available_actions?: string[];
             /** Format: date-time */
-            created_at: string;
+            accepted_at: string;
+            available_actions: string[];
+            /** Format: date-time */
+            check_until?: string | null;
+            detail_path: string;
             /** Format: int64 */
             failed: number;
+            /** @enum {string} */
+            family?: "gmail" | "outlook";
             /** Format: date-time */
             finished_at?: string | null;
-            kind: string;
+            kind: components["schemas"]["ConsoleTaskKind"];
+            /** @enum {string} */
+            origin: "manual" | "system";
             /** Format: int64 */
             processed: number;
+            /** Format: int32 */
+            progress_percent?: number | null;
             public_reason?: string;
+            /** Format: int64 */
+            revision: number;
+            /** Format: uint64 */
+            round_id?: number | null;
             side: components["schemas"]["ConsoleTaskSide"];
-            source_ref?: string;
+            /** Format: int64 */
+            skipped: number;
+            /** Format: uint64 */
+            source_id: number;
+            source_status: string;
             /** Format: date-time */
             started_at?: string | null;
             status: components["schemas"]["ConsoleTaskStatus"];
+            stop_requested: boolean;
             /** Format: int64 */
             succeeded: number;
             task_ref: string;
+            title: string;
             /** Format: int64 */
             total: number;
             /** Format: int64 */
             unknown: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CreateRemoteRefreshJobRequest: {
+            /** Format: int32 */
+            concurrency?: number;
+            connection_ids?: number[];
+            /** @enum {string} */
+            family: "gmail" | "outlook";
+            only_failed?: boolean;
+            preview_token?: string;
+            request_id?: string;
         };
         DonateRewardHistoryDetail: {
             actor_email: string;
@@ -3953,6 +4166,20 @@ export interface components {
             error: string | null;
             success: boolean;
         };
+        EnvelopeConsoleTaskDetail: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["ConsoleTaskDetail"];
+            error: string | null;
+            success: boolean;
+        };
+        EnvelopeConsoleTaskPage: {
+            /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
+            code?: string;
+            data: components["schemas"]["ConsoleTaskPage"];
+            error: string | null;
+            success: boolean;
+        };
         EnvelopeDonateRewardHistoryDetail: {
             /** @description 机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。 */
             code?: string;
@@ -4037,10 +4264,12 @@ export interface components {
             groups: components["schemas"]["ExternalAccountsRefreshPreviewGroup"][];
             /** Format: int32 */
             max_batch_size: number;
+            preview_token?: string;
             /** Format: int32 */
             rejected_count: number;
             /** @enum {string} */
             scope_mode: "matching" | "selected";
+            target_hash?: string;
             /** Format: int32 */
             total_matched: number;
         };
@@ -4131,6 +4360,57 @@ export interface components {
             /** Format: int64 */
             limit: number;
             note?: string;
+        };
+        RefreshPreviewResponse: {
+            cross_page_execution_supported: boolean;
+            /** Format: int32 */
+            eligible_count: number;
+            groups: components["schemas"]["ExternalAccountsRefreshPreviewGroup"][];
+            /** Format: int32 */
+            max_batch_size: number;
+            preview_token?: string;
+            /** Format: int32 */
+            rejected_count: number;
+            /** @enum {string} */
+            scope_mode: "matching" | "selected";
+            target_hash?: string;
+            /** Format: int32 */
+            total_matched: number;
+        };
+        RemoteRefreshJob: {
+            /** Format: int32 */
+            concurrency: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int32 */
+            failed: number;
+            /** @enum {string} */
+            family?: "gmail" | "outlook";
+            /** Format: date-time */
+            finished_at?: string | null;
+            has_persisted_items: boolean;
+            /** Format: uint64 */
+            id: number;
+            /** Format: uint64 */
+            owner_id: number;
+            reason_code?: string;
+            request_id?: string;
+            /** Format: int64 */
+            revision: number;
+            /** Format: int32 */
+            skipped: number;
+            /** Format: date-time */
+            started_at?: string | null;
+            status: string;
+            stop_requested: boolean;
+            /** Format: int32 */
+            succeeded: number;
+            /** Format: int32 */
+            total: number;
+            /** Format: int32 */
+            unknown: number;
+            /** Format: date-time */
+            updated_at: string;
         };
         SettingsVersionConflictData: {
             /** Format: int64 */
@@ -9819,6 +10099,258 @@ export interface operations {
             };
         };
     };
+    adminListTasks: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 按管理端任务分类筛选（all/domain_check/export）。
+                 * @example all
+                 */
+                kind?: "all" | "domain_check" | "export";
+                /**
+                 * @description 按归一化任务状态筛选。
+                 * @example all
+                 */
+                status?: "all" | "queued" | "running" | "waiting_worker" | "completed" | "partial" | "failed" | "stopped" | "expired";
+                /**
+                 * @description 按任务来源方式筛选（all/manual/system）。
+                 * @example all
+                 */
+                origin?: "all" | "manual" | "system";
+                /**
+                 * @description 综合搜索关键字（匹配 task_ref、标题、触发方式或精确正整数 source_id；最长 200 字符）。
+                 * @example
+                 */
+                q?: string;
+                /**
+                 * @description 受理时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。
+                 * @example 2026-05-01T00:00:00Z
+                 */
+                created_from?: string;
+                /**
+                 * @description 受理时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。
+                 * @example 2026-05-02T00:00:00Z
+                 */
+                created_before?: string;
+                /**
+                 * @description 排序字段（默认 accepted_at，稳定补键 accepted_at/kind/source_id）。
+                 * @example accepted_at
+                 */
+                sort?: "accepted_at" | "updated_at" | "status";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConsoleTaskPage"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminStreamTasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConsoleTaskDetail"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
     adminListTransactions: {
         parameters: {
             query?: {
@@ -11696,6 +12228,258 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvelopeExternalAccountsRefreshPreview"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    appListTasks: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。
+                 * @example 1
+                 */
+                page?: number;
+                /**
+                 * @description 每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。
+                 * @example 50
+                 */
+                per_page?: number;
+                /**
+                 * @description 按个人任务分类筛选（all/remote_refresh/remote_import/batch_review/export）。
+                 * @example all
+                 */
+                kind?: "all" | "remote_refresh" | "remote_import" | "batch_review" | "export";
+                /**
+                 * @description 按归一化任务状态筛选。
+                 * @example all
+                 */
+                status?: "all" | "queued" | "running" | "waiting_worker" | "completed" | "partial" | "failed" | "stopped" | "expired";
+                /**
+                 * @description 按外部邮箱厂商筛选（all/outlook/gmail）。
+                 * @example all
+                 */
+                family?: "all" | "outlook" | "gmail";
+                /**
+                 * @description 综合搜索关键字（匹配 task_ref、标题、厂商或精确正整数 source_id；最长 200 字符）。
+                 * @example
+                 */
+                q?: string;
+                /**
+                 * @description 受理时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。
+                 * @example 2026-05-01T00:00:00Z
+                 */
+                created_from?: string;
+                /**
+                 * @description 受理时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。
+                 * @example 2026-05-02T00:00:00Z
+                 */
+                created_before?: string;
+                /**
+                 * @description 排序字段（默认 accepted_at，稳定补键 accepted_at/kind/source_id）。
+                 * @example accepted_at
+                 */
+                sort?: "accepted_at" | "updated_at" | "status";
+                /**
+                 * @description 排序方向（asc 或 desc，默认 desc）。
+                 * @example desc
+                 */
+                direction?: "asc" | "desc";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConsoleTaskPage"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    appStreamTasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 同源校验失败或无权操作 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 资源不存在或管理路由权限不足时隐匿返回 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+            /** @description 客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleErrorEnvelope"];
+                };
+            };
+        };
+    };
+    appGetTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 路径标识参数。
+                 * @example 1
+                 */
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvelopeConsoleTaskDetail"];
                 };
             };
             /** @description 请求参数错误 */

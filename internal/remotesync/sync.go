@@ -72,6 +72,38 @@ func (r *Runner) syncWithAccess(ctx context.Context, access *models.RemoteAccess
 	access.Connection = &conn
 	var err error
 
+	// 与批量刷新共享连接级数据库租约与 unknown_isolated 隔离保护；
+	// 若外层 RefreshWorker 已在派发事务中预占租约则直接复用，由外层写回事务原子释放。
+	if heldLease, hasHeld := ConnectionSyncLeaseFromContext(ctx); !hasHeld || heldLease.ConnectionID != conn.ID {
+		if r.DB != nil && r.DB.Migrator().HasTable(&models.RemoteConnectionSyncLease{}) {
+			lease, leaseErr := AcquireConnectionSyncLease(
+				ctx,
+				r.DB,
+				conn.ID,
+				"single-sync",
+				nil,
+				"",
+				DefaultConnectionSyncLeaseTTL,
+				time.Now().UTC(),
+			)
+			if leaseErr != nil {
+				if errors.Is(leaseErr, ErrConnectionUnknownIsolated) {
+					return Result{ConnectionID: conn.ID, Status: "degraded", Message: ErrConnectionUnknownIsolated.Error()}, ErrConnectionUnknownIsolated
+				}
+				if errors.Is(leaseErr, ErrConnectionSyncBusy) {
+					return Result{ConnectionID: conn.ID, Status: "degraded", Message: ErrConnectionSyncBusy.Error()}, ErrConnectionSyncBusy
+				}
+				LogRemoteError("sync_lease", conn.ID, leaseErr)
+				return Result{ConnectionID: conn.ID, Status: "degraded", Message: PublicErrorMessage(leaseErr)}, errors.New("remote provider request failed")
+			}
+			defer func() {
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				_ = ReleaseConnectionSyncLease(cleanupCtx, r.DB, lease.ConnectionID, lease.Holder, lease.AttemptToken, lease.Fence)
+			}()
+		}
+	}
+
 	// 与密文无关的前置校验（provider_kind/scope）不涉及并发轮换,维持在加锁之前执行。
 	if conn.ProviderKind == "microsoft_imap" {
 		if conn.SecretKind != "oauth_refresh" {

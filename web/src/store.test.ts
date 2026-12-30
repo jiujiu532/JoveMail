@@ -302,7 +302,8 @@ describe('page hash routing for mailbox modules', () => {
       expect(useAppStore.getState().lastAdminPage).toBe('users');
       expect(useAppStore.getState().lastAdminPath).toBe('/admin/users');
 
-      // T04: navigatePath 支持直接跳向规范路径（含 sole-entry /admin/billing/transactions），并在路由确认后同步记忆路径
+      // T04/T15: navigatePath 支持直接跳向无独立旧 Page ID 的规范路径（如 /admin/billing/transactions 与 /admin/tasks），
+      // 路由确认后仅更新 lastAdminPath，保留既有 lastAdminPage 避免投影页污染
       expect(useAppStore.getState().navigatePath('/admin/billing/transactions')).toBe(true);
       expect(memoryHistory.location.pathname).toBe('/admin/billing/transactions');
       expect(useAppStore.getState().lastAdminPath).toBe('/admin/users');
@@ -311,13 +312,24 @@ describe('page hash routing for mailbox modules', () => {
         updateLastPage: true,
       });
       expect(useAppStore.getState().lastAdminPath).toBe('/admin/billing/transactions');
+      expect(useAppStore.getState().lastAdminPage).toBe('users');
+
+      expect(useAppStore.getState().navigatePath('/admin/tasks')).toBe(true);
+      expect(memoryHistory.location.pathname).toBe('/admin/tasks');
+      syncProjectedPageFromRoute('admin-overview', {
+        routePath: '/admin/tasks',
+        updateLastPage: true,
+      });
+      expect(useAppStore.getState().lastAdminPath).toBe('/admin/tasks');
+      expect(useAppStore.getState().lastAdminPage).toBe('users');
 
       // resetAccountScopedState 重置双视角路径与页面记忆
       useAppStore.getState().resetAccountScopedState();
       expect(useAppStore.getState().lastWorkspacePath).toBe('/app/dashboard');
       expect(useAppStore.getState().lastAdminPath).toBe('/admin/overview');
 
-      // R2-H1: 真实路由器激活时，navigatePath 跳转工作台对象子页/未交付页也不抢写 lastWorkspacePath/lastWorkspacePage
+      // R2-H1/T15: 真实路由器激活时，navigatePath 跳转对象子页或 /app/tasks 均不抢写；
+      // 路由层确认 /app/tasks 后仅更新 lastWorkspacePath 而不污染 lastWorkspacePage
       syncProjectedPageFromRoute('billing', { routePath: '/app/billing', updateLastPage: true });
       expect(useAppStore.getState().lastWorkspacePath).toBe('/app/billing');
       expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
@@ -330,12 +342,15 @@ describe('page hash routing for mailbox modules', () => {
       expect(useAppStore.getState().navigatePath('/app/tasks')).toBe(true);
       expect(useAppStore.getState().lastWorkspacePath).toBe('/app/billing');
       expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
+      syncProjectedPageFromRoute('dashboard', { routePath: '/app/tasks', updateLastPage: true });
+      expect(useAppStore.getState().lastWorkspacePath).toBe('/app/tasks');
+      expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
     } finally {
       registerAppRouterBridge(null);
     }
   });
 
-  it('R2-H1/H2: protects workspace and admin path memory from sub-pages/undelivered routes without router and unifies remembered target resolution', async () => {
+  it('R2-H1/H2 & T15: remembers delivered /app/tasks and /admin/tasks while blocking object sub-pages from polluting path memory', async () => {
     const {
       useAppStore,
       resolveRememberedWorkspaceTarget,
@@ -346,37 +361,56 @@ describe('page hash routing for mailbox modules', () => {
     expect(useAppStore.getState().lastWorkspacePath).toBe('/app/billing');
     expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
 
-    // 访问对象子页与未交付页均不污染工作台主路径记忆
+    // 访问对象子页不污染工作台主路径记忆
     useAppStore.getState().navigatePath('/app/batch-review/42');
     useAppStore.getState().navigatePath('/app/batch-review/new');
-    useAppStore.getState().navigatePath('/app/tasks');
     expect(useAppStore.getState().lastWorkspacePath).toBe('/app/billing');
     expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
 
-    // 管理端访问 D03/D04 对象子页不污染管理主路径记忆
+    // T15：已交付主页面 /app/tasks 可被精确记忆为 lastWorkspacePath，且不污染 lastWorkspacePage
+    useAppStore.getState().navigatePath('/app/tasks');
+    expect(useAppStore.getState().lastWorkspacePath).toBe('/app/tasks');
+    expect(useAppStore.getState().lastWorkspacePage).toBe('billing');
+    useAppStore.getState().navigatePath('/app/batch-review/42');
+    expect(useAppStore.getState().lastWorkspacePath).toBe('/app/tasks');
+
+    // 管理端访问 D03/D04 对象子页不污染管理主路径记忆；访问 /admin/tasks 记忆 lastAdminPath 且不污染 lastAdminPage
     useAppStore.getState().navigatePath('/admin/dns-providers');
     expect(useAppStore.getState().lastAdminPath).toBe('/admin/dns-providers');
+    expect(useAppStore.getState().lastAdminPage).toBe('dns-providers');
     useAppStore.getState().navigatePath('/admin/dns-providers/9');
     useAppStore.getState().navigatePath('/admin/dns-providers/9/zones/z1/records');
     expect(useAppStore.getState().lastAdminPath).toBe('/admin/dns-providers');
 
-    // 切回工作台精准落回 /app/billing
+    useAppStore.getState().navigatePath('/admin/tasks');
+    expect(useAppStore.getState().lastAdminPath).toBe('/admin/tasks');
+    expect(useAppStore.getState().lastAdminPage).toBe('dns-providers');
+
+    // 双视角切换精准回到 /app/tasks 与 /admin/tasks
     useAppStore.getState().switchConsoleMode('workspace');
-    expect(window.location.pathname).toBe('/app/billing');
+    expect(window.location.pathname).toBe('/app/tasks');
+    useAppStore.getState().switchConsoleMode('admin');
+    expect(window.location.pathname).toBe('/admin/tasks');
 
     // resolveRemembered* 优先路径并兼容旧 Page 写入
     expect(
       resolveRememberedWorkspaceTarget({
-        lastWorkspacePath: '/app/redeem',
-        lastWorkspacePage: 'dashboard',
+        lastWorkspacePath: '/app/tasks',
+        lastWorkspacePage: 'billing',
       })
-    ).toBe('/app/redeem');
+    ).toBe('/app/tasks');
     expect(
       resolveRememberedWorkspaceTarget({
         lastWorkspacePath: '/app/dashboard',
         lastWorkspacePage: 'billing',
       })
     ).toBe('/app/billing');
+    expect(
+      resolveRememberedAdminTarget({
+        lastAdminPath: '/admin/tasks',
+        lastAdminPage: 'dns-providers',
+      })
+    ).toBe('/admin/tasks');
     expect(
       resolveRememberedAdminTarget({
         lastAdminPath: '/admin/billing/transactions',

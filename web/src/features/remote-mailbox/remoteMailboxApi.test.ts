@@ -12,12 +12,17 @@ import {
 import { partialImportCount } from './syncOutcome';
 import {
   IDEMPOTENCY_CONFLICT_CODE,
+  PREVIEW_EXPIRED_CODE,
+  TARGET_SCOPE_CHANGED_CODE,
   createRemoteRefreshJob,
   createRemoteRefreshJobWithReceipt,
   deleteAdminRemoteInventoryMessage,
   exportSelectedRemoteConnections,
   getRemoteRefreshJob,
   isRefreshIdempotencyConflictError,
+  isRefreshPreviewExpiredError,
+  isRefreshPreviewStaleError,
+  isRefreshTargetScopeChangedError,
   listAdminRemoteInventory,
   listRemoteRefreshJobs,
   listRemoteRefreshLogs,
@@ -217,17 +222,30 @@ describe('remote refresh wrappers send family', () => {
     expect(events).toEqual(['job:gmail', 'done:gmail']);
   });
 
-  it('calls POST /api/app/external-accounts/refresh-preview with scope filters', async () => {
+  it('calls POST /api/app/external-accounts/refresh-preview with scope filters and preserves preview_token + target_hash', async () => {
     const previewPayload = {
       scope_mode: 'matching' as const,
       total_matched: 150,
       eligible_count: 148,
       rejected_count: 2,
-      cross_page_execution_supported: false,
+      cross_page_execution_supported: true,
       max_batch_size: 50,
+      preview_token: 'tok-preview-150',
       groups: [
-        { family: 'outlook' as const, eligible_count: 100, connection_ids: [1, 2], exceeds_single_batch: true },
-        { family: 'gmail' as const, eligible_count: 48, connection_ids: [3], exceeds_single_batch: false }
+        {
+          family: 'outlook' as const,
+          eligible_count: 100,
+          connection_ids: [1, 2],
+          exceeds_single_batch: true,
+          target_hash: 'hash-out-100'
+        },
+        {
+          family: 'gmail' as const,
+          eligible_count: 48,
+          connection_ids: [3],
+          exceeds_single_batch: false,
+          target_hash: 'hash-gm-48'
+        }
       ]
     };
     const fetchMock = vi.fn<Window['fetch']>().mockResolvedValueOnce(
@@ -253,6 +271,92 @@ describe('remote refresh wrappers send family', () => {
       created_from: '2026-12-01T00:00:00Z',
       created_before: '2026-12-29T00:00:00Z'
     });
+  });
+
+  it('sends preview_token without connection_ids and identifies 409 PREVIEW_EXPIRED / TARGET_SCOPE_CHANGED', async () => {
+    const fetchMock = vi
+      .fn<Window['fetch']>()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            success: true,
+            data: {
+              id: 91,
+              family: 'outlook',
+              request_id: 'intent-tok-1',
+              status: 'queued',
+              total: 100,
+              succeeded: 0,
+              failed: 0,
+              skipped: 0,
+              unknown: 0,
+              has_persisted_items: true,
+              revision: 1,
+              concurrency: 20
+            }
+          },
+          { status: 201 }
+        )
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            success: false,
+            error: 'refresh target scope changed',
+            code: TARGET_SCOPE_CHANGED_CODE
+          },
+          { status: 409 }
+        )
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            success: false,
+            error: 'refresh preview expired',
+            code: PREVIEW_EXPIRED_CODE
+          },
+          { status: 409 }
+        )
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const receipt = await createRemoteRefreshJobWithReceipt({
+      family: 'outlook',
+      preview_token: 'tok-preview-150',
+      // 即使调用者误传入 connection_ids，也必须被严格剥离以遵守后端互斥契约。
+      connection_ids: [1, 2],
+      request_id: 'intent-tok-1'
+    });
+    expect(receipt.job.id).toBe(91);
+    expect(receipt.job.status).toBe('queued');
+    const sentBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(sentBody).toEqual({
+      family: 'outlook',
+      only_failed: false,
+      preview_token: 'tok-preview-150',
+      request_id: 'intent-tok-1'
+    });
+    expect(sentBody).not.toHaveProperty('connection_ids');
+
+    await expect(
+      createRemoteRefreshJobWithReceipt({
+        family: 'outlook',
+        preview_token: 'tok-preview-changed',
+        request_id: 'intent-tok-2'
+      })
+    ).rejects.toSatisfy(
+      (err: unknown) => isRefreshTargetScopeChangedError(err) && isRefreshPreviewStaleError(err)
+    );
+
+    await expect(
+      createRemoteRefreshJobWithReceipt({
+        family: 'outlook',
+        preview_token: 'tok-preview-expired',
+        request_id: 'intent-tok-3'
+      })
+    ).rejects.toSatisfy(
+      (err: unknown) => isRefreshPreviewExpiredError(err) && isRefreshPreviewStaleError(err)
+    );
   });
 
   it('forwards request_id on createRemoteRefreshJobWithReceipt, unwraps { job, idempotent }, and identifies 409 IDEMPOTENCY_CONFLICT', async () => {

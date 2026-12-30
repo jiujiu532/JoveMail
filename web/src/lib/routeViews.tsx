@@ -27,6 +27,12 @@ export const LazyBlogArticlePage = lazy(() => import('../pages/BlogArticlePage')
 export const LazyPublicStatsPage = lazy(() => import('../pages/PublicStatsPage').then((m) => ({ default: m.PublicStatsPage })));
 
 export const LazyDashboard = lazy(() => import('../pages/Dashboard').then((m) => ({ default: m.Dashboard })));
+export const LazyWorkspaceTasksPage = lazy(() =>
+  import('../pages/WorkspaceTasksPage').then((m) => ({ default: m.WorkspaceTasksPage }))
+);
+export const LazyAdminTasksPage = lazy(() =>
+  import('../features/admin/pages/AdminTasksPage').then((m) => ({ default: m.AdminTasksPage }))
+);
 export const LazyInboxPage = lazy(() => import('../pages/InboxPage').then((m) => ({ default: m.InboxPage })));
 export const LazyBatchReviewPage = lazy(() => import('../pages/BatchReviewPage').then((m) => ({ default: m.BatchReviewPage })));
 export const LazyBatchReviewDraftForm = lazy(() =>

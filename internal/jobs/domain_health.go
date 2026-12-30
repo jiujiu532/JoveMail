@@ -38,13 +38,25 @@ var (
 )
 
 type DomainHealthJob struct {
-	DB        *gorm.DB
-	Checker   domain.DNSChecker
-	Hub       *events.Hub
-	MailStore domainpool.BlobStore
+	DB            *gorm.DB
+	Checker       domain.DNSChecker
+	Hub           *events.Hub
+	MailStore     domainpool.BlobStore
+	OnRunProgress func(run models.DomainCheckRun)
 
 	// 手动和定时入口共用此实例。只串行化任务登记和下次调度时间更新。
 	runMu sync.Mutex
+}
+
+func (j *DomainHealthJob) emitRunProgress(runID uint) {
+	if j == nil || j.OnRunProgress == nil || j.DB == nil || runID == 0 {
+		return
+	}
+	var run models.DomainCheckRun
+	if err := j.DB.Where("id = ?", runID).First(&run).Error; err != nil {
+		return
+	}
+	j.OnRunProgress(run)
 }
 
 type domainCheckOutcome struct {
@@ -200,32 +212,51 @@ func domainCheckOptions(settings models.DomainCheckSettings) domain.CheckOptions
 
 func (j *DomainHealthJob) RunDue(ctx context.Context) error {
 	j.runMu.Lock()
-	defer j.runMu.Unlock()
 	settings, err := EnsureDomainCheckSettings(j.DB)
 	if err != nil {
+		j.runMu.Unlock()
 		return err
 	}
 	if !settings.Enabled {
+		j.runMu.Unlock()
 		return nil
 	}
 	if settings.LastRunAt != nil && settings.NextRunAt != nil && settings.NextRunAt.After(time.Now()) {
+		j.runMu.Unlock()
 		return nil
 	}
-	_, err = j.startRunLocked(ctx, DomainCheckTriggerSchedule, settings)
-	return err
+	run, err := j.createRunLocked(DomainCheckTriggerSchedule)
+	j.runMu.Unlock()
+	if err != nil {
+		return err
+	}
+	if j.OnRunProgress != nil {
+		j.OnRunProgress(run)
+	}
+	go j.executeRun(context.WithoutCancel(ctx), run.ID, settings)
+	return nil
 }
 
 func (j *DomainHealthJob) StartRun(ctx context.Context, trigger string) (models.DomainCheckRun, error) {
 	j.runMu.Lock()
-	defer j.runMu.Unlock()
 	settings, err := EnsureDomainCheckSettings(j.DB)
 	if err != nil {
+		j.runMu.Unlock()
 		return models.DomainCheckRun{}, err
 	}
-	return j.startRunLocked(ctx, trigger, settings)
+	run, err := j.createRunLocked(trigger)
+	j.runMu.Unlock()
+	if err != nil {
+		return run, err
+	}
+	if j.OnRunProgress != nil {
+		j.OnRunProgress(run)
+	}
+	go j.executeRun(context.WithoutCancel(ctx), run.ID, settings)
+	return run, nil
 }
 
-func (j *DomainHealthJob) startRunLocked(ctx context.Context, trigger string, settings models.DomainCheckSettings) (models.DomainCheckRun, error) {
+func (j *DomainHealthJob) createRunLocked(trigger string) (models.DomainCheckRun, error) {
 	var existing models.DomainCheckRun
 	err := j.DB.Where("status = ?", DomainCheckStatusRunning).Order("started_at desc").First(&existing).Error
 	if err == nil {
@@ -239,11 +270,11 @@ func (j *DomainHealthJob) startRunLocked(ctx context.Context, trigger string, se
 		Trigger:   trigger,
 		Status:    DomainCheckStatusRunning,
 		StartedAt: time.Now(),
+		Revision:  1,
 	}
 	if err := j.DB.Create(&run).Error; err != nil {
 		return run, err
 	}
-	go j.executeRun(context.WithoutCancel(ctx), run.ID, settings)
 	return run, nil
 }
 
@@ -268,10 +299,14 @@ func (j *DomainHealthJob) executeRun(ctx context.Context, runID uint, settings m
 		j.finishRun(runID, DomainCheckStatusFailed, err.Error())
 		return
 	}
-	if err := j.DB.Model(&models.DomainCheckRun{}).Where("id = ?", runID).Update("total", total).Error; err != nil {
+	if err := j.DB.Model(&models.DomainCheckRun{}).Where("id = ?", runID).Updates(map[string]any{
+		"total":    total,
+		"revision": gorm.Expr("revision + 1"),
+	}).Error; err != nil {
 		j.finishRun(runID, DomainCheckStatusFailed, err.Error())
 		return
 	}
+	j.emitRunProgress(runID)
 
 	options := domainCheckOptions(settings)
 	saveFailed := false
@@ -307,9 +342,14 @@ func (j *DomainHealthJob) executeRun(ctx context.Context, runID uint, settings m
 				}
 			}
 			if err := j.DB.Model(&models.DomainCheckRun{}).Where("id = ?", runID).Updates(map[string]interface{}{
-				"checked": checked, "passed": passed, "failed": failed,
+				"checked":  checked,
+				"passed":   passed,
+				"failed":   failed,
+				"revision": gorm.Expr("revision + 1"),
 			}).Error; err != nil {
 				saveFailed = true
+			} else {
+				j.emitRunProgress(runID)
 			}
 		}
 
@@ -408,11 +448,11 @@ func (j *DomainHealthJob) checkOne(ctx context.Context, d models.Domain, runID u
 
 func (j *DomainHealthJob) finishRun(runID uint, status string, message string) {
 	j.runMu.Lock()
-	defer j.runMu.Unlock()
 	now := time.Now()
 	updates := map[string]interface{}{
 		"status":      status,
 		"finished_at": &now,
+		"revision":    gorm.Expr("revision + 1"),
 	}
 	if message != "" {
 		updates["error_message"] = message
@@ -421,7 +461,9 @@ func (j *DomainHealthJob) finishRun(runID uint, status string, message string) {
 
 	settings, err := EnsureDomainCheckSettings(j.DB)
 	if err != nil {
+		j.runMu.Unlock()
 		slog.Warn("failed to load domain check settings after run", "error", err)
+		j.emitRunProgress(runID)
 		return
 	}
 	next := now.Add(time.Duration(settings.IntervalMinutes) * time.Minute)
@@ -429,6 +471,8 @@ func (j *DomainHealthJob) finishRun(runID uint, status string, message string) {
 		"last_run_at": &now,
 		"next_run_at": &next,
 	}).Error
+	j.runMu.Unlock()
+	j.emitRunProgress(runID)
 }
 
 func normalizeDomainCheckSettings(settings models.DomainCheckSettings) models.DomainCheckSettings {

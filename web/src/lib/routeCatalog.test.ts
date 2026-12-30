@@ -58,9 +58,12 @@ describe('routeCatalog T04 & T10 helpers', () => {
       true
     );
 
-    // 仅 exports 不产生任何后台入口
+    // 仅 exports 不产生任何后台入口，且 /admin/tasks 交付后仍不抢占任何管理员的默认首屏落点
     expect(firstPermittedAdminPath(makeUser({ admin_permissions: ['exports'] }))).toBeNull();
     expect(hasAnyAdminAccess(makeUser({ admin_permissions: ['exports'] }))).toBe(false);
+    expect(canAccessAdminPath(makeUser({ admin_permissions: ['exports'] }), '/admin/tasks')).toBe(false);
+    expect(canAccessAdminPath(makeUser({ admin_permissions: ['orders'] }), '/admin/tasks')).toBe(true);
+    expect(firstPermittedAdminPath(makeUser({ admin_permissions: ['audit'] }))).toBe('/admin/audit');
   });
 
   it('detects supply-only inventory denial and enforces strict 6-page commerce path access rules', () => {
@@ -106,17 +109,17 @@ describe('routeCatalog T04 & T10 helpers', () => {
     ]);
   });
 
-  it('resolves workspace landing paths for delivered main pages and rejects sub-pages, undelivered pages, and closed planes', () => {
+  it('resolves workspace landing paths for all 18 delivered main pages and rejects sub-pages and closed planes', () => {
     expect(isDeliveredWorkspaceMainPath('/app/billing')).toBe(true);
     expect(isDeliveredWorkspaceMainPath('/app/donations')).toBe(true);
     expect(isDeliveredWorkspaceMainPath('/app/account')).toBe(true);
-    expect(isDeliveredWorkspaceMainPath('/app/tasks')).toBe(false);
+    expect(isDeliveredWorkspaceMainPath('/app/tasks')).toBe(true);
     expect(isDeliveredWorkspaceMainPath('/app/batch-review/new')).toBe(false);
     expect(isDeliveredWorkspaceMainPath('/app/batch-review/42')).toBe(false);
 
     expect(resolveWorkspaceLandingPath('/app/billing')).toBe('/app/billing');
     expect(resolveWorkspaceLandingPath('redeem')).toBe('/app/redeem');
-    expect(resolveWorkspaceLandingPath('/app/tasks')).toBe('/app/dashboard');
+    expect(resolveWorkspaceLandingPath('/app/tasks')).toBe('/app/tasks');
     expect(resolveWorkspaceLandingPath('/app/batch-review/42')).toBe('/app/dashboard');
     expect(resolveWorkspaceLandingPath('/app/inbox', { domainEnabled: false })).toBe('/app/dashboard');
     expect(

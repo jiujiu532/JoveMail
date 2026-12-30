@@ -31,6 +31,7 @@ import (
 	"jovemail/internal/models"
 	"jovemail/internal/quota"
 	"jovemail/internal/ratelimit"
+	"jovemail/internal/remotesync"
 	"jovemail/internal/secret"
 	smtpserver "jovemail/internal/smtp"
 	"jovemail/internal/spool"
@@ -114,6 +115,23 @@ func Run(ctx context.Context) error {
 		return fmt.Errorf("mail storage init failed: %w", storeErr)
 	}
 	healthJob := jobs.NewDomainHealthJobWithStore(database, checker, hub, store)
+	healthJob.OnRunProgress = func(run models.DomainCheckRun) {
+		if hub == nil || run.ID == 0 {
+			return
+		}
+		rev := run.Revision
+		if rev < 1 {
+			rev = 1
+		}
+		hub.PublishTask([]string{"admin:perm:domains", "admin:all"}, events.TaskEvent{
+			Side:         "admin",
+			RequiredPerm: models.AdminDomains,
+			TaskRef:      fmt.Sprintf("admin_domain_check_%d", run.ID),
+			Kind:         "domain_check",
+			Revision:     rev,
+			Status:       mapServerDomainCheckStatus(run),
+		})
+	}
 
 	var secrets *secret.Cipher
 	if strings.TrimSpace(cfg.SecretEncryptionKey) != "" {
@@ -190,6 +208,7 @@ func Run(ctx context.Context) error {
 		MailStore:        store,
 	})
 	auditLogger := httpapi.NewAuditLogger(database)
+	refreshLocks := remotesync.NewRefreshCoordinator()
 
 	handler := &httpapi.Handler{
 		Config:              cfg,
@@ -205,6 +224,7 @@ func Run(ctx context.Context) error {
 		MailStore:           store,
 		BillingOpener:       billingOpener,
 		ExportTokens:        auth.NewExportTokenStore(),
+		RemoteRefreshLocks:  refreshLocks,
 		OnCalendarConfirmed: startCalendarServices,
 	}
 	if initialCal != nil {
@@ -214,6 +234,50 @@ func Run(ctx context.Context) error {
 	if secrets != nil {
 		handler.Secrets = secrets
 	}
+	refreshWorker := jobs.NewRefreshWorker(jobs.RefreshWorkerConfig{
+		DB: database,
+		OnProgress: func(job models.RemoteRefreshJob, _ *models.RemoteRefreshLog) {
+			if hub == nil || job.OwnerID == 0 {
+				return
+			}
+			rev := job.Revision
+			if rev < 1 {
+				rev = 1
+			}
+			hub.PublishTask([]string{fmt.Sprintf("app:user:%d", job.OwnerID)}, events.TaskEvent{
+				Side:     "app",
+				OwnerID:  job.OwnerID,
+				TaskRef:  fmt.Sprintf("app_remote_refresh_%d", job.ID),
+				Kind:     "remote_refresh",
+				Revision: rev,
+				Status:   mapServerRemoteRefreshStatus(job),
+			})
+		},
+		RunnerFactory: func() *remotesync.Runner {
+			runner := &remotesync.Runner{
+				DB:           database,
+				RefreshLocks: refreshLocks,
+				StorageGate:  quota.CheckStorageWrite,
+			}
+			if handler.Secrets != nil {
+				if ciph, ok := handler.Secrets.(*secret.Cipher); ok && ciph != nil {
+					runner.Secrets = ciph
+				}
+			}
+			if runner.Secrets == nil && secrets != nil {
+				runner.Secrets = secrets
+			}
+			if runner.Secrets == nil && strings.TrimSpace(cfg.SecretEncryptionKey) != "" {
+				if ciph, err := secret.New(strings.TrimSpace(cfg.SecretEncryptionKey)); err == nil {
+					ciph.SetRejectLegacyPlaintext(!cfg.DevMode)
+					runner.Secrets = ciph
+				}
+			}
+			return runner
+		},
+	})
+	handler.RefreshNotify = refreshWorker.Notify
+	refreshWorker.Start(runCtx)
 	server := &http.Server{
 		BaseContext: func(net.Listener) context.Context {
 			return httpapi.WithSMTPReadiness(context.Background(), smtpReady.Load)
@@ -246,11 +310,14 @@ func Run(ctx context.Context) error {
 	case <-runCtx.Done():
 	}
 
+	// 关停前先取消后台领取上下文，再并行停接 SMTP/HTTP 并排空在途持久化刷新作业。
+	stop()
+
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	var shutdowns sync.WaitGroup
-	shutdowns.Add(2)
+	shutdowns.Add(3)
 	go func() {
 		defer shutdowns.Done()
 		if err := smtpServer.Shutdown(shutdownCtx); err != nil {
@@ -261,6 +328,12 @@ func Run(ctx context.Context) error {
 		defer shutdowns.Done()
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			slog.Warn("http shutdown failed", "error", err)
+		}
+	}()
+	go func() {
+		defer shutdowns.Done()
+		if err := refreshWorker.Drain(shutdownCtx); err != nil {
+			slog.Warn("refresh worker drain failed", "error", err)
 		}
 	}()
 	shutdowns.Wait()
@@ -275,4 +348,48 @@ func Run(ctx context.Context) error {
 		slog.Warn("audit logger shutdown failed", "error", err)
 	}
 	return serveErr
+}
+
+// mapServerRemoteRefreshStatus 与任务中心投影 mapRemoteRefreshStatus 保持一致，避免终态推送漏报 partial。
+func mapServerRemoteRefreshStatus(job models.RemoteRefreshJob) string {
+	switch strings.ToLower(strings.TrimSpace(job.Status)) {
+	case "pending", "queued":
+		return "queued"
+	case "waiting_worker":
+		return "waiting_worker"
+	case "running":
+		return "running"
+	case "stopped":
+		return "stopped"
+	case "failed":
+		return "failed"
+	case "completed":
+		if job.Failed > 0 || job.Unknown > 0 {
+			return "partial"
+		}
+		return "completed"
+	default:
+		return "failed"
+	}
+}
+
+// mapServerDomainCheckStatus 与任务中心投影 mapDomainCheckStatus 保持一致，用于管理任务流事件状态。
+func mapServerDomainCheckStatus(run models.DomainCheckRun) string {
+	switch strings.ToLower(strings.TrimSpace(run.Status)) {
+	case "pending", "queued":
+		return "queued"
+	case jobs.DomainCheckStatusRunning:
+		return "running"
+	case jobs.DomainCheckStatusSuccess, "completed":
+		if run.Failed > 0 {
+			return "partial"
+		}
+		return "completed"
+	case jobs.DomainCheckStatusCanceled, "stopped":
+		return "stopped"
+	case jobs.DomainCheckStatusFailed:
+		return "failed"
+	default:
+		return "failed"
+	}
 }

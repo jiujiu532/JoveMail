@@ -171,7 +171,7 @@ function adminRuleOf(path: string): AdminRouteAccessRule {
 export const WORKSPACE_NAV_CATALOG: readonly WorkspaceNavEntry[] = [
   // 1. 工作台 (2)
   { code: 'W01', path: '/app/dashboard', page: 'dashboard', group: 'overview', icon: LayoutDashboard, delivered: true },
-  { code: 'W02', path: '/app/tasks', page: null, group: 'overview', icon: ClipboardList, delivered: false },
+  { code: 'W02', path: '/app/tasks', page: null, group: 'overview', icon: ClipboardList, delivered: true },
 
   // 2. 收件工作区 (3)
   { code: 'W03', path: '/app/inbox', page: 'inbox', group: 'mailWorkspaces', icon: Inbox, delivered: true, gate: 'domainEnabled' },
@@ -228,7 +228,7 @@ export const ADMIN_NAV_CATALOG: readonly AdminNavEntry[] = [
       path: '/admin/tasks',
       page: null,
       icon: ClipboardList,
-      delivered: false,
+      delivered: true,
       hubId: null,
       accessRule: adminRuleOf('/admin/tasks'),
     },

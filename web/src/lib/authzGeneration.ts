@@ -305,6 +305,13 @@ function wasRequirementRevokedSince(
   if (state.allRevokedAtGen > startedGen) return true;
   const directGen = state.revokedAtGen.get(requirementRevocationKey(requirement)) ?? 0;
   if (directGen > startedGen) return true;
+  if (requirement.kind === 'business-union') {
+    for (const [key, gen] of state.revokedAtGen.entries()) {
+      if ((key === 'root' || key.startsWith('permission:')) && gen > startedGen) {
+        return true;
+      }
+    }
+  }
   if (requirement.kind === 'permission' && (state.revokedAtGen.get('root') ?? 0) > startedGen) {
     // 若管理员失去 Root 但仍显式拥有该具体权限，不误杀该权限正在进行的查询
     return !state.snapshot?.permissions.includes(requirement.permission);
@@ -438,9 +445,15 @@ export function attachAuthzQueryGuard(
         const startedBeforeCurrent = startedGen !== undefined && startedGen < state.generation;
         const unauthorizedNow =
           state.initialized && !canSnapshotAccessAdminQuery(state.snapshot, event.query.queryKey);
+        const requirement = getAdminQueryAccessRequirement(event.query.queryKey);
+        const revokedDuringFlight =
+          startedGen !== undefined &&
+          requirement !== null &&
+          wasRequirementRevokedSince(state, requirement, startedGen);
 
         if (
           unauthorizedNow ||
+          revokedDuringFlight ||
           (startedBeforeCurrent &&
             (state.pendingRevalidation ||
               (state.initialized &&
@@ -609,14 +622,24 @@ export function syncAuthzUser(
     state.revokedAtGen.set(`permission:${perm}`, state.generation);
   }
   if (hasPermissionRevocation) {
+    // 聚合型管理任务（business-union，如 admin-tasks）随任意管理权限撤销同步失效，避免离页后旧巡检缓存滞留
+    state.revokedAtGen.set('business-union', state.generation);
     clearPendingGetRequests();
   }
 
-  // 精确取消并清除新快照不再允许访问的管理查询；仍有权的模块与个人工作台缓存完整保留
+  // 精确取消并清除新快照不再允许访问的管理查询（以及发生任意撤权时的 business-union 聚合任务缓存）；
+  // 仍有权的单一业务模块与个人工作台缓存完整保留
   const { evictedRoots, preservedAdminRoots } = cancelAndRemoveQueries(
     queryClient,
-    (query) =>
-      isAdminQueryKey(query.queryKey) && !canSnapshotAccessAdminQuery(nextUser, query.queryKey)
+    (query) => {
+      if (!isAdminQueryKey(query.queryKey)) return false;
+      if (!canSnapshotAccessAdminQuery(nextUser, query.queryKey)) return true;
+      if (hasPermissionRevocation) {
+        const requirement = getAdminQueryAccessRequirement(query.queryKey);
+        if (requirement?.kind === 'business-union') return true;
+      }
+      return false;
+    }
   );
 
   // 若反馈或域名告警相关权限被撤，同步清理仪表盘告警缓存并刷新通知计数，避免残留失权告警

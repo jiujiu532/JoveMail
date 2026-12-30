@@ -251,6 +251,8 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.ExtractorRule{},
 		&models.ExtractionResult{},
 		&models.RemoteRefreshJob{},
+		&models.RemoteRefreshJobItem{},
+		&models.RemoteConnectionSyncLease{},
 		&models.RemoteRefreshLog{},
 		&models.RemoteImportJob{},
 		&models.RemoteImportLog{},
@@ -317,6 +319,9 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := EnsureRemoteRefreshIdempotencySchema(db); err != nil {
 		return err
 	}
+	if err := EnsureTaskCenterAndRefreshRecoverySchema(db); err != nil {
+		return err
+	}
 	if err := EnsureDNSChangeSetContextSchema(db); err != nil {
 		return err
 	}
@@ -367,6 +372,48 @@ func EnsureRemoteRefreshIdempotencySchema(db *gorm.DB) error {
 	}
 	if err := session.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_refresh_jobs_owner_family_request_id ON remote_refresh_jobs (owner_id, family, request_id) WHERE request_id <> ''`).Error; err != nil {
 		return fmt.Errorf("ensure remote_refresh_jobs idempotency index: %w", err)
+	}
+	return nil
+}
+
+// EnsureTaskCenterAndRefreshRecoverySchema 在 AutoMigrate 之后幂等确保 T15 任务中心与持久刷新恢复索引存在，
+// 兼容 SQLite 与 PostgreSQL 双库、全新空库、存量升级库与双次 AutoMigrate。
+func EnsureTaskCenterAndRefreshRecoverySchema(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	session := db.Session(&gorm.Session{NewDB: true})
+	if session.Migrator().HasTable(&models.RemoteRefreshJobItem{}) {
+		for _, stmt := range []string{
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_refresh_job_items_job_conn ON remote_refresh_job_items (job_id, connection_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_remote_refresh_job_items_job_state_ordinal ON remote_refresh_job_items (job_id, state, ordinal)`,
+			`CREATE INDEX IF NOT EXISTS idx_remote_refresh_job_items_conn_state ON remote_refresh_job_items (connection_id, state)`,
+		} {
+			if err := session.Exec(stmt).Error; err != nil {
+				return fmt.Errorf("ensure remote_refresh_job_items index: %w", err)
+			}
+		}
+	}
+	if session.Migrator().HasTable(&models.RemoteRefreshJob{}) {
+		for _, stmt := range []string{
+			`CREATE INDEX IF NOT EXISTS idx_remote_refresh_jobs_owner_created_id ON remote_refresh_jobs (owner_id, created_at DESC, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_remote_refresh_jobs_claim ON remote_refresh_jobs (status, stop_requested, available_at, id)`,
+			`CREATE INDEX IF NOT EXISTS idx_remote_refresh_jobs_lease ON remote_refresh_jobs (status, lease_expires_at)`,
+		} {
+			if err := session.Exec(stmt).Error; err != nil {
+				return fmt.Errorf("ensure remote_refresh_jobs task index: %w", err)
+			}
+		}
+	}
+	if session.Migrator().HasTable(&models.RemoteImportJob{}) {
+		if err := session.Exec(`CREATE INDEX IF NOT EXISTS idx_remote_import_jobs_owner_created_id ON remote_import_jobs (owner_id, created_at DESC, id DESC)`).Error; err != nil {
+			return fmt.Errorf("ensure remote_import_jobs task index: %w", err)
+		}
+	}
+	if session.Migrator().HasTable(&models.BatchTask{}) {
+		if err := session.Exec(`CREATE INDEX IF NOT EXISTS idx_batch_tasks_owner_created_id ON batch_tasks (owner_id, created_at DESC, id DESC)`).Error; err != nil {
+			return fmt.Errorf("ensure batch_tasks task index: %w", err)
+		}
 	}
 	return nil
 }

@@ -1,10 +1,20 @@
 import type { RemoteFamily, RemoteRefreshJob, RemoteRefreshJobStatus } from './types';
 import { REFRESH_JOB_ACTIVE_STATUSES, REFRESH_JOB_STOPPABLE_STATUSES } from './types';
 
-/** Backend stop endpoint only accepts jobs currently in `running`. */
-export function isRefreshJobStoppable(status: RemoteRefreshJobStatus | undefined | null): boolean {
-  if (!status) return false;
-  return REFRESH_JOB_STOPPABLE_STATUSES.has(status);
+/** 后端停止接口接受排队中（queued/pending）和运行中（running）任务；若已请求停止则不可重复提交。 */
+export function isRefreshJobStoppable(
+  statusOrJob:
+    | RemoteRefreshJobStatus
+    | Pick<RemoteRefreshJob, 'status' | 'stop_requested'>
+    | undefined
+    | null
+): boolean {
+  if (!statusOrJob) return false;
+  if (typeof statusOrJob === 'object') {
+    if (statusOrJob.stop_requested) return false;
+    return REFRESH_JOB_STOPPABLE_STATUSES.has(statusOrJob.status);
+  }
+  return REFRESH_JOB_STOPPABLE_STATUSES.has(statusOrJob);
 }
 
 export function isRefreshJobActive(status: RemoteRefreshJobStatus | undefined | null): boolean {
@@ -40,18 +50,45 @@ export function assertRefreshJobFamily(
   return job;
 }
 
-export function refreshJobProgress(job: Pick<RemoteRefreshJob, 'total' | 'succeeded' | 'failed'>): {
+export type RefreshJobProgress = {
   done: number;
   total: number;
   percent: number;
-} {
+  succeeded: number;
+  failed: number;
+  skipped: number;
+  unknown: number;
+};
+
+/** 汇总刷新任务互斥分项进度（成功 / 失败 / 跳过 / 在途未明），严禁将 unknown 混算到 failed。 */
+export function refreshJobProgress(
+  job: Pick<RemoteRefreshJob, 'total' | 'succeeded' | 'failed'> &
+    Partial<Pick<RemoteRefreshJob, 'skipped' | 'unknown'>>
+): RefreshJobProgress {
   const total = Math.max(0, Number(job.total) || 0);
-  const done = Math.max(0, (Number(job.succeeded) || 0) + (Number(job.failed) || 0));
-  if (total <= 0) return { done, total, percent: 0 };
-  return { done: Math.min(done, total), total, percent: Math.min(100, Math.round((done / total) * 100)) };
+  const succeeded = Math.max(0, Number(job.succeeded) || 0);
+  const failed = Math.max(0, Number(job.failed) || 0);
+  const skipped = Math.max(0, Number(job.skipped) || 0);
+  const unknown = Math.max(0, Number(job.unknown) || 0);
+  const rawDone = succeeded + failed + skipped + unknown;
+  if (total <= 0) {
+    return { done: rawDone, total: 0, percent: 0, succeeded, failed, skipped, unknown };
+  }
+  const done = Math.min(rawDone, total);
+  return {
+    done,
+    total,
+    percent: Math.min(100, Math.round((done / total) * 100)),
+    succeeded,
+    failed,
+    skipped,
+    unknown
+  };
 }
 
 export type RefreshJobStatusLabels = {
+  queued?: string;
+  waiting_worker?: string;
   pending: string;
   running: string;
   completed: string;
@@ -70,9 +107,16 @@ export type RefreshLogStatusLabels = {
 
 export function refreshJobStatusLabel(
   status: RemoteRefreshJobStatus | undefined | null,
-  labels: RefreshJobStatusLabels
+  labels: RefreshJobStatusLabels,
+  isZh?: boolean
 ): string {
   switch (status) {
+    case 'queued':
+      return labels.queued ?? labels.pending;
+    case 'waiting_worker':
+      if (labels.waiting_worker) return labels.waiting_worker;
+      if (isZh !== undefined) return isZh ? '等待执行节点' : 'Waiting for worker';
+      return /[\u4e00-\u9fff]/.test(labels.pending) ? '等待执行节点' : 'Waiting for worker';
     case 'pending':
       return labels.pending;
     case 'running':

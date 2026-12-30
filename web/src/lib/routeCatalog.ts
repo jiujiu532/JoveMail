@@ -285,6 +285,7 @@ const ADMIN_LANDING_ORDER: ReadonlyArray<{
 /** 已交付的个人工作台主页面路径集合（不含未交付过渡页与对象子页，供 /app 跳转器与视角记忆校验）。 */
 const DELIVERED_WORKSPACE_MAIN_PATHS = new Set<string>([
   '/app/dashboard',
+  '/app/tasks',
   '/app/inbox',
   '/app/advanced-mailboxes',
   '/app/batch-review',

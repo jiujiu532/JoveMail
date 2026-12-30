@@ -109,7 +109,15 @@ export type RemoteMessageSummary = MessageSummary;
 export type RemoteMessageDetail = MessageDetail;
 
 /** Bulk fleet refresh job (backend RemoteRefreshJob). */
-export type RemoteRefreshJobStatus = 'pending' | 'running' | 'completed' | 'stopped' | 'failed' | string;
+export type RemoteRefreshJobStatus =
+  | 'queued'
+  | 'waiting_worker'
+  | 'pending'
+  | 'running'
+  | 'completed'
+  | 'stopped'
+  | 'failed'
+  | string;
 
 export type RemoteRefreshJob = {
   id: number;
@@ -120,6 +128,11 @@ export type RemoteRefreshJob = {
   total: number;
   succeeded: number;
   failed: number;
+  skipped?: number;
+  unknown?: number;
+  has_persisted_items?: boolean;
+  revision?: number;
+  reason_code?: string;
   concurrency: number;
   stop_requested?: boolean;
   started_at?: string;
@@ -145,6 +158,7 @@ export type RemoteRefreshLog = {
 export type CreateRemoteRefreshJobInput = {
   family: RemoteFamily;
   connection_ids?: number[];
+  preview_token?: string;
   only_failed?: boolean;
   concurrency?: number;
   request_id?: string;
@@ -174,7 +188,10 @@ export type ExternalRefreshPreviewGroup = {
   eligible_count: number;
   connection_ids: number[];
   exceeds_single_batch: boolean;
+  target_hash?: string;
 };
+
+export type ExternalAccountsRefreshPreviewGroup = ExternalRefreshPreviewGroup;
 
 export type ExternalRefreshPreviewResponse = {
   scope_mode: 'matching' | 'selected';
@@ -183,8 +200,11 @@ export type ExternalRefreshPreviewResponse = {
   rejected_count: number;
   cross_page_execution_supported: boolean;
   max_batch_size: number;
+  preview_token?: string;
   groups: ExternalRefreshPreviewGroup[];
 };
+
+export type ExternalAccountsRefreshPreview = ExternalRefreshPreviewResponse;
 
 export type RemoteRefreshStreamEvent =
   | { event: 'job'; data: RemoteRefreshJob }
@@ -272,7 +292,7 @@ export type BulkMetaRemoteConnectionResult = {
 
 export const HEALTHY_STATUSES = new Set(['healthy', 'ok', 'ready', 'synced']);
 export const REAUTH_STATUSES = new Set(['reauthorization_required', 'reauth_required']);
-export const REFRESH_JOB_ACTIVE_STATUSES = new Set(['pending', 'running']);
-export const REFRESH_JOB_STOPPABLE_STATUSES = new Set(['running']);
+export const REFRESH_JOB_ACTIVE_STATUSES = new Set(['queued', 'waiting_worker', 'pending', 'running']);
+export const REFRESH_JOB_STOPPABLE_STATUSES = new Set(['queued', 'pending', 'running']);
 export const IMPORT_JOB_ACTIVE_STATUSES = new Set(['pending', 'running']);
 export const IMPORT_JOB_STOPPABLE_STATUSES = new Set(['running']);

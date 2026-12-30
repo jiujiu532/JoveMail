@@ -413,6 +413,72 @@ describe('authzGeneration (T04.2)', () => {
     client.clear();
   });
 
+  it('R2-H2: partial revocation of domains (keeping orders) with active me observer cancels/discards in-flight admin-tasks and evicts admin-tasks cache while preserving orders', async () => {
+    const client = createAppQueryClient();
+    let currentUser = makeUser({ admin_permissions: ['domains', 'orders'], authz_revision: 1 });
+
+    const meObserver = new QueryObserver<MeResponse>(client, {
+      queryKey: ['me'],
+      queryFn: async () => ({ installed: true, user: currentUser }),
+      retry: false,
+    });
+    const unsubMe = meObserver.subscribe(() => {});
+    await meObserver.refetch();
+
+    // 预置既有 admin-tasks 与 admin-orders 缓存
+    const cachedTasksKey = ['admin-tasks', 'list', 10, 'sig-1', { page: 1 }];
+    const inFlightTasksKey = ['admin-tasks', 'list', 10, 'sig-1', { page: 2 }];
+    const ordersKey = ['admin-orders', 'all', 1, 50];
+    client.setQueryData(cachedTasksKey, { items: [{ task_ref: 'admin_domain_check_1' }] });
+    client.setQueryData(ordersKey, { items: [{ id: 501 }] });
+
+    // 发起一个忽略 AbortSignal 的飞行中 /api/admin/tasks 请求
+    type TasksPage = { items: Array<{ task_ref: string }> };
+    let resolveInFlightTasks!: (value: TasksPage) => void;
+    const inFlightTasksPromise = new Promise<TasksPage>((resolve) => {
+      resolveInFlightTasks = resolve;
+    });
+    const seenTasksByObserver: Array<TasksPage | undefined> = [];
+    const tasksObserver = new QueryObserver<TasksPage>(client, {
+      queryKey: inFlightTasksKey,
+      queryFn: () => inFlightTasksPromise,
+      retry: false,
+    });
+    const unsubTasks = tasksObserver.subscribe((res) => {
+      seenTasksByObserver.push(res.data);
+    });
+
+    const directTasksFetch = client.fetchQuery<TasksPage>({
+      queryKey: ['admin-tasks', 'detail', 10, 'sig-1', 'admin_domain_check_1'],
+      queryFn: () => inFlightTasksPromise,
+      retry: false,
+    });
+
+    // 局部撤掉 domains，保留 orders，经由 authz_changed 触发 ['me'] 重核
+    currentUser = makeUser({ admin_permissions: ['orders'], authz_revision: 2 });
+    await handleAuthzChangedNotification(client);
+
+    // 既有的 admin-tasks 缓存必须已被清空，而仍有权的 admin-orders 缓存完整保留
+    expect(client.getQueryData(cachedTasksKey)).toBeUndefined();
+    expect(client.getQueryData(ordersKey)).toEqual({ items: [{ id: 501 }] });
+
+    // 飞行中的旧 /api/admin/tasks 响应此时迟到返回：必须被拦截丢弃，绝不写回缓存
+    resolveInFlightTasks({ items: [{ task_ref: 'admin_domain_check_leaked' }] });
+    await expect(directTasksFetch).rejects.toSatisfy((err: unknown) => isCancelledError(err));
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    expect(client.getQueryCache().findAll({ queryKey: ['admin-tasks'] })).toHaveLength(0);
+    expect(
+      seenTasksByObserver.some((data) =>
+        data?.items.some((item) => item.task_ref === 'admin_domain_check_leaked')
+      )
+    ).toBe(false);
+
+    unsubTasks();
+    unsubMe();
+    client.clear();
+  });
+
   it('recognizes all mapped admin and DNS query keys cleanly', () => {
     for (const root of Object.keys(ADMIN_QUERY_PERMISSION_MAP)) {
       expect(isAdminQueryKey([root]), root).toBe(true);

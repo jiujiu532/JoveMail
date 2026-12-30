@@ -64,6 +64,12 @@ func ClassifyRemoteError(err error) (public string, status string) {
 	if err == nil {
 		return "", ""
 	}
+	if errors.Is(err, ErrConnectionUnknownIsolated) {
+		return ErrConnectionUnknownIsolated.Error(), "degraded"
+	}
+	if errors.Is(err, ErrConnectionSyncBusy) {
+		return ErrConnectionSyncBusy.Error(), "degraded"
+	}
 	if errors.Is(err, ErrLivePageLimit) {
 		return ErrLivePageLimit.Error(), "error"
 	}

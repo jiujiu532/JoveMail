@@ -36,7 +36,24 @@ export const queryKeys = {
     all: ['api-keys'] as const,
     mailboxStats: ['api-keys', 'mailbox-stats'] as const
   },
+  tasks: {
+    allRoot: ['app-tasks'] as const,
+    listRoot: (userId: number | null | undefined) => ['app-tasks', userId ?? 'anon'] as const,
+    list: (userId: number | null | undefined, params: object) => ['app-tasks', userId ?? 'anon', params] as const,
+    detailRoot: (userId: number | null | undefined) => ['app-task-detail', userId ?? 'anon'] as const,
+    detail: (userId: number | null | undefined, taskRef: string | null) =>
+      ['app-task-detail', userId ?? 'anon', taskRef] as const
+  },
   admin: {
+    tasksRoot: ['admin-tasks'] as const,
+    tasksListRoot: (userId: number | null | undefined, authzScope: string) =>
+      ['admin-tasks', 'list', userId ?? 'anon', authzScope] as const,
+    tasks: (userId: number | null | undefined, authzScope: string, params: object) =>
+      ['admin-tasks', 'list', userId ?? 'anon', authzScope, params] as const,
+    taskDetailRoot: (userId: number | null | undefined, authzScope: string) =>
+      ['admin-tasks', 'detail', userId ?? 'anon', authzScope] as const,
+    taskDetail: (userId: number | null | undefined, authzScope: string, taskRef: string | null) =>
+      ['admin-tasks', 'detail', userId ?? 'anon', authzScope, taskRef] as const,
     announcements: ['admin-announcements'] as const,
     announcementsRoot: ['admin-announcements'] as const,
     oauthProviders: ['admin-oauth-providers'] as const,

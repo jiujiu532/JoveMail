@@ -75,8 +75,10 @@ type Handler struct {
 		Seal(plain string) (string, error)
 		Open(payload string) (string, error)
 	}
-	BillingOpener       *billing.RuntimeOpener
-	RemoteRefreshLocks  *remotesync.RefreshCoordinator
+	BillingOpener      *billing.RuntimeOpener
+	RemoteRefreshLocks *remotesync.RefreshCoordinator
+	// RefreshNotify 在持久刷新作业入队后唤醒后台 RefreshWorker（未注入时由句柄内联执行器兜底）。
+	RefreshNotify       func()
 	Clock               localday.Clock
 	OnCalendarConfirmed func(*localday.Calendar) error
 
@@ -140,6 +142,7 @@ func NewRouter(h *Handler) *gin.Engine {
 	h.registerDomainRoutes(api)
 	h.registerIntegrationRoutes(api)
 	h.registerCommunicationRoutes(api)
+	h.registerTaskCenterRoutes(api)
 	billingGroup := h.registerBillingRoutes(api)
 	h.registerDNSProviderRoutes(api)
 
@@ -375,6 +378,21 @@ func (h *Handler) registerCommunicationRoutes(api *gin.RouterGroup) {
 	announcementGroup.GET("/announcements/unread-count", h.unreadAnnouncementCount)
 	announcementGroup.PATCH("/announcements/:id/read", h.markAnnouncementRead)
 	api.GET("/announcement-stream", h.perAPIRateLimit(1.0/6, 3), h.announcementStream)
+}
+
+// registerTaskCenterRoutes 注册个人任务中心（W02）与管理端多业务任务中心（A02）路由，两端严格隔离。
+func (h *Handler) registerTaskCenterRoutes(api *gin.RouterGroup) {
+	appTasksGroup := api.Group("", h.perAPIRateLimit(2, 10))
+	appTasksGroup.GET("/app/tasks", h.listAppTasks)
+	appTasksGroup.GET("/app/tasks/:ref", h.getAppTask)
+	api.GET("/app/tasks/stream", h.perAPIRateLimit(1.0/6, 3), h.streamAppTasks)
+
+	adminAnyBusinessGroup := api.Group("", h.perAPIRateLimit(0.5, 5), h.requireAdminAnyBusinessPermMiddleware())
+	adminAnyBusinessGroup.GET("/admin/tasks", h.listAdminTasks)
+	adminAnyBusinessGroup.GET("/admin/tasks/:ref", h.getAdminTask)
+
+	adminAnyBusinessStreamGroup := api.Group("", h.perAPIRateLimit(1.0/6, 3), h.requireAdminAnyBusinessPermMiddleware())
+	adminAnyBusinessStreamGroup.GET("/admin/tasks/stream", h.streamAdminTasks)
 }
 
 // registerBillingRoutes 注册个人订单、余额、人工认领与账单时间线路由。

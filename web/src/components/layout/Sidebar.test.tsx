@@ -97,9 +97,9 @@ describe('Sidebar', () => {
     useAppStore.setState({ page: 'admin-dns' });
     renderSidebar(<Sidebar user={user} visiblePage="dashboard" />);
     expect(container.querySelector('.sidebar-mode-switcher')).toBeNull();
-    // 5 个主静态分组（工作台/收件工作区/资产与连接/套餐与账单/开发集成），15 个已交付平铺主项 + 底栏 3 项（常见问题 + 意见反馈 + 账号设置）
+    // 5 个主静态分组（工作台/收件工作区/资产与连接/套餐与账单/开发集成），16 个已交付平铺主项 + 底栏 3 项（常见问题 + 意见反馈 + 账号设置）
     expect(container.querySelectorAll('.sidebar-nav-group')).toHaveLength(5);
-    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(15);
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(16);
     expect(container.querySelector('.sidebar-nav .sidebar-footer')).toBeNull();
     expect(buttons('.sidebar-footer .nav-item').map((item) => item.textContent)).toEqual([
       '常见问题',
@@ -134,7 +134,7 @@ describe('Sidebar', () => {
       advanced_enabled: false,
     });
     renderSidebar(<Sidebar user={user} visiblePage="billing" />);
-    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(13);
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(14);
     expect(container.textContent).toContain('外部邮箱');
     expect(container.textContent).toContain('套餐定价');
     expect(container.textContent).toContain('个人账单');
@@ -147,18 +147,19 @@ describe('Sidebar', () => {
     expect(window.location.hash).toBe('');
   });
 
-  it('switches between 15+3 flat workspace items and 9 delivered admin entries, restores each mode and highlights the hub for deep links', () => {
+  it('switches between 16+3 flat workspace items and 10 delivered admin entries, restores each mode and highlights the hub for deep links', () => {
     renderSidebar(<AdminSidebar />);
     expect(buttons('.sidebar-mode-option[aria-pressed="true"]')[0].textContent).toBe('工作台');
-    expect(buttons('.nav-item')).toHaveLength(18);
+    expect(buttons('.nav-item')).toHaveLength(19);
     act(() => useAppStore.getState().setPage('redeem'));
     expectActive('兑换中心', 'redeem');
     click('管理后台');
     expectActive('运营概览', 'admin-overview');
-    // 10 入口目录中 A02 任务中心未交付隐藏，Root 运行时展示 9 个入口（含独立「用户沟通」中心）
-    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(9);
+    // T15 交付 A02 任务中心后，Root 运行时展示全部 10 个管理入口（运营概览紧接任务中心）
+    expect(buttons('.sidebar-nav .nav-item')).toHaveLength(10);
     expect(buttons('.sidebar-nav .nav-item').map((b) => b.textContent)).toEqual([
       '运营概览',
+      '任务中心',
       '邮件供给',
       '域名与 DNS',
       '捐域激励',
@@ -184,10 +185,10 @@ describe('Sidebar', () => {
     renderSidebar(<AdminSidebar />);
     expect(buttons('.sidebar-mode-switcher button')).toHaveLength(1);
     expect(buttons('.sidebar-mode-quick')[0].title).toBe('Switch to Admin');
-    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(18);
+    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(19);
     click('Switch to Admin');
     expect(buttons('.sidebar-mode-quick')[0].title).toBe('Switch to Workspace');
-    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(9);
+    expect(buttons('.nav-item[title][aria-label]')).toHaveLength(10);
     click('Domains & DNS');
     expectActive('Domains & DNS', 'admin-site-domains');
     expect(document.querySelector('[role="menu"], .sidebar-flyout')).toBeNull();
@@ -255,14 +256,18 @@ describe('Sidebar', () => {
     click('批量核对');
     expect(window.location.pathname).toBe('/app/batch-review');
 
-    // 3. 过渡页 /app/tasks（投影到 dashboard）-> 点击品牌 Logo 与「仪表盘」均可回到 /app/dashboard
+    // 3. 已交付主页面 /app/tasks：activePath="/app/tasks" 高亮「任务中心」，点击品牌 Logo 与「仪表盘」均可回到 /app/dashboard
     window.history.replaceState(null, '', '/app/tasks');
     useAppStore.setState({ page: 'dashboard' });
-    renderSidebar(<Sidebar user={user} visiblePage="dashboard" />);
+    renderSidebar(<Sidebar user={user} visiblePage="dashboard" activePath="/app/tasks" />);
+    expect(buttons('.nav-item[aria-current="page"]').map((item) => item.textContent)).toEqual([
+      '任务中心',
+    ]);
     click('JoveMail');
     expect(window.location.pathname).toBe('/app/dashboard');
 
     window.history.replaceState(null, '', '/app/tasks');
+    renderSidebar(<Sidebar user={user} visiblePage="dashboard" activePath="/app/tasks" />);
     click('仪表盘');
     expect(window.location.pathname).toBe('/app/dashboard');
 

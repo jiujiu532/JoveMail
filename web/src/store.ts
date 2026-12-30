@@ -268,13 +268,20 @@ const safeAwayIncrement = (value: number | null | undefined) => {
 };
 
 // 仅更新目标视角的落点，页面和路径记忆在同一次状态变更中生效；updateLastPage=false 时仅更新当前投影页。
+// 对于无独立旧 Page ID 的标准路径（如 /admin/tasks、/admin/billing/transactions、/app/tasks、/app/donations、/app/account），
+// 仅更新 lastAdminPath / lastWorkspacePath，保留既有 lastAdminPage / lastWorkspacePage，避免回退投影页污染旧记忆。
 function pageState(page: Page, updateLastPage = true, routePath?: string) {
   if (!updateLastPage) return { page };
   const resolvedPath = routePath ? normalizePathname(routePath) : pageToStandardPath(page);
+  const hasCanonicalPage = pageToStandardPath(page) === resolvedPath;
   if (isAdminConsolePage(page) || isAdminStandardPathname(resolvedPath)) {
-    return { page, lastAdminPage: page, lastAdminPath: resolvedPath };
+    return hasCanonicalPage
+      ? { page, lastAdminPage: page, lastAdminPath: resolvedPath }
+      : { page, lastAdminPath: resolvedPath };
   }
-  return { page, lastWorkspacePage: page, lastWorkspacePath: resolvedPath };
+  return hasCanonicalPage
+    ? { page, lastWorkspacePage: page, lastWorkspacePath: resolvedPath }
+    : { page, lastWorkspacePath: resolvedPath };
 }
 
 /**
@@ -293,9 +300,12 @@ export function syncProjectedPageFromRoute(
   const isAdmin = isAdminConsolePage(page) || isAdminStandardPathname(resolvedPath);
   const lastPageKey = isAdmin ? 'lastAdminPage' : 'lastWorkspacePage';
   const lastPathKey = isAdmin ? 'lastAdminPath' : 'lastWorkspacePath';
+  const hasCanonicalPage = pageToStandardPath(page) === resolvedPath;
   if (
     current.page !== page ||
-    (updateLastPage && (current[lastPageKey] !== page || current[lastPathKey] !== resolvedPath))
+    (updateLastPage &&
+      (current[lastPathKey] !== resolvedPath ||
+        (hasCanonicalPage && current[lastPageKey] !== page)))
   ) {
     useAppStore.setState(pageState(page, updateLastPage, resolvedPath));
   }
@@ -315,7 +325,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   awayAnnouncementCount: 0,
   navigatePath: (path, options) => {
     const targetPath = normalizePathname(path);
-    const projectedPage = options?.fallbackPage ?? standardPathToPage(targetPath) ?? get().page;
+    const projectedPage = standardPathToPage(targetPath) ?? options?.fallbackPage ?? get().page;
     const routerBridge = typeof window !== 'undefined' ? getAppRouterBridge() : null;
     const currentPath =
       typeof window !== 'undefined'
@@ -348,9 +358,12 @@ export const useAppStore = create<AppState>((set, get) => ({
             : isDeliveredWorkspaceMainPath(targetPath);
     const lastPageKey = isAdminTarget ? 'lastAdminPage' : 'lastWorkspacePage';
     const lastPathKey = isAdminTarget ? 'lastAdminPath' : 'lastWorkspacePath';
+    const hasCanonicalPage = pageToStandardPath(projectedPage) === targetPath;
     if (
       get().page !== projectedPage ||
-      (updateLastPage && (get()[lastPageKey] !== projectedPage || get()[lastPathKey] !== targetPath))
+      (updateLastPage &&
+        (get()[lastPathKey] !== targetPath ||
+          (hasCanonicalPage && get()[lastPageKey] !== projectedPage)))
     ) {
       set(pageState(projectedPage, updateLastPage, targetPath));
     }

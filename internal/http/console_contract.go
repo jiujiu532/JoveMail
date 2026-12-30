@@ -22,6 +22,10 @@ const (
 	ErrorCodeEpayInFlightOrders = apispec.ErrorCodeEpayInFlightOrders
 	// ErrorCodeIdempotencyConflict 表示相同幂等意图号携带了不同的请求参数指纹。
 	ErrorCodeIdempotencyConflict = apispec.ErrorCodeIdempotencyConflict
+	// ErrorCodePreviewExpired 表示跨页刷新预览令牌已过期，需重新预览确认。
+	ErrorCodePreviewExpired = "PREVIEW_EXPIRED"
+	// ErrorCodeTargetScopeChanged 表示确认期间目标集合成员已变化（含同数换人），需重新预览确认。
+	ErrorCodeTargetScopeChanged = "TARGET_SCOPE_CHANGED"
 )
 
 const consoleContractMismatchMessage = "client version mismatch, please refresh the page"

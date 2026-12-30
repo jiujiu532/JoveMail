@@ -112,9 +112,13 @@ describe('CommandPalette', () => {
     expect(adminOptions.some((el) => el.id === 'cmdk-item-page:users')).toBe(true);
     const pages = (items: HTMLButtonElement[]) => items.filter((el) => el.id.startsWith('cmdk-item-page:'));
     expect(pages(options)).toHaveLength(15);
+    expect(options.some((el) => el.id === 'cmdk-item-path:/app/tasks')).toBe(true);
     expect(options.some((el) => el.id === 'cmdk-item-path:/app/donations')).toBe(true);
     expect(options.some((el) => el.id === 'cmdk-item-path:/app/account')).toBe(true);
+    expect(options.some((el) => el.id === 'cmdk-item-path:/admin/tasks')).toBe(false);
     expect(pages(adminOptions)).toHaveLength(34);
+    expect(adminOptions.some((el) => el.id === 'cmdk-item-path:/app/tasks')).toBe(true);
+    expect(adminOptions.some((el) => el.id === 'cmdk-item-path:/admin/tasks')).toBe(true);
     expect(document.getElementById('cmdk-item-page:batch-review')?.textContent).toContain('批量核对');
     expect(pages(options).some((el) => el.id.endsWith(':dns-providers'))).toBe(false);
   });

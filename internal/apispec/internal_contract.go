@@ -83,11 +83,12 @@ type InternalRouteSpec struct {
 	Tag                    string
 	Summary                string
 	Description            string
-	AdminScope             string // "" 表示非管理会话，"root" 表示仅站长，其余为 models.Admin* 常量
+	AdminScope             string // "" 表示非管理会话，"root" 表示仅站长，"any_business" 表示任意业务管理权限，其余为 models.Admin* 常量
 	RequireConsoleContract bool
 	Parameters             []Parameter
 	RequestSchema          string
 	ResponseSchema         string
+	ResponseContentType    string
 	SuccessStatus          int
 }
 
@@ -210,6 +211,42 @@ func InternalContractRoutes() []InternalRouteSpec {
 			Parameters:     appBatchTaskItemsQueryParams(),
 			ResponseSchema: "EnvelopeAppBatchTaskItemPage",
 			SuccessStatus:  http.StatusOK,
+		},
+		// 个人任务中心 W02（仅本人会话，严禁混入管理任务）
+		{
+			ID:             "appListTasks",
+			Method:         http.MethodGet,
+			Path:           "/api/app/tasks",
+			Domain:         "tasks",
+			Tag:            TagConsoleSession,
+			Summary:        "分页查询个人任务中心列表（W02）",
+			Description:    "在单一只读快照视图中汇聚本人外部刷新、外部导入与批量核对任务，支持分类、状态、厂商、时间区间、关键字与稳定排序分页。",
+			Parameters:     appTasksQueryParams(),
+			ResponseSchema: "EnvelopeConsoleTaskPage",
+			SuccessStatus:  http.StatusOK,
+		},
+		{
+			ID:             "appGetTask",
+			Method:         http.MethodGet,
+			Path:           "/api/app/tasks/{ref}",
+			Domain:         "tasks",
+			Tag:            TagConsoleSession,
+			Summary:        "查看个人任务中心单任务详情（W02）",
+			Description:    "按稳定 task_ref 返回脱敏任务摘要与分类明细附加块；跨视角前缀、跨账号或非法引用一律返回 404。",
+			Parameters:     extractPathParams("/api/app/tasks/{ref}"),
+			ResponseSchema: "EnvelopeConsoleTaskDetail",
+			SuccessStatus:  http.StatusOK,
+		},
+		{
+			ID:                  "appStreamTasks",
+			Method:              http.MethodGet,
+			Path:                "/api/app/tasks/stream",
+			Domain:              "tasks",
+			Tag:                 TagConsoleSession,
+			Summary:             "订阅个人任务中心实时状态流（W02）",
+			Description:         "要求同源本人会话；建连后推送首帧活跃任务 snapshot 与后续轻量 task 增量事件（text/event-stream），客户端断开不会停止后台任务。",
+			ResponseContentType: "text/event-stream",
+			SuccessStatus:       http.StatusOK,
 		},
 		// Root 专属版本更新检查
 		{
@@ -1050,6 +1087,46 @@ func InternalContractRoutes() []InternalRouteSpec {
 		adminRoute("adminUnblockDonateUser", http.MethodPost, "/api/admin/donate-rewards/users/{id}/unblock", "admin_domain", models.AdminDonations, "按阈值复核解除单用户捐域封禁"),
 		adminRoute("adminPreviewDonateUnblock", http.MethodPost, "/api/admin/donate-rewards/unblock-preview", "admin_domain", models.AdminDonations, "预演批量去重解封目标人数并签发确认令牌"),
 		adminRoute("adminExecuteDonateUnblock", http.MethodPost, "/api/admin/donate-rewards/unblock", "admin_domain", models.AdminDonations, "基于预览令牌执行批量去重解封"),
+
+		// 管理任务中心 A02（3 条：多业务管理入口 any_business，零个人任务）
+		{
+			ID:             "adminListTasks",
+			Method:         http.MethodGet,
+			Path:           "/api/admin/tasks",
+			Domain:         "admin_tasks",
+			Tag:            TagConsoleAdmin,
+			Summary:        "分页查询管理端共享任务中心列表（A02）",
+			Description:    "要求站长或至少一项业务管理权限（仅 exports 管理员隐匿返回 404）；管理端永不返回任何个人任务，仅在具备 domains 权限时投影全站手动与定时域名巡检。",
+			AdminScope:     "any_business",
+			Parameters:     adminTasksQueryParams(),
+			ResponseSchema: "EnvelopeConsoleTaskPage",
+			SuccessStatus:  http.StatusOK,
+		},
+		{
+			ID:             "adminGetTask",
+			Method:         http.MethodGet,
+			Path:           "/api/admin/tasks/{ref}",
+			Domain:         "admin_tasks",
+			Tag:            TagConsoleAdmin,
+			Summary:        "查看管理端共享任务详情（A02）",
+			Description:    "按稳定 task_ref 返回脱敏共享巡检摘要与逐域检查明细（仅只读 view_detail，不含控制操作）；跨视角前缀或缺乏源模块权限返回 404。",
+			AdminScope:     "any_business",
+			Parameters:     extractPathParams("/api/admin/tasks/{ref}"),
+			ResponseSchema: "EnvelopeConsoleTaskDetail",
+			SuccessStatus:  http.StatusOK,
+		},
+		{
+			ID:                  "adminStreamTasks",
+			Method:              http.MethodGet,
+			Path:                "/api/admin/tasks/stream",
+			Domain:              "admin_tasks",
+			Tag:                 TagConsoleAdmin,
+			Summary:             "订阅管理端任务中心实时状态流（A02）",
+			Description:         "要求同源多业务管理员会话（text/event-stream）；建连推送首帧活跃快照，并周期及事件时复核 authz_revision 与模块权限，失权后立即推送 authz_changed 并断流。",
+			AdminScope:          "any_business",
+			ResponseContentType: "text/event-stream",
+			SuccessStatus:       http.StatusOK,
+		},
 	}
 
 	sort.SliceStable(routes, func(i, j int) bool {
@@ -1247,6 +1324,36 @@ func appBatchTaskItemsQueryParams() []Parameter {
 	)
 }
 
+func appTasksQueryParams() []Parameter {
+	return []Parameter{
+		queryParam("page", "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500, "default": 50}, false, 50),
+		queryParam("kind", "按个人任务分类筛选（all/remote_refresh/remote_import/batch_review/export）。", Schema{"type": "string", "enum": []string{"all", "remote_refresh", "remote_import", "batch_review", "export"}}, false, "all"),
+		queryParam("status", "按归一化任务状态筛选。", Schema{"type": "string", "enum": []string{"all", "queued", "running", "waiting_worker", "completed", "partial", "failed", "stopped", "expired"}}, false, "all"),
+		queryParam("family", "按外部邮箱厂商筛选（all/outlook/gmail）。", Schema{"type": "string", "enum": []string{"all", "outlook", "gmail"}}, false, "all"),
+		queryParam("q", "综合搜索关键字（匹配 task_ref、标题、厂商或精确正整数 source_id；最长 200 字符）。", Schema{"type": "string", "maxLength": 200}, false, ""),
+		queryParam("created_from", "受理时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。", stringSchema("date-time"), false, "2026-05-01T00:00:00Z"),
+		queryParam("created_before", "受理时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。", stringSchema("date-time"), false, "2026-05-02T00:00:00Z"),
+		queryParam("sort", "排序字段（默认 accepted_at，稳定补键 accepted_at/kind/source_id）。", Schema{"type": "string", "enum": []string{"accepted_at", "updated_at", "status"}, "default": "accepted_at"}, false, "accepted_at"),
+		queryParam("direction", "排序方向（asc 或 desc，默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "desc"}, false, "desc"),
+	}
+}
+
+func adminTasksQueryParams() []Parameter {
+	return []Parameter{
+		queryParam("page", "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "default": 1}, false, 1),
+		queryParam("per_page", "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。", Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 500, "default": 50}, false, 50),
+		queryParam("kind", "按管理端任务分类筛选（all/domain_check/export）。", Schema{"type": "string", "enum": []string{"all", "domain_check", "export"}}, false, "all"),
+		queryParam("status", "按归一化任务状态筛选。", Schema{"type": "string", "enum": []string{"all", "queued", "running", "waiting_worker", "completed", "partial", "failed", "stopped", "expired"}}, false, "all"),
+		queryParam("origin", "按任务来源方式筛选（all/manual/system）。", Schema{"type": "string", "enum": []string{"all", "manual", "system"}}, false, "all"),
+		queryParam("q", "综合搜索关键字（匹配 task_ref、标题、触发方式或精确正整数 source_id；最长 200 字符）。", Schema{"type": "string", "maxLength": 200}, false, ""),
+		queryParam("created_from", "受理时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。", stringSchema("date-time"), false, "2026-05-01T00:00:00Z"),
+		queryParam("created_before", "受理时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。", stringSchema("date-time"), false, "2026-05-02T00:00:00Z"),
+		queryParam("sort", "排序字段（默认 accepted_at，稳定补键 accepted_at/kind/source_id）。", Schema{"type": "string", "enum": []string{"accepted_at", "updated_at", "status"}, "default": "accepted_at"}, false, "accepted_at"),
+		queryParam("direction", "排序方向（asc 或 desc，默认 desc）。", Schema{"type": "string", "enum": []string{"asc", "desc"}, "default": "desc"}, false, "desc"),
+	}
+}
+
 func internalMethodOrder(method string) int {
 	switch method {
 	case http.MethodGet:
@@ -1348,13 +1455,19 @@ func buildInternalOperation(route InternalRouteSpec) InternalOpenAPIOperation {
 	if respSchema == "" {
 		respSchema = "EnvelopeConsoleGeneric"
 	}
+	successContent := map[string]MediaContent{
+		"application/json": {Schema: schemaRef(respSchema)},
+	}
+	if route.ResponseContentType != "" {
+		successContent = map[string]MediaContent{
+			route.ResponseContentType: {Schema: stringSchema("")},
+		}
+	}
 
 	responses := map[string]OpenAPIResponse{
 		jsonStatusKey(status): {
 			Description: "成功",
-			Content: map[string]MediaContent{
-				"application/json": {Schema: schemaRef(respSchema)},
-			},
+			Content:     successContent,
 		},
 		"400": {
 			Description: "请求参数错误",
@@ -2807,37 +2920,107 @@ func internalContractSchemas() map[string]Schema {
 			"type": "string",
 			"enum": []string{"queued", "running", "waiting_worker", "completed", "partial", "failed", "stopped", "expired"},
 		},
+		"ConsoleTaskKind": {
+			"type": "string",
+			"enum": []string{"remote_refresh", "remote_import", "batch_review", "domain_check", "export"},
+		},
 		"ConsoleTaskSummary": objectSchema(
-			[]string{"task_ref", "side", "kind", "status", "processed", "total", "succeeded", "failed", "unknown", "created_at"},
+			[]string{
+				"task_ref", "side", "kind", "source_id", "title", "origin", "status", "source_status",
+				"revision", "stop_requested", "total", "processed", "succeeded", "failed", "skipped", "unknown",
+				"detail_path", "available_actions", "accepted_at", "updated_at",
+			},
 			map[string]any{
 				"task_ref":          stringSchema(""),
 				"side":              schemaRef("ConsoleTaskSide"),
-				"kind":              stringSchema(""),
+				"kind":              schemaRef("ConsoleTaskKind"),
+				"source_id":         integerSchema("uint64"),
+				"title":             stringSchema(""),
+				"family":            Schema{"type": "string", "enum": []string{"gmail", "outlook"}},
+				"origin":            Schema{"type": "string", "enum": []string{"manual", "system"}},
 				"status":            schemaRef("ConsoleTaskStatus"),
-				"processed":         integerSchema("int64"),
+				"source_status":     stringSchema(""),
+				"revision":          Schema{"type": "integer", "format": "int64", "minimum": 1},
+				"stop_requested":    boolSchema(),
 				"total":             integerSchema("int64"),
+				"processed":         integerSchema("int64"),
 				"succeeded":         integerSchema("int64"),
 				"failed":            integerSchema("int64"),
+				"skipped":           integerSchema("int64"),
 				"unknown":           integerSchema("int64"),
-				"started_at":        nullable(stringSchema("date-time")),
-				"finished_at":       nullable(stringSchema("date-time")),
+				"progress_percent":  nullable(integerSchema("int32")),
+				"round_id":          nullable(integerSchema("uint64")),
+				"check_until":       nullable(stringSchema("date-time")),
+				"detail_path":       stringSchema(""),
 				"public_reason":     stringSchema(""),
 				"available_actions": arraySchema(stringSchema("")),
-				"source_ref":        stringSchema(""),
-				"created_at":        stringSchema("date-time"),
+				"accepted_at":       stringSchema("date-time"),
+				"started_at":        nullable(stringSchema("date-time")),
+				"finished_at":       nullable(stringSchema("date-time")),
+				"updated_at":        stringSchema("date-time"),
 			},
 		),
-		"ConsoleTaskPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages"}, map[string]any{
+		"ConsoleTaskStatsSummary": objectSchema(
+			[]string{"total", "active", "completed", "attention", "stopped"},
+			map[string]any{
+				"total":     integerSchema("int64"),
+				"active":    integerSchema("int64"),
+				"completed": integerSchema("int64"),
+				"attention": integerSchema("int64"),
+				"stopped":   integerSchema("int64"),
+			},
+		),
+		"ConsoleTaskPage": objectSchema([]string{"items", "page", "per_page", "total", "total_pages", "summary"}, map[string]any{
 			"items":       arraySchema(schemaRef("ConsoleTaskSummary")),
 			"page":        integerSchema("int32"),
 			"per_page":    integerSchema("int32"),
 			"total":       integerSchema("int64"),
 			"total_pages": integerSchema("int32"),
-			"summary": Schema{
-				"type":                 "object",
-				"additionalProperties": integerSchema("int64"),
-			},
+			"summary":     schemaRef("ConsoleTaskStatsSummary"),
 		}),
+		"EnvelopeConsoleTaskPage": internalEnvelope(schemaRef("ConsoleTaskPage")),
+		"ConsoleTaskDetail": objectSchema(
+			[]string{
+				"task_ref", "side", "kind", "source_id", "title", "origin", "status", "source_status",
+				"revision", "stop_requested", "total", "processed", "succeeded", "failed", "skipped", "unknown",
+				"detail_path", "available_actions", "accepted_at", "updated_at", "detail",
+			},
+			map[string]any{
+				"task_ref":          stringSchema(""),
+				"side":              schemaRef("ConsoleTaskSide"),
+				"kind":              schemaRef("ConsoleTaskKind"),
+				"source_id":         integerSchema("uint64"),
+				"title":             stringSchema(""),
+				"family":            Schema{"type": "string", "enum": []string{"gmail", "outlook"}},
+				"origin":            Schema{"type": "string", "enum": []string{"manual", "system"}},
+				"status":            schemaRef("ConsoleTaskStatus"),
+				"source_status":     stringSchema(""),
+				"revision":          Schema{"type": "integer", "format": "int64", "minimum": 1},
+				"stop_requested":    boolSchema(),
+				"total":             integerSchema("int64"),
+				"processed":         integerSchema("int64"),
+				"succeeded":         integerSchema("int64"),
+				"failed":            integerSchema("int64"),
+				"skipped":           integerSchema("int64"),
+				"unknown":           integerSchema("int64"),
+				"progress_percent":  nullable(integerSchema("int32")),
+				"round_id":          nullable(integerSchema("uint64")),
+				"check_until":       nullable(stringSchema("date-time")),
+				"detail_path":       stringSchema(""),
+				"public_reason":     stringSchema(""),
+				"available_actions": arraySchema(stringSchema("")),
+				"accepted_at":       stringSchema("date-time"),
+				"started_at":        nullable(stringSchema("date-time")),
+				"finished_at":       nullable(stringSchema("date-time")),
+				"updated_at":        stringSchema("date-time"),
+				"detail": Schema{
+					"type":                 "object",
+					"additionalProperties": true,
+					"description":          "按任务类型返回的脱敏明细附加块（刷新项状态与最近日志、导入分项与不可续跑提示码、核对轮次与结果汇总、巡检逐域记录）。",
+				},
+			},
+		),
+		"EnvelopeConsoleTaskDetail": internalEnvelope(schemaRef("ConsoleTaskDetail")),
 		"ConsoleExportFormat": {
 			"type": "string",
 			"enum": []string{"xlsx", "csv"},
@@ -2972,7 +3155,55 @@ func internalContractSchemas() map[string]Schema {
 			"rejected_count":                 integerSchema("int32"),
 			"cross_page_execution_supported": boolSchema(),
 			"max_batch_size":                 integerSchema("int32"),
+			"preview_token":                  stringSchema(""),
+			"target_hash":                    stringSchema(""),
 			"groups":                         arraySchema(schemaRef("ExternalAccountsRefreshPreviewGroup")),
+		}),
+		"RefreshPreviewResponse": objectSchema([]string{
+			"scope_mode", "total_matched", "eligible_count", "rejected_count",
+			"cross_page_execution_supported", "max_batch_size", "groups",
+		}, map[string]any{
+			"scope_mode":                     Schema{"type": "string", "enum": []string{"matching", "selected"}},
+			"total_matched":                  integerSchema("int32"),
+			"eligible_count":                 integerSchema("int32"),
+			"rejected_count":                 integerSchema("int32"),
+			"cross_page_execution_supported": boolSchema(),
+			"max_batch_size":                 integerSchema("int32"),
+			"preview_token":                  stringSchema(""),
+			"target_hash":                    stringSchema(""),
+			"groups":                         arraySchema(schemaRef("ExternalAccountsRefreshPreviewGroup")),
+		}),
+		"CreateRemoteRefreshJobRequest": objectSchema([]string{"family"}, map[string]any{
+			"family":         Schema{"type": "string", "enum": []string{"gmail", "outlook"}},
+			"connection_ids": arraySchema(integerSchema("uint64")),
+			"only_failed":    boolSchema(),
+			"concurrency":    Schema{"type": "integer", "format": "int32", "minimum": 1, "maximum": 50},
+			"request_id":     stringSchema(""),
+			"preview_token":  stringSchema(""),
+		}),
+		"RemoteRefreshJob": objectSchema([]string{
+			"id", "owner_id", "status", "total", "succeeded", "failed", "skipped", "unknown",
+			"has_persisted_items", "revision", "concurrency", "stop_requested", "created_at", "updated_at",
+		}, map[string]any{
+			"id":                  integerSchema("uint64"),
+			"owner_id":            integerSchema("uint64"),
+			"family":              Schema{"type": "string", "enum": []string{"gmail", "outlook"}},
+			"request_id":          stringSchema(""),
+			"status":              stringSchema(""),
+			"total":               integerSchema("int32"),
+			"succeeded":           integerSchema("int32"),
+			"failed":              integerSchema("int32"),
+			"skipped":             integerSchema("int32"),
+			"unknown":             integerSchema("int32"),
+			"has_persisted_items": boolSchema(),
+			"revision":            integerSchema("int64"),
+			"reason_code":         stringSchema(""),
+			"concurrency":         integerSchema("int32"),
+			"stop_requested":      boolSchema(),
+			"started_at":          nullable(stringSchema("date-time")),
+			"finished_at":         nullable(stringSchema("date-time")),
+			"created_at":          stringSchema("date-time"),
+			"updated_at":          stringSchema("date-time"),
 		}),
 		"EnvelopeExternalAccountsRefreshPreview": internalEnvelope(schemaRef("ExternalAccountsRefreshPreviewResponse")),
 		"AppDonationLedger": objectSchema([]string{

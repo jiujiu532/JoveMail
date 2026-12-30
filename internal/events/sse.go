@@ -23,6 +23,17 @@ type NotificationEvent struct {
 	CreatedAt     string `json:"created_at"`
 }
 
+// TaskEvent 表示统一任务中心（W02/A02）的轻量增量事件，绝不携带凭据或敏感载荷。
+type TaskEvent struct {
+	Side         string `json:"side"`
+	OwnerID      uint   `json:"owner_id,omitempty"`
+	RequiredPerm string `json:"required_perm,omitempty"`
+	TaskRef      string `json:"task_ref"`
+	Kind         string `json:"kind"`
+	Revision     int64  `json:"revision"`
+	Status       string `json:"status"`
+}
+
 const maxSubscribersPerEmail = 64
 const maxGlobalSubscribers = 10000
 
@@ -30,12 +41,14 @@ type Hub struct {
 	mu                  sync.RWMutex
 	clients             map[string]map[chan MessageEvent]struct{}
 	notificationClients map[string]map[chan NotificationEvent]struct{}
+	taskClients         map[string]map[chan TaskEvent]struct{}
 }
 
 func NewHub() *Hub {
 	return &Hub{
 		clients:             make(map[string]map[chan MessageEvent]struct{}),
 		notificationClients: make(map[string]map[chan NotificationEvent]struct{}),
+		taskClients:         make(map[string]map[chan TaskEvent]struct{}),
 	}
 }
 
@@ -139,6 +152,98 @@ func (h *Hub) PublishNotification(keys []string, event NotificationEvent) {
 				continue
 			}
 			sent[ch] = true
+			select {
+			case ch <- event:
+			default:
+			}
+		}
+	}
+	h.mu.RUnlock()
+}
+
+// SubscribeTasks 订阅一个或多个任务频道键，返回只读事件通道与幂等取消函数。
+func (h *Hub) SubscribeTasks(keys []string) (<-chan TaskEvent, func()) {
+	if h == nil {
+		ch := make(chan TaskEvent)
+		close(ch)
+		return ch, func() {}
+	}
+	normalized := make([]string, 0, len(keys))
+	seen := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		key = strings.TrimSpace(strings.ToLower(key))
+		if key == "" {
+			continue
+		}
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		normalized = append(normalized, key)
+	}
+
+	h.mu.Lock()
+	if h.taskClients == nil {
+		h.taskClients = make(map[string]map[chan TaskEvent]struct{})
+	}
+	uniqueSubs := make(map[chan TaskEvent]struct{})
+	for _, subs := range h.taskClients {
+		for sub := range subs {
+			uniqueSubs[sub] = struct{}{}
+		}
+	}
+	if len(uniqueSubs) >= maxGlobalSubscribers {
+		h.mu.Unlock()
+		ch := make(chan TaskEvent)
+		close(ch)
+		return ch, func() {}
+	}
+	ch := make(chan TaskEvent, 256)
+	for _, key := range normalized {
+		if h.taskClients[key] == nil {
+			h.taskClients[key] = make(map[chan TaskEvent]struct{})
+		}
+		h.taskClients[key][ch] = struct{}{}
+	}
+	h.mu.Unlock()
+
+	var once sync.Once
+	cancel := func() {
+		once.Do(func() {
+			h.mu.Lock()
+			for _, key := range normalized {
+				if clients := h.taskClients[key]; clients != nil {
+					delete(clients, ch)
+					if len(clients) == 0 {
+						delete(h.taskClients, key)
+					}
+				}
+			}
+			h.mu.Unlock()
+			close(ch)
+		})
+	}
+	return ch, cancel
+}
+
+// PublishTask 向指定任务频道键非阻塞广播轻量任务增量事件，绝不阻塞发布方。
+func (h *Hub) PublishTask(keys []string, event TaskEvent) {
+	if h == nil {
+		return
+	}
+	h.mu.RLock()
+	if len(h.taskClients) == 0 {
+		h.mu.RUnlock()
+		return
+	}
+	sent := make(map[chan TaskEvent]struct{})
+	for _, key := range keys {
+		key = strings.TrimSpace(strings.ToLower(key))
+		for ch := range h.taskClients[key] {
+			if _, exists := sent[ch]; exists {
+				continue
+			}
+			sent[ch] = struct{}{}
 			select {
 			case ch <- event:
 			default:

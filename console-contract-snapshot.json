@@ -7716,6 +7716,395 @@
         "x-jovemail-domain": "admin_domain"
       }
     },
+    "/api/admin/tasks": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "分页查询管理端共享任务中心列表（A02）",
+        "description": "要求站长或至少一项业务管理权限（仅 exports 管理员隐匿返回 404）；管理端永不返回任何个人任务，仅在具备 domains 权限时投影全站手动与定时域名巡检。",
+        "operationId": "adminListTasks",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "按管理端任务分类筛选（all/domain_check/export）。",
+            "schema": {
+              "enum": [
+                "all",
+                "domain_check",
+                "export"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "按归一化任务状态筛选。",
+            "schema": {
+              "enum": [
+                "all",
+                "queued",
+                "running",
+                "waiting_worker",
+                "completed",
+                "partial",
+                "failed",
+                "stopped",
+                "expired"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "origin",
+            "in": "query",
+            "description": "按任务来源方式筛选（all/manual/system）。",
+            "schema": {
+              "enum": [
+                "all",
+                "manual",
+                "system"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "综合搜索关键字（匹配 task_ref、标题、触发方式或精确正整数 source_id；最长 200 字符）。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": ""
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "description": "受理时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-01T00:00:00Z"
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "受理时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-02T00:00:00Z"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段（默认 accepted_at，稳定补键 accepted_at/kind/source_id）。",
+            "schema": {
+              "default": "accepted_at",
+              "enum": [
+                "accepted_at",
+                "updated_at",
+                "status"
+              ],
+              "type": "string"
+            },
+            "example": "accepted_at"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向（asc 或 desc，默认 desc）。",
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "desc"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeConsoleTaskPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "any_business",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_tasks"
+      }
+    },
+    "/api/admin/tasks/stream": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "订阅管理端任务中心实时状态流（A02）",
+        "description": "要求同源多业务管理员会话（text/event-stream）；建连推送首帧活跃快照，并周期及事件时复核 authz_revision 与模块权限，失权后立即推送 authz_changed 并断流。",
+        "operationId": "adminStreamTasks",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "any_business",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_tasks"
+      }
+    },
+    "/api/admin/tasks/{ref}": {
+      "get": {
+        "tags": [
+          "控制台管理接口"
+        ],
+        "summary": "查看管理端共享任务详情（A02）",
+        "description": "按稳定 task_ref 返回脱敏共享巡检摘要与逐域检查明细（仅只读 view_detail，不含控制操作）；跨视角前缀或缺乏源模块权限返回 404。",
+        "operationId": "adminGetTask",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeConsoleTaskDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "admin_session",
+        "x-jovemail-admin-scope": "any_business",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "admin_tasks"
+      }
+    },
     "/api/admin/transactions": {
       "get": {
         "tags": [
@@ -10618,6 +11007,394 @@
         "x-jovemail-auth": "session",
         "x-jovemail-contract-write": true,
         "x-jovemail-domain": "remote_mail"
+      }
+    },
+    "/api/app/tasks": {
+      "get": {
+        "tags": [
+          "控制台本人会话"
+        ],
+        "summary": "分页查询个人任务中心列表（W02）",
+        "description": "在单一只读快照视图中汇聚本人外部刷新、外部导入与批量核对任务，支持分类、状态、厂商、时间区间、关键字与稳定排序分页。",
+        "operationId": "appListTasks",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码（正整数，默认 1；超出末页时由服务端钳位到 total_pages）。",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 1
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "每页条数（1..500，标准档位 50/200/500，默认 50；越界返回 400）。",
+            "schema": {
+              "default": 50,
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "example": 50
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "按个人任务分类筛选（all/remote_refresh/remote_import/batch_review/export）。",
+            "schema": {
+              "enum": [
+                "all",
+                "remote_refresh",
+                "remote_import",
+                "batch_review",
+                "export"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "按归一化任务状态筛选。",
+            "schema": {
+              "enum": [
+                "all",
+                "queued",
+                "running",
+                "waiting_worker",
+                "completed",
+                "partial",
+                "failed",
+                "stopped",
+                "expired"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "description": "按外部邮箱厂商筛选（all/outlook/gmail）。",
+            "schema": {
+              "enum": [
+                "all",
+                "outlook",
+                "gmail"
+              ],
+              "type": "string"
+            },
+            "example": "all"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "综合搜索关键字（匹配 task_ref、标题、厂商或精确正整数 source_id；最长 200 字符）。",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "example": ""
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "description": "受理时间起始边界（含，严格 RFC 3339 带时区绝对时刻）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-01T00:00:00Z"
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "受理时间截止边界（不含，严格 RFC 3339 带时区绝对时刻，须晚于 created_from）。",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "example": "2026-05-02T00:00:00Z"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段（默认 accepted_at，稳定补键 accepted_at/kind/source_id）。",
+            "schema": {
+              "default": "accepted_at",
+              "enum": [
+                "accepted_at",
+                "updated_at",
+                "status"
+              ],
+              "type": "string"
+            },
+            "example": "accepted_at"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "排序方向（asc 或 desc，默认 desc）。",
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "example": "desc"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeConsoleTaskPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "session",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "tasks"
+      }
+    },
+    "/api/app/tasks/stream": {
+      "get": {
+        "tags": [
+          "控制台本人会话"
+        ],
+        "summary": "订阅个人任务中心实时状态流（W02）",
+        "description": "要求同源本人会话；建连后推送首帧活跃任务 snapshot 与后续轻量 task 增量事件（text/event-stream），客户端断开不会停止后台任务。",
+        "operationId": "appStreamTasks",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "session",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "tasks"
+      }
+    },
+    "/api/app/tasks/{ref}": {
+      "get": {
+        "tags": [
+          "控制台本人会话"
+        ],
+        "summary": "查看个人任务中心单任务详情（W02）",
+        "description": "按稳定 task_ref 返回脱敏任务摘要与分类明细附加块；跨视角前缀、跨账号或非法引用一律返回 404。",
+        "operationId": "appGetTask",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "description": "路径标识参数。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeConsoleTaskDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "同源校验失败或无权操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或管理路由权限不足时隐匿返回",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "客户端契约版本失配（CLIENT_VERSION_MISMATCH）或并发修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-jovemail-auth": "session",
+        "x-jovemail-contract-write": false,
+        "x-jovemail-domain": "tasks"
       }
     },
     "/api/auth/me": {
@@ -16918,6 +17695,163 @@
         ],
         "type": "object"
       },
+      "ConsoleTaskDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "available_actions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "check_until": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "description": "按任务类型返回的脱敏明细附加块（刷新项状态与最近日志、导入分项与不可续跑提示码、核对轮次与结果汇总、巡检逐域记录）。",
+            "type": "object"
+          },
+          "detail_path": {
+            "type": "string"
+          },
+          "failed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "family": {
+            "enum": [
+              "gmail",
+              "outlook"
+            ],
+            "type": "string"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ConsoleTaskKind"
+          },
+          "origin": {
+            "enum": [
+              "manual",
+              "system"
+            ],
+            "type": "string"
+          },
+          "processed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "progress_percent": {
+            "format": "int32",
+            "nullable": true,
+            "type": "integer"
+          },
+          "public_reason": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "round_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "side": {
+            "$ref": "#/components/schemas/ConsoleTaskSide"
+          },
+          "skipped": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "source_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "source_status": {
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConsoleTaskStatus"
+          },
+          "stop_requested": {
+            "type": "boolean"
+          },
+          "succeeded": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "task_ref": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unknown": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_ref",
+          "side",
+          "kind",
+          "source_id",
+          "title",
+          "origin",
+          "status",
+          "source_status",
+          "revision",
+          "stop_requested",
+          "total",
+          "processed",
+          "succeeded",
+          "failed",
+          "skipped",
+          "unknown",
+          "detail_path",
+          "available_actions",
+          "accepted_at",
+          "updated_at",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "ConsoleTaskKind": {
+        "enum": [
+          "remote_refresh",
+          "remote_import",
+          "batch_review",
+          "domain_check",
+          "export"
+        ],
+        "type": "string"
+      },
       "ConsoleTaskPage": {
         "additionalProperties": false,
         "properties": {
@@ -16936,11 +17870,7 @@
             "type": "integer"
           },
           "summary": {
-            "additionalProperties": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": "object"
+            "$ref": "#/components/schemas/ConsoleTaskStatsSummary"
           },
           "total": {
             "format": "int64",
@@ -16956,7 +17886,8 @@
           "page",
           "per_page",
           "total",
-          "total_pages"
+          "total_pages",
+          "summary"
         ],
         "type": "object"
       },
@@ -16967,6 +17898,39 @@
           "admin"
         ],
         "type": "string"
+      },
+      "ConsoleTaskStatsSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "attention": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "completed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "stopped": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "active",
+          "completed",
+          "attention",
+          "stopped"
+        ],
+        "type": "object"
       },
       "ConsoleTaskStatus": {
         "enum": [
@@ -16984,19 +17948,34 @@
       "ConsoleTaskSummary": {
         "additionalProperties": false,
         "properties": {
+          "accepted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "available_actions": {
             "items": {
               "type": "string"
             },
             "type": "array"
           },
-          "created_at": {
+          "check_until": {
             "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "detail_path": {
             "type": "string"
           },
           "failed": {
             "format": "int64",
             "type": "integer"
+          },
+          "family": {
+            "enum": [
+              "gmail",
+              "outlook"
+            ],
+            "type": "string"
           },
           "finished_at": {
             "format": "date-time",
@@ -17004,19 +17983,49 @@
             "type": "string"
           },
           "kind": {
+            "$ref": "#/components/schemas/ConsoleTaskKind"
+          },
+          "origin": {
+            "enum": [
+              "manual",
+              "system"
+            ],
             "type": "string"
           },
           "processed": {
             "format": "int64",
             "type": "integer"
           },
+          "progress_percent": {
+            "format": "int32",
+            "nullable": true,
+            "type": "integer"
+          },
           "public_reason": {
             "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "round_id": {
+            "format": "uint64",
+            "nullable": true,
+            "type": "integer"
           },
           "side": {
             "$ref": "#/components/schemas/ConsoleTaskSide"
           },
-          "source_ref": {
+          "skipped": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "source_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "source_status": {
             "type": "string"
           },
           "started_at": {
@@ -17027,11 +18036,17 @@
           "status": {
             "$ref": "#/components/schemas/ConsoleTaskStatus"
           },
+          "stop_requested": {
+            "type": "boolean"
+          },
           "succeeded": {
             "format": "int64",
             "type": "integer"
           },
           "task_ref": {
+            "type": "string"
+          },
+          "title": {
             "type": "string"
           },
           "total": {
@@ -17041,19 +18056,71 @@
           "unknown": {
             "format": "int64",
             "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
           }
         },
         "required": [
           "task_ref",
           "side",
           "kind",
+          "source_id",
+          "title",
+          "origin",
           "status",
-          "processed",
+          "source_status",
+          "revision",
+          "stop_requested",
           "total",
+          "processed",
           "succeeded",
           "failed",
+          "skipped",
           "unknown",
-          "created_at"
+          "detail_path",
+          "available_actions",
+          "accepted_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "CreateRemoteRefreshJobRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "concurrency": {
+            "format": "int32",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "connection_ids": {
+            "items": {
+              "format": "uint64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "family": {
+            "enum": [
+              "gmail",
+              "outlook"
+            ],
+            "type": "string"
+          },
+          "only_failed": {
+            "type": "boolean"
+          },
+          "preview_token": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "family"
         ],
         "type": "object"
       },
@@ -18297,6 +19364,56 @@
         ],
         "type": "object"
       },
+      "EnvelopeConsoleTaskDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ConsoleTaskDetail"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
+      "EnvelopeConsoleTaskPage": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "机器可读错误码，例如 CLIENT_VERSION_MISMATCH、VERSION_CONFLICT 或 QUOTA_EXHAUSTED。",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ConsoleTaskPage"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "type": "object"
+      },
       "EnvelopeDonateRewardHistoryDetail": {
         "additionalProperties": false,
         "properties": {
@@ -18598,6 +19715,9 @@
             "format": "int32",
             "type": "integer"
           },
+          "preview_token": {
+            "type": "string"
+          },
           "rejected_count": {
             "format": "int32",
             "type": "integer"
@@ -18607,6 +19727,9 @@
               "matching",
               "selected"
             ],
+            "type": "string"
+          },
+          "target_hash": {
             "type": "string"
           },
           "total_matched": {
@@ -18893,6 +20016,157 @@
         "required": [
           "dimension",
           "limit"
+        ],
+        "type": "object"
+      },
+      "RefreshPreviewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "cross_page_execution_supported": {
+            "type": "boolean"
+          },
+          "eligible_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalAccountsRefreshPreviewGroup"
+            },
+            "type": "array"
+          },
+          "max_batch_size": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "preview_token": {
+            "type": "string"
+          },
+          "rejected_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "scope_mode": {
+            "enum": [
+              "matching",
+              "selected"
+            ],
+            "type": "string"
+          },
+          "target_hash": {
+            "type": "string"
+          },
+          "total_matched": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scope_mode",
+          "total_matched",
+          "eligible_count",
+          "rejected_count",
+          "cross_page_execution_supported",
+          "max_batch_size",
+          "groups"
+        ],
+        "type": "object"
+      },
+      "RemoteRefreshJob": {
+        "additionalProperties": false,
+        "properties": {
+          "concurrency": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "failed": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "family": {
+            "enum": [
+              "gmail",
+              "outlook"
+            ],
+            "type": "string"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "has_persisted_items": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "owner_id": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "skipped": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "stop_requested": {
+            "type": "boolean"
+          },
+          "succeeded": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "unknown": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "owner_id",
+          "status",
+          "total",
+          "succeeded",
+          "failed",
+          "skipped",
+          "unknown",
+          "has_persisted_items",
+          "revision",
+          "concurrency",
+          "stop_requested",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },

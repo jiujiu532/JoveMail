@@ -323,6 +323,7 @@ func (h *Handler) createRemoteImportJob(c *gin.Context) {
 		VerifyLive:  req.VerifyLive,
 		Total:       len(prepared),
 		Concurrency: concurrency,
+		Revision:    1,
 		StartedAt:   &now,
 	}
 
@@ -437,6 +438,8 @@ func (h *Handler) runRemoteImportJob(
 				Where("id = ? AND owner_id = ? AND status = ?", jobID, ownerID, "running").
 				Updates(map[string]any{
 					"status":      "failed",
+					"reason_code": "interrupted_by_error",
+					"revision":    gorm.Expr("revision + 1"),
 					"finished_at": time.Now(),
 				}).Error; err != nil {
 				slog.Warn("import job panic finalization failed", "job_id", jobID)
@@ -708,13 +711,17 @@ loop:
 
 	wait.Wait()
 	status := "completed"
+	reasonOnNonStop := ""
 	if interrupted.Load() {
 		status = "failed"
+		reasonOnNonStop = "interrupted_by_error"
 	}
 	if err := h.DB.Model(&models.RemoteImportJob{}).
 		Where("id = ? AND owner_id = ? AND status = ?", jobID, ownerID, "running").
 		Updates(map[string]any{
 			"status":      gorm.Expr("CASE WHEN stop_requested THEN 'stopped' ELSE ? END", status),
+			"reason_code": gorm.Expr("CASE WHEN stop_requested THEN 'stopped_by_user' ELSE ? END", reasonOnNonStop),
+			"revision":    gorm.Expr("revision + 1"),
 			"finished_at": time.Now(),
 		}).Error; err != nil {
 		slog.Warn("import job finalization failed", "job_id", jobID)
@@ -728,6 +735,7 @@ func (h *Handler) recordImportOutcome(row *models.RemoteImportLog) error {
 	row.Error = clampImportRunes(row.Error, remoteImportLogErrorMaxRunes)
 	updates := map[string]any{
 		"processed": gorm.Expr("processed + 1"),
+		"revision":  gorm.Expr("revision + 1"),
 	}
 	switch row.Status {
 	case "created":
@@ -818,7 +826,11 @@ func (h *Handler) stopRemoteImportJob(c *gin.Context) {
 	}
 	res := h.DB.Model(&models.RemoteImportJob{}).
 		Where("id = ? AND owner_id = ? AND family = ? AND status = ?", id, user.ID, family, "running").
-		Updates(map[string]any{"stop_requested": true})
+		Updates(map[string]any{
+			"stop_requested": true,
+			"reason_code":    "stopped_by_user",
+			"revision":       gorm.Expr("revision + 1"),
+		})
 	if res.Error != nil {
 		fail(c, http.StatusInternalServerError, "import update failed")
 		return

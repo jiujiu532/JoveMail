@@ -55,6 +55,7 @@ import { useExternalImportJobs } from '../features/remote-mailbox/useExternalImp
 import {
   createRefreshIntentRequestId,
   useExternalRefreshJobs,
+  type RefreshBatch,
   type RefreshFamilyOutcome
 } from '../features/remote-mailbox/useExternalRefreshJobs';
 import {
@@ -109,6 +110,7 @@ type PendingRefreshState = {
   requestId: string;
   loading: boolean;
   error: string | null;
+  staleReason: 'scope_changed' | 'preview_expired' | null;
   preview: ExternalRefreshPreviewResponse | null;
 };
 
@@ -276,11 +278,14 @@ export function ExternalAccountsPage() {
             refreshPreviewLoading: '正在按当前权限、服务商和筛选条件计算可执行账号范围…',
             refreshPreviewFailed: '服务端预览刷新范围失败，请重试。',
             refreshRetryPreview: '重新预览',
+            refreshRetryNoTargets: '当前已无可刷新目标，请关闭弹窗后重新选择或调整筛选条件。',
+            refreshRetryNotReady: '目标列表尚未就绪，暂无法重新预览，请稍后再试。',
             refreshAcrossPages: '包含所有分页，刷新将在后台按服务商分组独立执行。',
             refreshSelectedNote: '仅刷新当前已选账号，按服务商分组独立执行。',
-            refreshChanged: '邮箱名单或当前勾选已变化，请取消后重新确认。',
+            refreshChanged: '目标名单或当前勾选已变化，请重新预览确认。',
+            refreshScopeStale: '目标名单已变化或预览已过期，请重新预览确认。',
             refreshCrossPageBlocked: (limit: number) =>
-              `单服务商超过 ${limit} 个账号的跨页批量刷新需等待 T15 持久任务恢复能力上线后开放。当前暂不可提交此次跨页匹配刷新，请缩小筛选条件，或在当前页勾选最多 ${limit} 个账号后使用「刷新所选」。`,
+              `当前服务端未启用单服务商超过 ${limit} 个账号的跨页批量刷新。请缩小筛选条件，或在当前页勾选最多 ${limit} 个账号后使用「刷新所选」。`,
             refreshNoEligible: '服务端预览显示当前范围内没有可刷新的账号。',
             refreshPreviewMatched: (matched: number, eligible: number) =>
               `服务端预览：匹配 ${matched} 个 · 可执行 ${eligible} 个`,
@@ -299,6 +304,10 @@ export function ExternalAccountsPage() {
             intentRejected: (err?: string) => (err ? `提交被拒绝：${err}` : '提交被服务端拒绝'),
             intentConflict: (err?: string) =>
               `意图号参数冲突（409 IDEMPOTENCY_CONFLICT）${err ? `：${err}` : ''}，需重新预览后再提交`,
+            intentScopeStale: (code: 'scope_changed' | 'preview_expired') =>
+              code === 'preview_expired'
+                ? '目标名单已变化或预览已过期（409 PREVIEW_EXPIRED），请重新预览确认'
+                : '目标名单已变化或预览已过期（409 TARGET_SCOPE_CHANGED），请重新预览确认',
             intentUncertain: '回执未确认（网络或服务异常），请先按意图号复核，勿重复新建',
             intentMissing: '服务端未查到该意图号任务，可使用同一意图号重试',
             groupsAndTags: '分组与标签',
@@ -351,11 +360,14 @@ export function ExternalAccountsPage() {
             refreshPreviewLoading: 'Calculating eligible accounts per provider on the server…',
             refreshPreviewFailed: 'Failed to preview refresh scope. Please try again.',
             refreshRetryPreview: 'Retry preview',
+            refreshRetryNoTargets: 'No refreshable targets remain in this scope. Close this dialog and update your selection or filters.',
+            refreshRetryNotReady: 'The target list is not ready yet. Please wait and try again.',
             refreshAcrossPages: 'Includes all pages. Refresh jobs will run per provider in the background.',
             refreshSelectedNote: 'Refreshes only the selected accounts, split by provider.',
-            refreshChanged: 'The account list or selection changed. Cancel and review the new scope.',
+            refreshChanged: 'The target list or selection changed. Preview again to confirm.',
+            refreshScopeStale: 'The target list changed or the preview expired. Preview again to confirm.',
             refreshCrossPageBlocked: (limit: number) =>
-              `Cross-page batch refresh exceeding ${limit} accounts per provider awaits T15 persistent task recovery. Narrow your filters or select up to ${limit} accounts on the current page and use "Refresh selected".`,
+              `Cross-page batch refresh exceeding ${limit} accounts per provider is not enabled on this server. Narrow your filters or select up to ${limit} accounts on the current page and use "Refresh selected".`,
             refreshNoEligible: 'Server preview returned no eligible accounts in this scope.',
             refreshPreviewMatched: (matched: number, eligible: number) =>
               `Server preview: ${matched} matched · ${eligible} eligible`,
@@ -374,6 +386,10 @@ export function ExternalAccountsPage() {
             intentRejected: (err?: string) => (err ? `Rejected: ${err}` : 'Rejected by server'),
             intentConflict: (err?: string) =>
               `Idempotency conflict (409 IDEMPOTENCY_CONFLICT)${err ? `: ${err}` : ''}. Start a fresh preview.`,
+            intentScopeStale: (code: 'scope_changed' | 'preview_expired') =>
+              code === 'preview_expired'
+                ? 'Target list changed or preview expired (409 PREVIEW_EXPIRED). Preview again to confirm.'
+                : 'Target list changed or preview expired (409 TARGET_SCOPE_CHANGED). Preview again to confirm.',
             intentUncertain: 'Receipt unconfirmed (network/server error). Verify by intent ID before retrying.',
             intentMissing: 'No server job found for this intent ID. You may retry with the same intent.',
             groupsAndTags: 'Groups & tags',
@@ -1028,6 +1044,7 @@ export function ExternalAccountsPage() {
         requestId,
         loading: true,
         error: null,
+        staleReason: null,
         preview: null
       });
 
@@ -1038,7 +1055,7 @@ export function ExternalAccountsPage() {
         if (controller.signal.aborted) return;
         setPendingRefresh((current) =>
           current && current.requestId === requestId
-            ? { ...current, loading: false, error: null, preview }
+            ? { ...current, loading: false, error: null, staleReason: null, preview }
             : current
         );
       } catch (err) {
@@ -1046,7 +1063,7 @@ export function ExternalAccountsPage() {
         const message = err instanceof Error && err.message ? err.message : uiCopy.refreshPreviewFailed;
         setPendingRefresh((current) =>
           current && current.requestId === requestId
-            ? { ...current, loading: false, error: message, preview: null }
+            ? { ...current, loading: false, error: message, staleReason: null, preview: null }
             : current
         );
       }
@@ -1089,17 +1106,49 @@ export function ExternalAccountsPage() {
       !previewData.cross_page_execution_supported &&
       previewData.groups.some((group) => group.exceeds_single_batch)
   );
-  const previewBatches = useMemo(
-    () =>
-      (previewData?.groups ?? [])
-        .filter((group) => group.connection_ids.length > 0)
-        .map((group) => ({ family: group.family, ids: group.connection_ids })),
-    [previewData]
-  );
+  const previewBatches = useMemo<RefreshBatch[]>(() => {
+    if (!previewData) return [];
+    const previewToken = previewData.preview_token?.trim() || undefined;
+    return previewData.groups
+      .filter((group) => (previewToken ? group.eligible_count > 0 : group.connection_ids.length > 0))
+      .map((group) => ({
+        family: group.family,
+        ids: group.connection_ids,
+        previewToken,
+        eligibleCount: group.eligible_count
+      }));
+  }, [previewData]);
+  const canRetryPendingPreview = useMemo(() => {
+    if (!pendingRefresh || pendingRefresh.loading || refresh.isPending || urlState.scopeActionsPaused) {
+      return false;
+    }
+    if (pendingRefresh.scopeMode === 'selected') {
+      return selection.canRunSelectionAction && selectedRows.length > 0 && accountsReady;
+    }
+    return accountsReady && groupsReady && filteredRows.length > 0;
+  }, [
+    accountsReady,
+    filteredRows.length,
+    groupsReady,
+    pendingRefresh,
+    refresh.isPending,
+    selectedRows.length,
+    selection.canRunSelectionAction,
+    urlState.scopeActionsPaused
+  ]);
+
+  const pendingPreviewHasNoTargets = useMemo(() => {
+    if (!pendingRefresh) return false;
+    return pendingRefresh.scopeMode === 'selected'
+      ? selectedRows.length === 0
+      : filteredRows.length === 0;
+  }, [filteredRows.length, pendingRefresh, selectedRows.length]);
+
   const confirmRefreshDisabled =
     !pendingRefresh ||
     pendingRefresh.loading ||
     Boolean(pendingRefresh.error) ||
+    Boolean(pendingRefresh.staleReason) ||
     !previewData ||
     previewData.eligible_count <= 0 ||
     previewBatches.length === 0 ||
@@ -1175,6 +1224,9 @@ export function ExternalAccountsPage() {
     } else if (outcome.status === 'conflict') {
       badgeVariant = 'danger';
       message = uiCopy.intentConflict(outcome.error);
+    } else if (outcome.status === 'scope_changed' || outcome.status === 'preview_expired') {
+      badgeVariant = 'danger';
+      message = uiCopy.intentScopeStale(outcome.status);
     } else if (outcome.status === 'rejected') {
       badgeVariant = 'danger';
       message = uiCopy.intentRejected(outcome.error);
@@ -1225,7 +1277,9 @@ export function ExternalAccountsPage() {
               {uiCopy.intentRetrySame}
             </Button>
           ) : null}
-          {outcome.status === 'conflict' ? (
+          {outcome.status === 'conflict' ||
+          outcome.status === 'scope_changed' ||
+          outcome.status === 'preview_expired' ? (
             <Button
               size="sm"
               variant="secondary"
@@ -1852,12 +1906,43 @@ export function ExternalAccountsPage() {
         confirmLoading={refresh.isPending}
         onConfirm={() => {
           if (!pendingRefresh || confirmRefreshDisabled) return;
-          refresh.submit({
-            requestId: pendingRefresh.requestId,
-            scopeMode: pendingRefresh.scopeMode,
-            batches: previewBatches
-          });
-          setPendingRefresh(null);
+          const capturedRequestId = pendingRefresh.requestId;
+          void refresh
+            .submitAsync({
+              requestId: capturedRequestId,
+              scopeMode: pendingRefresh.scopeMode,
+              batches: previewBatches
+            })
+            .then((result) => {
+              if (!result) return;
+              const allScopeStale =
+                result.outcomes.length > 0 &&
+                result.outcomes.every(
+                  (item) => item.status === 'scope_changed' || item.status === 'preview_expired'
+                );
+              const anySucceeded = result.outcomes.some(
+                (item) => item.status === 'created' || item.status === 'reconciled'
+              );
+              if (allScopeStale && !anySucceeded) {
+                const staleStatus = result.outcomes.some(
+                  (item) => item.status === 'preview_expired'
+                )
+                  ? 'preview_expired'
+                  : 'scope_changed';
+                setPendingRefresh((current) =>
+                  current && current.requestId === capturedRequestId
+                    ? {
+                        ...current,
+                        staleReason: staleStatus
+                      }
+                    : current
+                );
+                return;
+              }
+              setPendingRefresh((current) =>
+                current && current.requestId === capturedRequestId ? null : current
+              );
+            });
         }}
         onCancel={closePendingRefresh}
       >
@@ -1868,10 +1953,16 @@ export function ExternalAccountsPage() {
         ) : pendingRefresh?.error ? (
           <div role="alert" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
             <p className="external-refresh-note">{pendingRefresh.error}</p>
+            {!canRetryPendingPreview ? (
+              <p className="external-refresh-note" data-refresh-retry-disabled-hint="true">
+                {pendingPreviewHasNoTargets ? uiCopy.refreshRetryNoTargets : uiCopy.refreshRetryNotReady}
+              </p>
+            ) : null}
             <div>
               <Button
                 size="sm"
                 variant="secondary"
+                disabled={!canRetryPendingPreview}
                 onClick={() => void openRefreshPreview(pendingRefresh.scopeMode)}
               >
                 {uiCopy.refreshRetryPreview}
@@ -1891,24 +1982,69 @@ export function ExternalAccountsPage() {
                 data-preview-groups="true"
                 style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}
               >
-                {previewData.groups.map((group) => (
-                  <Badge
-                    key={group.family}
-                    size="sm"
-                    variant={group.exceeds_single_batch ? 'warning' : 'secondary'}
-                  >
-                    {remoteFamilyLabel(group.family, text)}: {group.eligible_count}
-                    {group.exceeds_single_batch
-                      ? ` (${uiCopy.refreshExceedsBatch(previewData.max_batch_size)})`
-                      : ''}
-                  </Badge>
-                ))}
+                {previewData.groups.map((group) => {
+                  const blockedGroup = !previewData.cross_page_execution_supported && group.exceeds_single_batch;
+                  return (
+                    <Badge
+                      key={group.family}
+                      size="sm"
+                      variant={blockedGroup ? 'warning' : 'secondary'}
+                    >
+                      {remoteFamilyLabel(group.family, text)}: {group.eligible_count}
+                      {blockedGroup
+                        ? ` (${uiCopy.refreshExceedsBatch(previewData.max_batch_size)})`
+                        : ''}
+                    </Badge>
+                  );
+                })}
               </div>
             ) : null}
-            {targetsChanged ? (
-              <p className="external-refresh-note" role="alert">
-                {uiCopy.refreshChanged}
-              </p>
+            {targetsChanged || pendingRefresh?.staleReason ? (
+              <div
+                role="alert"
+                data-refresh-stale="true"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.5rem',
+                  padding: '0.625rem 0.75rem',
+                  borderRadius: 'var(--radius-sm, 0.375rem)',
+                  border: '1px solid color-mix(in srgb, var(--danger, #dc2626) 45%, var(--border))',
+                  fontSize: '0.8125rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem' }}>
+                  <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: '0.125rem' }} aria-hidden="true" />
+                  <span>
+                    {pendingPreviewHasNoTargets
+                      ? uiCopy.refreshRetryNoTargets
+                      : pendingRefresh?.staleReason
+                        ? uiCopy.refreshScopeStale
+                        : uiCopy.refreshChanged}
+                  </span>
+                </div>
+                {!pendingPreviewHasNoTargets && !canRetryPendingPreview ? (
+                  <p
+                    className="external-refresh-note"
+                    data-refresh-retry-disabled-hint="true"
+                    style={{ margin: 0 }}
+                  >
+                    {uiCopy.refreshRetryNotReady}
+                  </p>
+                ) : null}
+                {pendingRefresh ? (
+                  <div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!canRetryPendingPreview}
+                      onClick={() => void openRefreshPreview(pendingRefresh.scopeMode)}
+                    >
+                      {uiCopy.refreshRetryPreview}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
             ) : crossPageBlocked ? (
               <div
                 role="alert"

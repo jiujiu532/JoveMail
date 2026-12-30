@@ -11,9 +11,40 @@ import (
 	"jovemail/internal/billing"
 	"jovemail/internal/models"
 
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// hasAnyBusinessAdminPermission 判断用户是否为启用中的管理员且拥有站长身份或至少一项业务管理权限
+// （排除仅含 exports 权限或无任何业务权限的管理员）。
+func hasAnyBusinessAdminPermission(user *models.User) bool {
+	if user == nil || !user.Enabled || user.Role != models.UserRoleAdmin {
+		return false
+	}
+	return user.IsSiteRoot() || models.HasBusinessAdminPermission(user.AdminPermissions)
+}
+
+// requireAdminAnyBusinessPerm 校验多业务管理入口权限（如管理端任务中心 A02）：
+// 匿名、普通用户、停用管理员、API Key 以及仅 exports 管理员一律隐匿返回 404。
+func (h *Handler) requireAdminAnyBusinessPerm(c *gin.Context) (*models.User, bool) {
+	user := currentUser(c)
+	if currentAPIKey(c) == nil && hasAnyBusinessAdminPermission(user) && canManageRoute(user, c.Request.Method, c.FullPath()) {
+		return user, true
+	}
+	apiRouteNotFound(c)
+	return nil, false
+}
+
+func (h *Handler) requireAdminAnyBusinessPermMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if _, ok := h.requireAdminAnyBusinessPerm(c); !ok {
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
 
 // canManageRoute 严格按声明式路由注册表执行 fail-closed 鉴权：
 // 未在 route_registry.go 声明为管理面（SurfaceConsoleAdmin）的路由，即使对站长 Root 也一律拒绝。
@@ -28,7 +59,13 @@ func canManageRoute(user *models.User, method, routePath string) bool {
 	if user.IsSiteRoot() {
 		return true
 	}
-	if contract.AdminRootOnly || contract.AdminPermission == "" {
+	if contract.AdminRootOnly {
+		return false
+	}
+	if contract.AdminAnyBusinessPerm {
+		return models.HasBusinessAdminPermission(user.AdminPermissions)
+	}
+	if contract.AdminPermission == "" {
 		return false
 	}
 	return user.HasAdminPermission(contract.AdminPermission)
